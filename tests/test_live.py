@@ -16,11 +16,11 @@ from dotenv import dotenv_values
 from pydantic import SecretStr
 from sqlalchemy import Engine
 
-from app.application.runner import RecommendationService
-from app.application.services import RequestContext
-from app.core import Settings
-from app.infrastructure.llm import build_llm_provider
-from app.schemas import RecommendationRequest
+from app.agent import RecommendationService
+from app.config import Settings
+from app.engine import RequestContext
+from app.llm import build_llm_provider
+from app.models import RecommendationRequest
 from tests.conftest import AS_OF, ROOT, make_container
 
 pytestmark = [

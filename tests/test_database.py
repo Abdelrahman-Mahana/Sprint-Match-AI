@@ -13,26 +13,26 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Engine, create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 
-from app.application.services import AppContainer, RequestContext
-from app.core import ConflictError, DataSourceUnavailableError, NotFoundError
-from app.domain import (
+from app.config import ConflictError, DataSourceUnavailableError, NotFoundError
+from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
+from app.engine import AppContainer, RequestContext
+from app.models import (
     AvailabilityStatus,
+    Base,
+    CompanyModel,
+    EmployeeModel,
+    ExecutionWindowRequest,
     PresenceStatus,
     RemainingEffortBasis,
     SkillVerificationStatus,
     TaskInput,
     WindowPreset,
 )
-from app.infrastructure.orm import Base, CompanyModel, EmployeeModel, create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
-from app.schemas import ExecutionWindowRequest
 from scripts.cli import ROOT, upgrade
 from scripts.demo_data import SeedRefusedError, generate_demo_dataset, seed_demo_data, validate_dataset
 from tests.conftest import AS_OF, REFERENCE_DATE, SEED, reset_schema
 
-# ===========================================================================
-# Migrations & Seeding Integration Tests
-# ===========================================================================
+# --- Migrations & Seeding Integration Tests ---
 
 pytestmark = pytest.mark.integration
 
@@ -157,9 +157,7 @@ def test_dataset_passes_all_consistency_checks(pg_engine: Engine) -> None:
     failed = [r for r in validate_dataset(pg_engine) if not r.passed]
     assert failed == []
 
-# ===========================================================================
-# Repository & Tenant Isolation Integration Tests
-# ===========================================================================
+# --- Repository & Tenant Isolation Integration Tests ---
 
 def _emp(container: AppContainer, ctx: RequestContext, code: str):  # type: ignore[no-untyped-def]
     with container.uow_factory() as uow:

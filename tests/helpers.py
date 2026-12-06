@@ -12,10 +12,9 @@ from zoneinfo import ZoneInfo
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.state import AgentContext, AgentLimits, SprintMatchAgentState
-from app.agents.tools import build_tool_node
-from app.application.services import AppContainer, RequestContext, task_input_from_record
-from app.domain import (
+from app.agent import SprintMatchAgentState
+from app.engine import AppContainer, RequestContext, task_input_from_record
+from app.models import (
     Assignment,
     AssignmentStatus,
     AttendanceRecord,
@@ -44,10 +43,10 @@ from app.domain import (
     TaskPriority,
     TaskRequirements,
 )
+from app.tools import AgentContext, AgentLimits, build_tool_node
+from tests.conftest import AS_OF
 
-# ===========================================================================
-# Entity & Workforce Builders
-# ===========================================================================
+# --- Entity & Workforce Builders ---
 
 CAIRO = "Africa/Cairo"
 TZ = ZoneInfo(CAIRO)
@@ -269,9 +268,7 @@ def requirements(
 def utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
-# ===========================================================================
-# Agent Test Container & Fake Query Builders
-# ===========================================================================
+# --- Agent Test Container & Fake Query Builders ---
 
 def tool_state(
     container: AppContainer, ctx: RequestContext, task_code: str = "TASK-SCN-01"

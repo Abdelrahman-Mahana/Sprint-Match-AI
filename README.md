@@ -15,6 +15,7 @@ Given a task and execution window, SprintMatch AI analyses technical requirement
 
 - **Python 3.12+** (managed via `uv` or standard virtualenv)
 - **PostgreSQL 16+** (Docker Compose or local PostgreSQL instance)
+- **Node.js 18+** (optional, for the Vite frontend build)
 
 ## Quick Start
 
@@ -24,9 +25,9 @@ Given a task and execution window, SprintMatch AI analyses technical requirement
 cp .env.example .env            # Configure DATABASE_URL, TEST_DATABASE_URL, and API_KEYS
 docker compose up -d db         # Or start a local PostgreSQL 16+ cluster
 uv sync
-uv run python -m scripts.cli init-db
-uv run python -m scripts.cli seed
-uv run python -m scripts.cli validate
+uv run python -m scripts.init_db
+uv run python -m scripts.seed_demo_data
+uv run python -m scripts.validate_demo_data
 ```
 
 ### 2. Run the API Server
@@ -47,35 +48,36 @@ Open `http://localhost:8000/docs` for Swagger API documentation or `http://local
 app/
   main.py            FastAPI factory, lifespan, middleware, and router wiring
   core.py            Settings (.env), logging with secret redaction, API key auth, exceptions, Windows event loop
-  domain.py          Domain enums, error categories, immutable entities, policies, and repository protocols
   schemas.py         Pydantic v2 API request/response and agent tool schemas
   api/               REST routers & dependencies (deps, agent, tasks, workforce, database)
-  application/       Services & DI container (services), agent read-only queries (queries), agent runner/SSE (runner)
-  agents/            LangGraph StateGraph (graph), state/checkpointer (state), nodes, and read-only tools/policy
-  intelligence/      Deterministic engines: analyzer, capacity, scoring
-  infrastructure/    SQLAlchemy models (orm), repositories, discovery, adaptive DB adapter, and LLM providers
-  static/            Self-contained web UI (index.html) served directly by FastAPI
+  application/       Use-case services, DI container, pipeline, agent queries, and SSE streaming
+  agents/            LangGraph StateGraph (graph), state/checkpointer, node implementations, read-only tools/policy
+  domain/            Domain enums, immutable entities, policies (models), and repository protocols (interfaces)
+  intelligence/      Deterministic engines: task analysis, workforce capacity/skills, eligibility & scoring (recommendation)
+  infrastructure/    SQLAlchemy models/repos, adaptive discovery/repos, and LLM provider adapters
+  static/            Built web UI assets served by FastAPI
 alembic/             PostgreSQL schema migrations
-scripts/             Unified CLI (cli.py) and deterministic demo dataset catalog/generator/seeder (demo_data.py)
-tests/               Flat unit, integration, API, agent, tool-policy, and opt-in live LLM tests
+scripts/             Database init, demo data catalog/generator/seeder (demo_data.py), validation, CLI tools
+tests/               Unit, API, agent graph, tool-policy, integration, and opt-in live LLM tests
 ```
 
 ## Useful Commands
 
 | Task | Command |
 |---|---|
-| Initialize / migrate DB | `uv run python -m scripts.cli init-db` |
-| Seed demo dataset | `uv run python -m scripts.cli seed [--reference-date YYYY-MM-DD] [--seed N]` |
-| Reset demo dataset | `uv run python -m scripts.cli reset [--reference-date YYYY-MM-DD] [--seed N]` |
-| Validate database consistency | `uv run python -m scripts.cli validate` |
-| Run CLI agent demo | `uv run python -m scripts.cli demo TASK-SCN-01 [--stream]` |
-| Export Mermaid graph diagram | `uv run python -m scripts.cli export-graph` |
-| Test LLM connectivity | `uv run python -m scripts.cli check-llm` |
-| Prune expired checkpoints | `uv run python -m scripts.cli prune-checkpoints` |
-| Hash an API key | `uv run python -m scripts.cli hash-key "<key>"` |
-| Run all offline tests | `uv run pytest` |
-| Run pure unit tests only | `uv run pytest -m "not integration"` |
-| Run opt-in live LLM tests | `RUN_LIVE_LLM_TESTS=1 uv run pytest tests/test_live.py -m live` |
+| Initialize / migrate DB | `uv run python -m scripts.init_db` |
+| Seed demo dataset | `uv run python -m scripts.seed_demo_data [--reference-date YYYY-MM-DD] [--seed N]` |
+| Reset demo dataset | `uv run python -m scripts.reset_demo_data` |
+| Enrich dataset diversity | `uv run python -m scripts.enrich_demo_dataset` |
+| Validate database consistency | `uv run python -m scripts.validate_demo_data` |
+| Run CLI agent demo | `uv run python -m scripts.run_agent_demo TASK-SCN-01 [--stream]` |
+| Export Mermaid graph diagram | `uv run python -m scripts.export_graph` |
+| Test LLM connectivity | `uv run python -m scripts.test_llm_connection` |
+| Prune expired checkpoints | `uv run python -m scripts.prune_checkpoints` |
+| Hash an API key | `uv run python scripts/hash_api_key.py "<key>"` |
+| Run test suite | `uv run pytest` |
+| Run unit tests only | `uv run pytest tests/unit` |
+| Run opt-in live LLM tests | `RUN_LIVE_LLM_TESTS=1 uv run pytest tests/live -m live` |
 | Lint & static type check | `uv run ruff check app scripts tests && uv run mypy app` |
 
 ## Key Environment Variables

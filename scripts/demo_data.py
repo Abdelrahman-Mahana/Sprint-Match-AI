@@ -12,13 +12,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Engine, func, insert, select, text
 from sqlalchemy.orm import Session
 
-from app.core import ConflictError, SprintMatchError
-from app.infrastructure.orm import Base, CompanyModel
-from app.intelligence.capacity import is_working_day, next_working_days
+from app.config import ConflictError, SprintMatchError
+from app.engine import is_working_day, next_working_days
+from app.models import Base, CompanyModel
 
-# ===========================================================================
-# Demo Skill & Employee Catalog
-# ===========================================================================
+# --- Demo Skill & Employee Catalog ---
 
 V, SD, PR = "VERIFIED", "SELF_DECLARED", "PENDING_REVIEW"
 
@@ -907,9 +905,7 @@ TASK_DEPENDENCIES: list[tuple[str, str, str]] = [
     ("TASK-SCN-08", "TASK-SCN-01", "RELATED"),
 ]
 
-# ===========================================================================
-# Synthetic Dataset Generator
-# ===========================================================================
+# --- Synthetic Dataset Generator ---
 
 COMPANY_CODE = "NDS"
 COMPANY_TZ = "Africa/Cairo"
@@ -1915,9 +1911,7 @@ class DemoDataGenerator:
 def generate_demo_dataset(reference_date: date, seed: int) -> DemoDataset:
     return DemoDataGenerator(reference_date, seed).build()
 
-# ===========================================================================
-# Database Seeder
-# ===========================================================================
+# --- Database Seeder ---
 
 class SeedRefusedError(SprintMatchError):
     code = "SEED_REFUSED"
@@ -1962,9 +1956,7 @@ def seed_demo_data(
     load_dataset(engine, dataset)
     return dataset
 
-# ===========================================================================
-# Dataset Consistency Validator
-# ===========================================================================
+# --- Dataset Consistency Validator ---
 
 # name -> (description, SQL returning a count of violations)
 CHECKS: dict[str, tuple[str, str]] = {

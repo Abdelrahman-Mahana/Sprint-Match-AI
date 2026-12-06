@@ -27,17 +27,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 from sqlalchemy import Engine
 
-from app.agents.graph import AgentRuntime, mermaid
-from app.agents.state import CheckpointStore, resolve_agent_mode
-from app.agents.tools import ALL_TOOLS
-from app.application.runner import RecommendationService
-from app.application.services import AppContainer, RequestContext
-from app.core import Settings, SprintMatchError, configure_logging, get_settings, register_secrets
-from app.domain import AgentMode, Role
-from app.infrastructure.llm import ChatMessage, LLMError, build_chat_model, build_llm_provider
-from app.infrastructure.orm import create_db_engine, create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
-from app.schemas import RecommendationRequest, RecommendationResponse
+from app.agent import AgentRuntime, CheckpointStore, RecommendationService, mermaid, resolve_agent_mode
+from app.config import Role, Settings, SprintMatchError, configure_logging, get_settings, register_secrets
+from app.database import SqlAlchemyUnitOfWorkFactory, create_db_engine, create_session_factory
+from app.engine import AppContainer, RequestContext
+from app.llm import ChatMessage, LLMError, build_chat_model, build_llm_provider
+from app.models import AgentMode, RecommendationRequest, RecommendationResponse
+from app.tools import ALL_TOOLS
 from scripts.demo_data import seed_demo_data, validate_dataset
 
 ROOT = Path(__file__).resolve().parents[1]

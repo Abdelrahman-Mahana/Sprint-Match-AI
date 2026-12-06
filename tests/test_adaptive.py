@@ -11,42 +11,47 @@ import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from sqlalchemy import create_engine, text
 
-from app.agents.state import AgentLimits
-from app.agents.tools import ALL_TOOLS, TOOL_NAMES, ToolResultTooLargeError, bounded_json, format_tool_error
-from app.application.runner import RecommendationService
-from app.application.services import AppContainer, RequestContext
-from app.core import (
+from app.adaptive_db import SchemaDiscovery, _saved_mapping_is_usable, employment_status, resolve
+from app.agent import RecommendationService
+from app.config import (
     ApiKeyAuthenticator,
     ApiKeyConfig,
     AuthenticationError,
     AuthorizationError,
     DataSourceUnavailableError,
+    ErrorCategory,
     JsonFormatter,
     NotFoundError,
     RateLimiter,
     RateLimitExceededError,
+    Role,
     Settings,
     categorize,
     hash_api_key,
     redact,
     register_secrets,
 )
-from app.domain import (
+from app.engine import AppContainer, RequestContext
+from app.llm import MockLLMProvider
+from app.models import (
     AvailabilityStatus,
     Company,
     EmploymentStatus,
-    ErrorCategory,
+    ExecutionWindowRequest,
+    RecommendationRequest,
     RecommendationStatus,
-    Role,
+    TaskSpecification,
 )
-from app.infrastructure.adaptive import _saved_mapping_is_usable, employment_status, resolve
-from app.infrastructure.discovery import SchemaDiscovery
-from app.infrastructure.llm import MockLLMProvider
-from app.schemas import ExecutionWindowRequest, RecommendationRequest, TaskSpecification
+from app.tools import (
+    ALL_TOOLS,
+    TOOL_NAMES,
+    AgentLimits,
+    ToolResultTooLargeError,
+    bounded_json,
+    format_tool_error,
+)
 
-# ===========================================================================
-# Adaptive Database Tests
-# ===========================================================================
+# --- Adaptive Database Tests ---
 
 AS_OF = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 
@@ -303,9 +308,7 @@ def test_employment_status_coercion_handles_missing_and_arabic() -> None:
     assert employment_status("نشط") == EmploymentStatus.ACTIVE
     assert employment_status("مستقيل") == EmploymentStatus.INACTIVE
 
-# ===========================================================================
-# Security & Tool Schema Tests
-# ===========================================================================
+# --- Security & Tool Schema Tests ---
 
 def test_redaction_of_secrets() -> None:
     register_secrets(["super-secret-value"])
