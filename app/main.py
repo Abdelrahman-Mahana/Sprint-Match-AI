@@ -26,15 +26,17 @@ from app.api import agent, database, deps, tasks, workforce
 from app.application.services import AppContainer
 from app.core import (
     ApiKeyAuthenticator,
+    ApiKeyConfig,
     RateLimiter,
     Settings,
     SprintMatchError,
     configure_logging,
     get_settings,
+    hash_api_key,
     register_secrets,
     request_id_var,
 )
-from app.domain import UnitOfWorkFactory
+from app.domain import Role, UnitOfWorkFactory
 from app.infrastructure.adaptive import resolve
 from app.infrastructure.llm import build_llm_provider
 from app.infrastructure.orm import create_db_engine, create_session_factory
@@ -74,7 +76,15 @@ def create_app(settings: Settings | None = None, container: AppContainer | None 
     if container is None:
         engine = create_db_engine(settings)
         llm = build_llm_provider(settings)
-        internal_factory: UnitOfWorkFactory = SqlAlchemyUnitOfWorkFactory(create_session_factory(engine))
+        internal_factory: UnitOfWorkFactory | None = (
+            SqlAlchemyUnitOfWorkFactory(
+                create_session_factory(
+                    create_db_engine(settings, url=settings.internal_database_url.get_secret_value())
+                )
+            )
+            if settings.internal_database_url is not None
+            else None
+        )
         resolved = resolve(
             engine,
             settings,
@@ -83,7 +93,7 @@ def create_app(settings: Settings | None = None, container: AppContainer | None 
             llm=llm,
         )
         uow_factory = resolved.factory
-        if resolved.kind == "native":
+        if resolved.kind == "native" and internal_factory is None:
             internal_factory = uow_factory
         logger.info("data source ready", extra={"adapter": resolved.kind})
         container = AppContainer(
@@ -133,8 +143,32 @@ def create_app(settings: Settings | None = None, container: AppContainer | None 
         ),
         lifespan=lifespan,
     )
+    effective_keys = (
+        settings.api_keys
+        if settings.api_keys or settings.environment != "development"
+        else [
+            ApiKeyConfig(
+                name="dev-manager",
+                role=Role.MANAGER,
+                company_code="NDS",
+                key_sha256=hash_api_key("dev-manager-key"),
+            ),
+            ApiKeyConfig(
+                name="dev-admin",
+                role=Role.ADMIN,
+                company_code="NDS",
+                key_sha256=hash_api_key("dev-admin-key"),
+            ),
+            ApiKeyConfig(
+                name="dev-viewer",
+                role=Role.VIEWER,
+                company_code="NDS",
+                key_sha256=hash_api_key("dev-viewer-key"),
+            ),
+        ]
+    )
     app.state.container = container
-    app.state.authenticator = ApiKeyAuthenticator(settings.api_keys)
+    app.state.authenticator = ApiKeyAuthenticator(effective_keys)
     app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute)
 
     @app.middleware("http")

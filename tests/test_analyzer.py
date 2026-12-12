@@ -347,3 +347,121 @@ def test_sse_events_include_structured_node_details() -> None:
     assert ev["detail"]["eligible"] == 1
     assert ev["detail"]["excluded"] == 1
     assert ev["detail"]["top_exclusion_reasons"][0]["code"] == "INSUFFICIENT_AVAILABLE_CAPACITY"
+
+
+def test_llm_arabic_and_domain_quotes_keep_mandatory_skills_grounded() -> None:
+    mobile_catalog = [
+        *ADAPTIVE_CATALOG,
+        Skill(id=uuid.uuid5(uuid.NAMESPACE_DNS, "Flutter"), name="Flutter", category="mobile"),
+    ]
+    llm_payload = llm_json(
+        suggested_title="تطبيق موبايل للدفع الفوري",
+        task_category="mobile_development",
+        complexity="high",
+        priority="high",
+        estimated_hours=20,
+        required_skills=[
+            {
+                "skill_name": "Flutter",
+                "minimum_level": 75,
+                "mandatory": True,
+                "evidence_quote": "تطوير تطبيق موبايل",
+            },
+            {
+                "skill_name": "FastAPI",
+                "minimum_level": 70,
+                "mandatory": True,
+                "evidence_quote": "واجهات برمجة",
+            },
+            {
+                "skill_name": "PostgreSQL",
+                "minimum_level": 60,
+                "mandatory": True,
+                "evidence_quote": "تطوير تطبيق موبايل",  # unrelated quote -> downgraded
+            },
+        ],
+    )
+    task = TaskInput(
+        description="مطلوب تطوير تطبيق موبايل للتجار مرتبط مع واجهات برمجة الدفع الفوري",
+        auto_complete=True,
+    )
+    analysis = TaskAnalyzer(ScoringConfig(), MockLLMProvider([llm_payload])).analyze(task, mobile_catalog)
+    assert analysis.status == "READY" and analysis.requirements is not None
+    by_name = {s.skill_name: s for s in analysis.requirements.required_skills}
+    assert by_name["Flutter"].mandatory is True
+    assert by_name["FastAPI"].mandatory is True
+    assert by_name["PostgreSQL"].mandatory is False
+    assert "LLM_MANDATORY_SKILL_DOWNGRADED:PostgreSQL" in analysis.warnings
+    assert "LLM_MANDATORY_SKILL_DOWNGRADED:Flutter" not in analysis.warnings
+
+
+def test_llm_explanation_grounding_supports_codes_percentages_exclusions_and_no_fit() -> None:
+    from tests.helpers import assignment, leave
+
+    w = window(local(date(2026, 11, 4)), local(date(2026, 11, 9)))
+    emp_ok = employee("EMP-008", years=6.0)
+    emp_busy = employee("EMP-002", years=9.0)
+    emp_leave = employee("EMP-004", years=7.0)
+    c_ok = CandidateInput(
+        profile=profile(emp_ok, (skill("Python", 88), skill("FastAPI", 85))),
+        availability=WorkforceCalculator().calculate(workforce(emp_ok.id), w, as_of=AS_OF),
+    )
+    c_busy = CandidateInput(
+        profile=profile(emp_busy, (skill("Python", 96), skill("FastAPI", 95))),
+        availability=WorkforceCalculator().calculate(
+            workforce(
+                emp_busy.id,
+                assignments=(
+                    assignment(
+                        remaining=30,
+                        planned_start=local(date(2026, 11, 4), 9),
+                        planned_end=local(date(2026, 11, 8), 17),
+                    ),
+                ),
+            ),
+            w,
+            as_of=AS_OF,
+        ),
+    )
+    c_leave = CandidateInput(
+        profile=profile(emp_leave, (skill("Python", 92), skill("FastAPI", 90))),
+        availability=WorkforceCalculator().calculate(
+            workforce(emp_leave.id, leaves=(leave(local(date(2026, 11, 4)), local(date(2026, 11, 9))),)),
+            w,
+            as_of=AS_OF,
+        ),
+    )
+    req = requirements()
+    result = RecommendationEngine().evaluate(req, [c_ok, c_busy, c_leave], AS_OF)
+    research = {
+        "findings": [
+            {"employee_code": "EMP-002", "observation": "Fully committed in window.", "tools": ["get_employee_availability"]}
+        ],
+        "risks": ["Quality history missing for EMP-008"],
+    }
+    evidence = explanation_evidence(req, result, research_summary=research)
+    assert evidence["recommended"]["employee_code"] == "EMP-008"
+    assert len(evidence["notable_excluded"]) == 2
+    assert "research_context" in evidence
+    pct = round(result.primary.data_coverage * 100)
+    brief = (
+        f"- {result.primary.full_name} (EMP-008) scores {result.primary.suitability_score:.1f}/100 "
+        f"with {pct}% data coverage and {result.primary.available_capacity_hours:g}h free.\n"
+        "- Employee EMP-002 (EMP-002) is BUSY and Employee EMP-004 (EMP-004) is on approved leave."
+    )
+    text, source, warnings = generate_explanation(
+        req, result, MockLLMProvider([brief]), use_llm=True, research_summary=research
+    )
+    assert source == "llm" and text == brief and warnings == []
+
+    # No-fit scenario with LLM remediation advisory
+    infeasible_req = requirements(hours=40)
+    no_fit = RecommendationEngine().evaluate(infeasible_req, [c_ok, c_busy], AS_OF)
+    no_fit_brief = (
+        "- No candidate satisfies the 40h effort requirement within the sprint window (DEADLINE_INFEASIBLE).\n"
+        "- Split the 40h scope across two sprints or extend the execution window before re-running."
+    )
+    nf_text, nf_source, nf_warn = generate_explanation(
+        infeasible_req, no_fit, MockLLMProvider([no_fit_brief]), use_llm=True
+    )
+    assert nf_source == "llm" and nf_text == no_fit_brief and nf_warn == []

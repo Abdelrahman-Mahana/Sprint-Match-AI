@@ -1974,6 +1974,9 @@ class InMemoryRecommendationRepository:
 
     def __init__(self) -> None:
         self._runs: dict[UUID, StoredRecommendation] = {}
+        self._traces: dict[UUID, list[ExecutionTraceEntry]] = {}
+        self._tools: dict[UUID, list[ToolExecutionRecord]] = {}
+        self._errors: dict[UUID, list[RunErrorRecord]] = {}
         self._lock = threading.RLock()
 
     def save_run(self, run: RecommendationRunRecord, request_payload: dict[str, Any]) -> None:
@@ -2001,6 +2004,9 @@ class InMemoryRecommendationRepository:
                 resumable=run.resumable,
                 retry_of_id=run.retry_of_id,
             )
+            self._traces[run.id] = list(run.trace)
+            self._tools[run.id] = list(run.tool_executions)
+            self._errors[run.id] = list(run.errors)
 
     def get_run(self, company_id: UUID, recommendation_id: UUID) -> StoredRecommendation | None:
         run = self._runs.get(recommendation_id)
@@ -2013,13 +2019,19 @@ class InMemoryRecommendationRepository:
         )
 
     def list_node_logs(self, company_id: UUID, recommendation_id: UUID) -> list[ExecutionTraceEntry]:
-        return []
+        if self.get_run(company_id, recommendation_id) is None:
+            return []
+        return list(self._traces.get(recommendation_id, []))
 
     def list_tool_executions(self, company_id: UUID, recommendation_id: UUID) -> list[ToolExecutionRecord]:
-        return []
+        if self.get_run(company_id, recommendation_id) is None:
+            return []
+        return list(self._tools.get(recommendation_id, []))
 
     def list_run_errors(self, company_id: UUID, recommendation_id: UUID) -> list[RunErrorRecord]:
-        return []
+        if self.get_run(company_id, recommendation_id) is None:
+            return []
+        return list(self._errors.get(recommendation_id, []))
 
     def list_run_ids_before(self, cutoff: datetime) -> list[UUID]:
         return []
@@ -2072,6 +2084,8 @@ class AdaptiveUnitOfWork:
         default_daily_hours: float = 8.0,
         internal_factory: UnitOfWorkFactory | None = None,
         company_code: str = "default",
+        fallback_recommendations: InMemoryRecommendationRepository | None = None,
+        fallback_audit: InMemoryAuditRepository | None = None,
     ) -> None:
         self._engine = engine
         self._mapping = mapping
@@ -2083,6 +2097,8 @@ class AdaptiveUnitOfWork:
         self._daily_hours = default_daily_hours
         self._internal_factory = internal_factory
         self._company_code = company_code
+        self._fallback_recommendations = fallback_recommendations
+        self._fallback_audit = fallback_audit
         self._conn: Connection | None = None
         self._internal: Any = None
 
@@ -2139,8 +2155,8 @@ class AdaptiveUnitOfWork:
             self.recommendations = self._internal.recommendations
             self.audit = self._internal.audit
         else:
-            self.recommendations = InMemoryRecommendationRepository()
-            self.audit = InMemoryAuditRepository()
+            self.recommendations = self._fallback_recommendations or InMemoryRecommendationRepository()
+            self.audit = self._fallback_audit or InMemoryAuditRepository()
         return self
 
     def _apply_guards(self) -> None:
@@ -2215,6 +2231,8 @@ class AdaptiveUnitOfWorkFactory:
         self._daily_hours = default_daily_hours
         self._internal_factory = internal_factory
         self._company_code = company_code
+        self._fallback_recommendations = InMemoryRecommendationRepository()
+        self._fallback_audit = InMemoryAuditRepository()
 
     def __call__(
         self, *, read_only: bool = False, statement_timeout_ms: int | None = None
@@ -2230,6 +2248,8 @@ class AdaptiveUnitOfWorkFactory:
             default_daily_hours=self._daily_hours,
             internal_factory=self._internal_factory,
             company_code=self._company_code,
+            fallback_recommendations=self._fallback_recommendations,
+            fallback_audit=self._fallback_audit,
         )
 
 # ===========================================================================

@@ -34,9 +34,11 @@ from app.application.runner import RecommendationService
 from app.application.services import AppContainer, RequestContext
 from app.core import Settings, SprintMatchError, configure_logging, get_settings, register_secrets
 from app.domain import AgentMode, Role
+from app.infrastructure.adaptive import resolve
 from app.infrastructure.llm import ChatMessage, LLMError, build_chat_model, build_llm_provider
 from app.infrastructure.orm import create_db_engine, create_session_factory
 from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.main import mask_database_url
 from app.schemas import RecommendationRequest, RecommendationResponse
 from scripts.demo_data import seed_demo_data, validate_dataset
 
@@ -129,10 +131,20 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     settings = get_settings()
     configure_logging("WARNING", json_output=False)
     register_secrets(settings.secret_values())
+    engine = create_db_engine(settings)
+    llm = build_llm_provider(settings)
+    resolved = resolve(
+        engine,
+        settings,
+        db_url_masked=mask_database_url(settings.database_url.get_secret_value()),
+        llm=llm,
+    )
     container = AppContainer(
         settings,
-        SqlAlchemyUnitOfWorkFactory(create_session_factory(create_db_engine(settings))),
-        build_llm_provider(settings),
+        resolved.factory,
+        llm,
+        adapter_kind=resolved.kind,
+        schema_mapping=resolved.mapping,
     )
     store = CheckpointStore(settings)
     container.agent_runtime = AgentRuntime(container, store)

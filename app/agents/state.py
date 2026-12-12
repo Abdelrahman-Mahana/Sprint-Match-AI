@@ -308,7 +308,9 @@ class CheckpointStore:
         self.backend = settings.checkpointer
         self.schema = settings.checkpoint_schema
         self.retention_days = settings.checkpoint_retention_days
-        self._url = libpq_url(database_url or settings.database_url.get_secret_value())
+        raw_url = database_url or settings.database_url.get_secret_value()
+        self._is_postgres_url = raw_url.startswith("postgres")
+        self._url = libpq_url(raw_url) if self._is_postgres_url else raw_url
         self._memory = InMemorySaver() if self.backend == "memory" else None
         self._pool: ConnectionPool | None = None
         self._sync: PostgresSaver | None = None
@@ -328,6 +330,10 @@ class CheckpointStore:
             return None
         if self._memory is not None:
             return self._memory
+        if not self._is_postgres_url:
+            raise SprintMatchError(
+                "CHECKPOINTER=postgres requires a PostgreSQL URL; use CHECKPOINTER=memory or none for SQLite"
+            )
         if self._sync is None:
             pool = ConnectionPool(
                 self._url, min_size=1, max_size=4, kwargs=_connection_kwargs(self.schema), open=True
@@ -346,6 +352,10 @@ class CheckpointStore:
             return None
         if self._memory is not None:
             return self._memory
+        if not self._is_postgres_url:
+            raise SprintMatchError(
+                "CHECKPOINTER=postgres requires a PostgreSQL URL; use CHECKPOINTER=memory or none for SQLite"
+            )
         if self._async is None:
             if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop):
                 raise RuntimeError(

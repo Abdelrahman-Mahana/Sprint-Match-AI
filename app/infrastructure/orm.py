@@ -64,12 +64,22 @@ from app.domain import (
 # ===========================================================================
 
 def create_db_engine(settings: Settings, *, url: str | None = None) -> Engine:
+    target = url or settings.database_url.get_secret_value()
+    if target.startswith("sqlite"):
+        return create_engine(
+            target,
+            echo=settings.database_echo,
+            pool_pre_ping=True,
+            connect_args={"check_same_thread": False},
+        )
     return create_engine(
-        url or settings.database_url.get_secret_value(),
+        target,
         echo=settings.database_echo,
         pool_size=settings.database_pool_size,
         pool_pre_ping=True,
-        connect_args={"connect_timeout": settings.database_connect_timeout_seconds},
+        connect_args={"connect_timeout": settings.database_connect_timeout_seconds}
+        if "postgresql" in target
+        else {},
     )
 
 

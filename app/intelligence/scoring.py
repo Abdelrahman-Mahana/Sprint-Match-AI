@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -1067,13 +1067,26 @@ def deterministic_explanation(
     return _deterministic_explanation_en(requirements, result)
 
 
-def explanation_evidence(requirements: TaskRequirements, result: EngineResult) -> dict[str, Any]:
+def explanation_evidence(
+    requirements: TaskRequirements,
+    result: EngineResult,
+    *,
+    research_summary: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     primary = result.primary
     evidence: dict[str, Any] = {
         "task": {
             "title": requirements.title,
             "estimated_hours": requirements.estimated_hours,
             "complexity": requirements.complexity.value,
+            "required_skills": [
+                {
+                    "skill": s.skill_name,
+                    "minimum_level": s.minimum_level,
+                    "kind": "mandatory" if s.mandatory else "optional",
+                }
+                for s in requirements.required_skills
+            ],
         },
         "status": result.status.value,
         "warnings": list(result.warnings),
@@ -1081,7 +1094,9 @@ def explanation_evidence(requirements: TaskRequirements, result: EngineResult) -
     if primary is not None:
         evidence["recommended"] = {
             "name": primary.full_name,
+            "employee_code": primary.employee_code,
             "suitability_score": primary.suitability_score,
+            "confidence_level": primary.confidence_level.value,
             "availability_status": primary.availability_status.value,
             "available_capacity_hours": primary.available_capacity_hours,
             "data_coverage": primary.data_coverage,
@@ -1092,14 +1107,47 @@ def explanation_evidence(requirements: TaskRequirements, result: EngineResult) -
             },
         }
         evidence["alternatives"] = [
-            {"name": c.full_name, "suitability_score": c.suitability_score} for c in result.ranked[1:4]
+            {
+                "name": c.full_name,
+                "employee_code": c.employee_code,
+                "suitability_score": c.suitability_score,
+            }
+            for c in result.ranked[1:4]
         ]
         if len(result.ranked) > 1:
             evidence["runner_up_advantages"] = [
                 {"criterion": e["criterion"].value, "label": e["label_en"], "delta": e["delta"]}
                 for e in _runner_up_advantages(primary, result.ranked[1])
             ]
+    evidence["eligible_count"] = len(result.ranked)
+    evidence["excluded_count"] = len(result.excluded)
     evidence["excluded_reasons"] = _reason_summary(result.excluded)
+    if result.excluded:
+        top_excluded = sorted(
+            result.excluded,
+            key=lambda c: (
+                -(sc.score_used if (sc := c.criterion(Criterion.SKILL_MATCH)) is not None else 0.0),
+                c.employee_code,
+            ),
+        )[:3]
+        evidence["notable_excluded"] = [
+            {
+                "name": c.full_name,
+                "employee_code": c.employee_code,
+                "availability_status": c.availability_status.value,
+                "available_capacity_hours": c.available_capacity_hours,
+                "reasons": [r.code.value for r in c.exclusion_reasons],
+            }
+            for c in top_excluded
+        ]
+    if research_summary:
+        findings = research_summary.get("findings") or []
+        risks = research_summary.get("risks") or []
+        if findings or risks:
+            evidence["research_context"] = {
+                "findings": list(findings)[:5],
+                "risks": list(risks)[:5],
+            }
     return evidence
 
 
@@ -1109,8 +1157,8 @@ def is_grounded(text: str, evidence: dict[str, Any], required_name: str | None) 
     if required_name and required_name not in text:
         return False
     allowed = {float(n) for n in _NUMBER.findall(json.dumps(evidence, default=str))}
-    allowed |= {round(a) for a in allowed} | {round(a, 1) for a in allowed}
-    allowed |= {a * 100 for a in allowed if 0 < a <= 1}  # coverage ratios rendered as percentages
+    allowed |= {a * 100 for a in allowed if 0 < a <= 1}  # coverage/rate ratios rendered as percentages
+    allowed |= {float(round(a)) for a in allowed} | {round(a, 1) for a in allowed}
     for raw in _NUMBER.findall(text):
         value = float(raw)
         if value <= 6 and value.is_integer():  # list numbering
@@ -1127,12 +1175,13 @@ def generate_explanation(
     *,
     use_llm: bool,
     lang: str | None = None,
+    research_summary: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, list[str]]:
     """Returns (text, source, warnings) where source is 'deterministic' or 'llm'."""
     fallback = deterministic_explanation(requirements, result, lang=lang)
-    if not use_llm or llm is None or result.status == RecommendationStatus.NO_SUITABLE_CANDIDATE:
+    if not use_llm or llm is None:
         return fallback, "deterministic", []
-    evidence = explanation_evidence(requirements, result)
+    evidence = explanation_evidence(requirements, result, research_summary=research_summary)
     use_ar = (lang == "ar") or (lang in (None, "auto") and is_arabic(requirements.title))
     target_lang = "ar" if use_ar else "en"
     try:

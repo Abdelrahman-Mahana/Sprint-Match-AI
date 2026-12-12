@@ -412,3 +412,195 @@ def test_error_categories_cover_standard_set() -> None:
     assert categorize("TOOL_CALL_BUDGET_EXCEEDED") == ErrorCategory.TOOL_EXECUTION_ERROR
     assert categorize("FINAL_VALIDATION_FAILED") == ErrorCategory.GRAPH_EXECUTION_ERROR
     assert categorize("something-new") == ErrorCategory.INTERNAL_ERROR
+
+
+def test_sqlite_fastapi_agent_end_to_end_none_vs_llm(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from fastapi.testclient import TestClient
+
+    from app.infrastructure.llm import calls_turn, final_turn, tool_call
+    from app.main import create_app
+
+    db_file = tmp_path / "live_sqlite.db"
+    url = f"sqlite:///{db_file}"
+    engine = create_engine(url)
+    due = (AS_OF + timedelta(days=7)).isoformat()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE staff_members (
+                    emp_no TEXT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    role_title TEXT,
+                    dept_name TEXT,
+                    tech_stack TEXT,
+                    yrs_exp REAL,
+                    status TEXT
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE work_items (
+                    code TEXT PRIMARY KEY,
+                    summary TEXT NOT NULL,
+                    assignee_ref TEXT,
+                    est_hrs REAL,
+                    state TEXT,
+                    due_date TEXT
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO staff_members (emp_no, full_name, role_title, dept_name, tech_stack, yrs_exp, status) VALUES
+                ('EMP-101', 'Sara Nabil', 'Senior Backend Engineer', 'Platform', '{"Python": 5, "FastAPI": 5, "PostgreSQL": 4}', 6.0, 'ACTIVE'),
+                ('EMP-102', 'Karim Adel', 'Principal Backend Engineer', 'Platform', '{"Python": 5, "FastAPI": 5, "PostgreSQL": 5}', 9.0, 'ACTIVE'),
+                ('EMP-103', 'Mona Zaki', 'Mobile Engineer', 'Mobile', '{"Flutter": 5, "Dart": 5}', 5.0, 'ACTIVE'),
+                ('EMP-104', 'Hossam Tarek', 'Senior Backend Engineer', 'Platform', '{"Python": 5, "FastAPI": 4, "PostgreSQL": 4}', 7.0, 'SUSPENDED')
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO work_items (code, summary, assignee_ref, est_hrs, state, due_date) VALUES
+                ('WI-1', 'Core ledger overhaul', 'EMP-102', 45.0, 'IN_PROGRESS', :due)
+                """
+            ),
+            {"due": due},
+        )
+    engine.dispose()
+
+    headers = {"X-API-Key": "dev-manager-key"}
+    payload = {
+        "task": {
+            "title": "",
+            "description": "Implement idempotent merchant webhook receiver with transactional schema locking",
+            "auto_complete": True,
+        },
+        "execution_window": {"preset": "NEXT_WORKING_DAYS", "working_days": 5},
+        "as_of": AS_OF.isoformat(),
+    }
+
+    # 1. Deterministic mode (LLM_PROVIDER=none) via full FastAPI create_app + dev-manager-key
+    det_settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        environment="development",
+        database_url=url,  # type: ignore[arg-type]
+        schema_mapping_path=str(tmp_path / "map_det.json"),
+        checkpointer="memory",
+        llm_provider="none",
+        api_keys=[],
+        log_json=False,
+    )
+    with TestClient(create_app(det_settings)) as det_client:
+        assert det_client.get("/health").status_code == 200
+        assert det_client.get("/ready").json()["database"] == "ok"
+        det_res = det_client.post("/api/v1/agent/recommend", json=payload, headers=headers)
+        assert det_res.status_code == 201, det_res.text
+        det_body = det_res.json()
+        assert det_body["agent_mode"] == "disabled" and det_body["tool_calls"] == 0
+        assert det_body["explanation_source"] == "deterministic"
+        run_id = det_body["recommendation_id"]
+        assert det_client.get(f"/api/v1/agent/runs/{run_id}", headers=headers).status_code == 200
+        assert len(det_client.get(f"/api/v1/agent/runs/{run_id}/logs", headers=headers).json()) >= 10
+
+    # 2. LLM-connected mode (TaskAnalyzer + ToolNode research loop + Grounded LLM explanation)
+    analysis_json = json.dumps(
+        {
+            "suggested_title": "Idempotent Merchant Webhook & Schema Locking",
+            "task_category": "backend_development",
+            "complexity": "high",
+            "priority": "high",
+            "estimated_hours": 16,
+            "analysis_confidence": 0.92,
+            "missing_information": [],
+            "required_skills": [
+                {
+                    "skill_name": "FastAPI",
+                    "minimum_level": 75,
+                    "mandatory": True,
+                    "evidence_quote": "webhook",
+                },
+                {
+                    "skill_name": "PostgreSQL",
+                    "minimum_level": 60,
+                    "mandatory": True,
+                    "evidence_quote": "schema",
+                },
+            ],
+        }
+    )
+
+    def responder(messages: list, schema_name: str | None) -> str:  # type: ignore[type-arg]
+        if schema_name == "task_analysis":
+            return analysis_json
+        ev = json.loads(messages[-1].content.split("Evidence:\n", 1)[1])
+        rec = ev["recommended"]
+        return (
+            f"- {rec['name']} ({rec['employee_code']}) is recommended at {rec['suitability_score']}/100 "
+            f"with {rec['available_capacity_hours']}h free for this {ev['task']['estimated_hours']}h task.\n"
+            "- Karim Adel (EMP-102) holds strong backend skills but is excluded due to INSUFFICIENT_AVAILABLE_CAPACITY."
+        )
+
+    llm_provider = MockLLMProvider(
+        responses=[responder],
+        chat_responses=[
+            calls_turn(
+                tool_call("rank_task_candidates", "tc1", top_n=3),
+                tool_call("explain_exclusion_reason", "tc2", employee_id="EMP-102"),
+            ),
+            final_turn(
+                {
+                    "relevant_employee_codes": ["EMP-101", "EMP-102"],
+                    "findings": [
+                        {
+                            "employee_code": "EMP-101",
+                            "observation": "Available with verified FastAPI and PostgreSQL.",
+                            "tools": ["rank_task_candidates"],
+                        },
+                        {
+                            "employee_code": "EMP-102",
+                            "observation": "Excluded due to 45h active ledger overhaul.",
+                            "tools": ["explain_exclusion_reason"],
+                        },
+                    ],
+                    "missing_information": [],
+                    "risks": [],
+                }
+            ),
+        ],
+    )
+    llm_settings = det_settings.model_copy(
+        update={
+            "schema_mapping_path": str(tmp_path / "map_llm.json"),
+            "llm_provider": "mock",
+            "explanation_mode": "llm",
+        }
+    )
+    resolved = resolve(create_engine(url, connect_args={"check_same_thread": False}), llm_settings, db_url_masked=url)
+    llm_container = AppContainer(
+        llm_settings,
+        resolved.factory,
+        llm_provider,
+        adapter_kind=resolved.kind,
+        schema_mapping=resolved.mapping,
+    )
+    with TestClient(create_app(llm_settings, llm_container)) as llm_client:
+        llm_res = llm_client.post("/api/v1/agent/recommend", json=payload, headers=headers)
+        assert llm_res.status_code == 201, llm_res.text
+        llm_body = llm_res.json()
+        assert llm_body["status"] == "SUCCESS"
+        assert llm_body["agent_mode"] == "native" and llm_body["tool_calls"] == 2
+        assert llm_body["primary_candidate"]["name"] == "Sara Nabil"
+        assert llm_body["explanation_source"] == "llm"
+        assert "Karim Adel (EMP-102)" in llm_body["explanation"]
+        tools = llm_client.get(
+            f"/api/v1/agent/runs/{llm_body['recommendation_id']}/tools", headers=headers
+        ).json()
+        assert [t["tool"] for t in tools] == ["rank_task_candidates", "explain_exclusion_reason"]
