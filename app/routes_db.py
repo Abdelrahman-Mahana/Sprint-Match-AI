@@ -15,15 +15,15 @@ from pydantic import BaseModel, SecretStr
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
-from app.api.deps import ContainerDep
-from app.infrastructure.adaptive import looks_like_native_schema, resolve
-from app.infrastructure.discovery import (
+from app.adaptive import looks_like_native_schema, resolve
+from app.discovery import (
     SchemaDiscovery,
     SchemaMapping,
     load_mapping,
     save_mapping,
 )
-from app.infrastructure.discovery import quote as quote_ident
+from app.discovery import quote as quote_ident
+from app.routes import ContainerDep
 
 logger = logging.getLogger(__name__)
 

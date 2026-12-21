@@ -20,10 +20,9 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import make_url
 
-from app.agents.graph import AgentRuntime
-from app.agents.state import CheckpointStore
-from app.api import agent, database, deps, tasks, workforce
-from app.application.services import AppContainer
+from app import routes, routes_db
+from app.adaptive import resolve
+from app.agent import AgentRuntime, CheckpointStore
 from app.core import (
     ApiKeyAuthenticator,
     ApiKeyConfig,
@@ -36,11 +35,10 @@ from app.core import (
     register_secrets,
     request_id_var,
 )
+from app.database import SqlAlchemyUnitOfWorkFactory, create_db_engine, create_session_factory
 from app.domain import Role, UnitOfWorkFactory
-from app.infrastructure.adaptive import resolve
-from app.infrastructure.llm import build_llm_provider
-from app.infrastructure.orm import create_db_engine, create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.engine import AppContainer
+from app.llm import build_llm_provider
 
 logger = logging.getLogger(__name__)
 _REQUEST_ID_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
@@ -232,15 +230,9 @@ def create_app(settings: Settings | None = None, container: AppContainer | None 
             },
         )
 
-    app.include_router(deps.router)
-    app.include_router(deps.v1_router, prefix="/api/v1")
-    for router in (
-        agent.router,
-        tasks.router,
-        workforce.router,
-        database.router,
-    ):
-        app.include_router(router, prefix="/api/v1")
+    app.include_router(routes.health_router)
+    app.include_router(routes.v1_router, prefix="/api/v1")
+    app.include_router(routes_db.router, prefix="/api/v1")
     return app
 
 

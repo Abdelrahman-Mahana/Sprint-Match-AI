@@ -1,24 +1,57 @@
-"""All LangGraph nodes: research prompts, tracing helpers, request validation, research loop, data loading, evaluation, and final validation/persistence."""
+"""LangGraph recommendation agent: state schema, checkpointer store, 15 pipeline nodes, routing & compiled StateGraph, AgentRuntime, RecommendationService, and SSE streaming."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import operator
+import sys
+import threading
 import time
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
-from typing import Any, cast
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal, TypedDict, cast
 from uuid import UUID
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
-from langgraph.errors import GraphBubbleUp
+import psycopg
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.errors import GraphBubbleUp, GraphRecursionError
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import RetryPolicy
+from psycopg import sql
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy.engine import make_url
 
-from app.agents.state import AgentContext, SprintMatchAgentState
-from app.agents.tools import ALL_TOOLS, TOOL_NODE_NAME
-from app.application.services import RecommendationPipeline, task_input_from_record
-from app.core import InputValidationError, SprintMatchError, categorize
+from app.analyzer import PROMPT_VERSION
+from app.core import (
+    InputValidationError,
+    NotFoundError,
+    RunNotResumableError,
+    Settings,
+    SprintMatchError,
+    categorize,
+)
 from app.domain import (
     ALGORITHM_VERSION,
     AgentMode,
@@ -33,35 +66,295 @@ from app.domain import (
     RecommendationStatus,
     RemainingEffortBasis,
     RunErrorRecord,
+    StoredRecommendation,
     TaskRequirements,
     ToolExecutionRecord,
     ToolExecutionStatus,
+    UnitOfWorkFactory,
 )
-from app.infrastructure.llm import LLMError, current_meter, extract_json
-from app.intelligence.analyzer import PROMPT_VERSION
-from app.intelligence.capacity import summarize_performance
-from app.intelligence.scoring import (
+from app.engine import (
+    AppContainer,
     CandidateInput,
+    RecommendationPipeline,
+    RequestContext,
     deterministic_explanation,
     explanation_evidence,
     generate_explanation,
     is_arabic,
     is_grounded,
+    summarize_performance,
+    task_input_from_record,
+)
+from app.llm import (
+    LLMError,
+    LLMProvider,
+    ProviderCapabilities,
+    build_chat_model,
+    current_meter,
+    extract_json,
+    metered,
 )
 from app.schemas import (
     CandidateOut,
     DataQualityOut,
     ErrorOut,
     ExecutionWindowOut,
+    ExecutionWindowRequest,
     LLMUsageOut,
     RecommendationRequest,
     RecommendationResponse,
     RevalidationOut,
     TraceEntryOut,
 )
+from app.tools import (
+    ALL_TOOLS,
+    TOOL_NODE_NAME,
+    build_tool_node,
+)
+from app.tools import (
+    AgentContext as AgentContext,
+)
+from app.tools import (
+    AgentLimits as AgentLimits,
+)
+from app.tools import (
+    RunWorkspace as RunWorkspace,
+)
+from app.tools import (
+    call_signature as call_signature,
+)
 
 logger = logging.getLogger(__name__)
 
+# ===========================================================================
+# Agent State Schema
+# ===========================================================================
+
+class SprintMatchAgentState(TypedDict, total=False):
+    # identity / request
+    request_id: str
+    recommendation_id: str
+    thread_id: str
+    company_id: str
+    requested_by: str
+    as_of: str  # ISO-8601 with offset
+    request: dict[str, Any]  # RecommendationRequest (json)
+    idempotency_key: str | None
+    previous_snapshot: dict[str, Any] | None  # revalidation baseline
+    revalidated_from_id: str | None
+    retry_of_id: str | None
+
+    # task
+    task_record: dict[str, Any] | None
+    task_input: dict[str, Any]
+    task_analysis: dict[str, Any]
+    requirements: dict[str, Any]  # TaskRequirements (json), only when analysis is READY
+    execution_window: dict[str, Any]
+
+    # workforce research agent
+    messages: Annotated[list[AnyMessage], add_messages]
+    research_rounds: int
+    research: dict[str, Any]
+    agent_tool_results: Annotated[list[dict[str, Any]], operator.add]
+
+    # authoritative deterministic pipeline
+    employee_ids: list[str]
+    employee_profiles: dict[str, dict[str, Any]]  # minimal summaries keyed by employee id
+    availability_results: dict[str, dict[str, Any]]  # AvailabilityResult (json)
+    workload_data: dict[str, dict[str, Any]]
+    eligibility_results: dict[str, dict[str, Any]]  # EligibilityResult (json)
+    performance_results: dict[str, dict[str, Any]]
+    engine_result: dict[str, Any]  # EngineResult (json)
+    ranked_candidates: list[dict[str, Any]]
+    data_quality: dict[str, Any]
+
+    # outcome
+    final_explanation: dict[str, Any]
+    validation: dict[str, Any]
+    final_recommendation: dict[str, Any]  # RecommendationResponse (json)
+    agent_warnings: Annotated[list[str], operator.add]
+    errors: Annotated[list[dict[str, Any]], operator.add]
+    trace: Annotated[list[dict[str, Any]], operator.add]
+    execution_status: str | None
+    persisted: bool
+
+# ===========================================================================
+# Agent Mode & Retry Policy Configuration
+# ===========================================================================
+
+@dataclass(frozen=True)
+class AgentModeDecision:
+    mode: AgentMode
+    reason: str | None
+    capabilities: ProviderCapabilities | None = None
+
+
+def resolve_agent_mode(settings: Settings, llm: LLMProvider | None) -> AgentModeDecision:
+    """``auto``: native tool calling when the model supports it, else validated JSON tool plans when it has
+    reliable structured output, else disabled (the deterministic pipeline always runs)."""
+    if settings.agent_tool_mode == "disabled":
+        return AgentModeDecision(AgentMode.DISABLED, "AGENT_TOOL_MODE=disabled")
+    if llm is None:
+        return AgentModeDecision(AgentMode.DISABLED, "no LLM provider configured")
+    if settings.agent_tool_mode == "native":
+        return AgentModeDecision(AgentMode.NATIVE, "configured: AGENT_TOOL_MODE=native")
+    if settings.agent_tool_mode == "json_plan":
+        return AgentModeDecision(AgentMode.JSON_PLAN, "configured: AGENT_TOOL_MODE=json_plan")
+    try:
+        caps = llm.capabilities(probe=True)
+    except LLMError as exc:
+        logger.warning("capability probe failed", extra={"error_code": exc.code})
+        return AgentModeDecision(AgentMode.DISABLED, f"capability probe failed: {exc.code}")
+    if caps.tool_calling:
+        return AgentModeDecision(AgentMode.NATIVE, "model supports native tool calling", caps)
+    if caps.structured_output:
+        return AgentModeDecision(
+            AgentMode.JSON_PLAN, "no native tool calling; using validated JSON tool plans", caps
+        )
+    return AgentModeDecision(AgentMode.DISABLED, "MODEL_NOT_SUITABLE_FOR_AGENT_MODE", caps)
+
+
+def node_retry_policy(settings: Settings) -> RetryPolicy:
+    """LangGraph-native bounded retry of a node on *retryable* errors only (e.g. database unavailable)."""
+    return RetryPolicy(
+        max_attempts=settings.agent_node_max_attempts,
+        initial_interval=settings.agent_retry_initial_interval_seconds,
+        backoff_factor=2.0,
+        max_interval=10.0,
+        jitter=False,
+        retry_on=lambda exc: isinstance(exc, SprintMatchError) and exc.retryable,
+    )
+
+
+def recursion_limit(settings: Settings) -> int:
+    """Upper bound on graph steps: the linear pipeline plus two steps per research round, with headroom."""
+    return 30 + 2 * settings.agent_max_tool_rounds
+
+# ===========================================================================
+# Checkpoint Persistence Store
+# ===========================================================================
+
+def libpq_url(database_url: str) -> str:
+    """SQLAlchemy URL (``postgresql+psycopg://``) -> libpq conninfo URL for psycopg."""
+    return make_url(database_url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def _connection_kwargs(schema: str) -> dict[str, Any]:
+    # Official requirements of the Postgres savers: autocommit, dict rows, no server-side prepared statements.
+    return {
+        "autocommit": True,
+        "prepare_threshold": 0,
+        "row_factory": dict_row,
+        "options": f"-c search_path={schema}",
+    }
+
+
+class CheckpointStore:
+    def __init__(self, settings: Settings, database_url: str | None = None) -> None:
+        self.backend = settings.checkpointer
+        self.schema = settings.checkpoint_schema
+        self.retention_days = settings.checkpoint_retention_days
+        raw_url = database_url or settings.database_url.get_secret_value()
+        self._is_postgres_url = raw_url.startswith("postgres")
+        self._url = libpq_url(raw_url) if self._is_postgres_url else raw_url
+        self._memory = InMemorySaver() if self.backend == "memory" else None
+        self._pool: ConnectionPool | None = None
+        self._sync: PostgresSaver | None = None
+        self._apool: AsyncConnectionPool | None = None
+        self._async: AsyncPostgresSaver | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return self.backend != "none"
+
+    def _ensure_schema(self, conn: Any) -> None:
+        conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(self.schema)))
+
+    # sync
+    def sync_saver(self) -> BaseCheckpointSaver[Any] | None:
+        if self.backend == "none":
+            return None
+        if self._memory is not None:
+            return self._memory
+        if not self._is_postgres_url:
+            raise SprintMatchError(
+                "CHECKPOINTER=postgres requires a PostgreSQL URL; use CHECKPOINTER=memory or none for SQLite"
+            )
+        if self._sync is None:
+            pool = ConnectionPool(
+                self._url, min_size=1, max_size=4, kwargs=_connection_kwargs(self.schema), open=True
+            )
+            with pool.connection() as conn:
+                self._ensure_schema(conn)
+            saver = PostgresSaver(pool)  # type: ignore[arg-type]
+            saver.setup()
+            self._pool, self._sync = pool, saver
+            logger.info("checkpointer ready", extra={"backend": "postgres", "schema": self.schema})
+        return self._sync
+
+    # async (FastAPI)
+    async def async_saver(self) -> BaseCheckpointSaver[Any] | None:
+        if self.backend == "none":
+            return None
+        if self._memory is not None:
+            return self._memory
+        if not self._is_postgres_url:
+            raise SprintMatchError(
+                "CHECKPOINTER=postgres requires a PostgreSQL URL; use CHECKPOINTER=memory or none for SQLite"
+            )
+        if self._async is None:
+            if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop):
+                raise RuntimeError(
+                    "psycopg async needs a selector event loop on Windows: run uvicorn with "
+                    "--loop app.core.event_loop:selector_loop_factory (see README)"
+                )
+            pool = AsyncConnectionPool(
+                self._url, min_size=1, max_size=8, kwargs=_connection_kwargs(self.schema), open=False
+            )
+            await pool.open()
+            async with pool.connection() as conn:
+                await conn.execute(
+                    sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(self.schema))
+                )
+            saver = AsyncPostgresSaver(pool)  # type: ignore[arg-type]
+            await saver.setup()
+            self._apool, self._async = pool, saver
+            logger.info("async checkpointer ready", extra={"backend": "postgres", "schema": self.schema})
+        return self._async
+
+    def ping(self) -> bool:
+        saver = self.sync_saver()
+        if saver is None or self._memory is not None:
+            return saver is not None
+        assert self._pool is not None
+        with self._pool.connection() as conn:
+            conn.execute("SELECT 1")
+        return True
+
+    # retention
+    def prune(self, uow_factory: UnitOfWorkFactory, *, now: datetime | None = None) -> int:
+        """Delete checkpoint threads of runs last updated before the retention cutoff."""
+        saver = self.sync_saver()
+        if saver is None:
+            return 0
+        cutoff = (now or datetime.now(UTC)) - timedelta(days=self.retention_days)
+        with uow_factory(read_only=True) as uow:
+            run_ids = uow.recommendations.list_run_ids_before(cutoff)
+        for run_id in run_ids:
+            saver.delete_thread(str(run_id))
+        logger.info("checkpoints pruned", extra={"threads": len(run_ids), "cutoff": cutoff.isoformat()})
+        return len(run_ids)
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool, self._sync = None, None
+
+    async def aclose(self) -> None:
+        if self._apool is not None:
+            await self._apool.close()
+            self._apool, self._async = None, None
+        self.close()
 
 # ===========================================================================
 # Workforce Research Prompts
@@ -1219,3 +1512,823 @@ def persist_run(
         )
         s.uow.commit()
     return final
+
+
+# ===========================================================================
+# Conditional Routing Functions
+# ===========================================================================
+
+VALIDATE = "validate_request"
+LOAD_TASK = "load_task_context"
+ANALYZE = "task_analysis"
+RESEARCH = "workforce_research_agent"
+TOOLS = TOOL_NODE_NAME
+LOAD_DATA = "load_authoritative_data"
+CONTEXT = "build_employee_context"
+AVAILABILITY = "calculate_availability"
+WORKLOAD = "calculate_workload"
+ELIGIBILITY = "eligibility_filter"
+PERFORMANCE = "performance_analysis"
+RANK = "recommendation_engine"
+EXPLAIN = "explanation_agent"
+VALIDATE_FINAL = "final_validation"
+FAILURE = "failure_node"
+SAVE = "save_recommendation"
+
+
+def _failed(state: State) -> bool:
+    return state.get("execution_status") == FAILED
+
+
+def after_validate(state: State) -> str:
+    """Invalid request -> failure path (persisted as FAILED, then END)."""
+    return FAILURE if _failed(state) else LOAD_TASK
+
+
+def after_load_task(state: State) -> str:
+    return FAILURE if _failed(state) else ANALYZE
+
+
+def after_analysis(state: State) -> str:
+    """Missing task information (NEEDS_INPUT / PROVIDER_UNAVAILABLE) is a valid outcome, not a failure."""
+    if _failed(state):
+        return FAILURE
+    if state.get("execution_status"):
+        return VALIDATE_FINAL
+    return RESEARCH
+
+
+def after_research(state: State) -> str:
+    """Tool calls -> ToolNode (bounded by the node's budget checks); otherwise continue with authoritative data."""
+    if _failed(state):
+        return FAILURE
+    research = state.get("research") or {}
+    if research.get("status") not in (None, "in_progress"):
+        return LOAD_DATA
+    messages = state.get("messages", [])
+    last = messages[-1] if messages else None
+    if isinstance(last, AIMessage) and last.tool_calls:
+        return TOOLS
+    return LOAD_DATA
+
+
+def after_load_data(state: State) -> str:
+    if _failed(state):
+        return FAILURE
+    if state.get("execution_status"):  # no employee records: explicit NO_SUITABLE_CANDIDATE
+        return VALIDATE_FINAL
+    return CONTEXT
+
+
+def next_or_failure(next_node: str):  # type: ignore[no-untyped-def]
+    def route(state: State) -> str:
+        return FAILURE if _failed(state) else next_node
+
+    route.__name__ = f"to_{next_node}"
+    return route
+
+
+def after_eligibility(state: State) -> str:
+    """Nobody eligible -> skip performance; ranking then returns the explicit NO_SUITABLE_CANDIDATE result."""
+    if _failed(state):
+        return FAILURE
+    if not any(r.get("eligible") for r in state.get("eligibility_results", {}).values()):
+        return RANK
+    return PERFORMANCE
+
+
+def after_final_validation(state: State) -> str:
+    return FAILURE if _failed(state) else SAVE
+
+# ===========================================================================
+# LangGraph Builder & Compiled Graph
+# ===========================================================================
+
+AgentGraph = CompiledStateGraph[
+    SprintMatchAgentState, AgentContext, SprintMatchAgentState, SprintMatchAgentState
+]
+
+
+def build_graph(
+    *, checkpointer: BaseCheckpointSaver[Any] | None = None, retry_policy: RetryPolicy | None = None
+) -> AgentGraph:
+    g: StateGraph[SprintMatchAgentState, AgentContext, SprintMatchAgentState, SprintMatchAgentState] = (
+        StateGraph(SprintMatchAgentState, context_schema=AgentContext)
+    )
+    pipeline = [
+        (VALIDATE, validate_request),
+        (LOAD_TASK, load_task_context),
+        (ANALYZE, task_analysis),
+        (RESEARCH, workforce_research_agent),
+        (LOAD_DATA, load_authoritative_data),
+        (CONTEXT, build_employee_context),
+        (AVAILABILITY, calculate_availability),
+        (WORKLOAD, calculate_workload),
+        (ELIGIBILITY, eligibility_filter),
+        (PERFORMANCE, performance_analysis),
+        (RANK, recommendation_engine),
+        (EXPLAIN, explanation_agent),
+        (VALIDATE_FINAL, final_validation),
+        (FAILURE, failure_node),
+        (SAVE, save_recommendation),
+    ]
+    for name, fn in pipeline:
+        g.add_node(name, fn, retry_policy=retry_policy)  # type: ignore[call-overload]
+    g.add_node(TOOLS, build_tool_node())
+
+    g.add_edge(START, VALIDATE)
+    g.add_conditional_edges(VALIDATE, after_validate, [LOAD_TASK, FAILURE])
+    g.add_conditional_edges(LOAD_TASK, after_load_task, [ANALYZE, FAILURE])
+    g.add_conditional_edges(
+        ANALYZE, after_analysis, [RESEARCH, VALIDATE_FINAL, FAILURE]
+    )
+    g.add_conditional_edges(
+        RESEARCH, after_research, [TOOLS, LOAD_DATA, FAILURE]
+    )
+    g.add_edge(TOOLS, RESEARCH)
+    g.add_conditional_edges(
+        LOAD_DATA, after_load_data, [CONTEXT, VALIDATE_FINAL, FAILURE]
+    )
+    for source, target in (
+        (CONTEXT, AVAILABILITY),
+        (AVAILABILITY, WORKLOAD),
+        (WORKLOAD, ELIGIBILITY),
+        (PERFORMANCE, RANK),
+        (RANK, EXPLAIN),
+        (EXPLAIN, VALIDATE_FINAL),
+    ):
+        g.add_conditional_edges(source, next_or_failure(target), [target, FAILURE])
+    g.add_conditional_edges(
+        ELIGIBILITY, after_eligibility, [PERFORMANCE, RANK, FAILURE]
+    )
+    g.add_conditional_edges(
+        VALIDATE_FINAL, after_final_validation, [SAVE, FAILURE]
+    )
+    g.add_edge(FAILURE, SAVE)
+    g.add_edge(SAVE, END)
+    return g.compile(checkpointer=checkpointer, name="sprintmatch_agent")
+
+
+def mermaid() -> str:
+    """Return the Mermaid representation of the compiled agent graph."""
+    return build_graph().get_graph().draw_mermaid()
+
+
+recommendation_graph: AgentGraph = build_graph()
+
+# ===========================================================================
+# Agent Runtime Manager
+# ===========================================================================
+
+class AgentRuntime:
+    def __init__(self, container: AppContainer, checkpoints: CheckpointStore) -> None:
+        self.container = container
+        self.settings = container.settings
+        self.checkpoints = checkpoints
+        self._graphs: dict[int, AgentGraph] = {}
+        self._decision: AgentModeDecision | None = None
+        self._chat: BaseChatModel | None = None
+        self._lock = threading.Lock()
+        self.limits = AgentLimits.from_settings(self.settings)
+
+    # model / mode
+    def mode(self) -> AgentModeDecision:
+        """Resolved once and cached; a failed capability probe is not cached (retried on the next run)."""
+        with self._lock:
+            if self._decision is not None:
+                return self._decision
+        decision = resolve_agent_mode(self.settings, self.container.llm)
+        probe_failed = decision.reason is not None and decision.reason.startswith("capability probe failed")
+        with self._lock:
+            if not probe_failed:
+                self._decision = decision
+                llm = self.container.llm
+                if decision.mode != AgentMode.DISABLED and llm is not None:
+                    mode: Literal["native", "json_plan"] = (
+                        "native" if decision.mode == AgentMode.NATIVE else "json_plan"
+                    )
+                    self._chat = build_chat_model(llm, mode)
+        return decision
+
+    def context(self, request: RequestContext, *, persist: bool = True) -> AgentContext:
+        decision = self.mode()
+        return AgentContext(
+            container=self.container,
+            request=request,
+            agent_mode=decision.mode
+            if self._chat is not None or decision.mode == AgentMode.DISABLED
+            else AgentMode.DISABLED,
+            agent_mode_reason=decision.reason,
+            chat_model=self._chat,
+            limits=self.limits,
+            explanation_mode=self.settings.explanation_mode,
+            persist=persist,
+        )
+
+    # graphs
+    def graph_for(self, saver: BaseCheckpointSaver[Any] | None) -> AgentGraph:
+        key = id(saver)
+        with self._lock:
+            if key not in self._graphs:
+                self._graphs[key] = build_graph(
+                    checkpointer=saver, retry_policy=node_retry_policy(self.settings)
+                )
+            return self._graphs[key]
+
+    def sync_graph(self) -> AgentGraph:
+        return self.graph_for(self.checkpoints.sync_saver())
+
+    async def async_graph(self) -> AgentGraph:
+        return self.graph_for(await self.checkpoints.async_saver())
+
+    def config(self, thread_id: str) -> RunnableConfig:
+        return {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit(self.settings)}
+
+
+# ===========================================================================
+# Recommendation Service & SSE Streaming Runner
+# ===========================================================================
+
+def runtime_for(container: AppContainer) -> AgentRuntime:
+    if container.agent_runtime is None:
+        container.agent_runtime = AgentRuntime(container, CheckpointStore(container.settings))
+    runtime: AgentRuntime = container.agent_runtime
+    return runtime
+
+
+def _classify(exc: BaseException) -> tuple[str, str, bool]:
+    if isinstance(exc, SprintMatchError):
+        return exc.code, exc.message, exc.retryable
+    if isinstance(exc, GraphRecursionError):
+        return "GRAPH_RECURSION_LIMIT", "The agent exceeded its step limit", False
+    if isinstance(exc, psycopg.OperationalError):
+        return "CHECKPOINT_UNAVAILABLE", "Checkpoint storage is unavailable", True
+    return "GRAPH_EXECUTION_ERROR", type(exc).__name__, False
+
+
+def _node_detail(node_name: str, u: dict[str, Any]) -> dict[str, Any]:
+    """Extract sanitized, UI-friendly reasoning progress details from a graph node update."""
+    detail: dict[str, Any] = {}
+    if node_name == "load_task_context":
+        task_in = u.get("task_input") or {}
+        win = u.get("execution_window") or {}
+        if task_in.get("title"):
+            detail["title"] = task_in["title"]
+        if win:
+            detail["window"] = {"start": win.get("start"), "end": win.get("end"), "preset": win.get("preset")}
+    elif node_name == "task_analysis":
+        ta = u.get("task_analysis") or {}
+        reqs = u.get("requirements") or ta.get("requirements") or {}
+        suggestions = ta.get("suggestions") or {}
+        detail["status"] = ta.get("status")
+        detail["llm_used"] = bool(ta.get("llm_used"))
+        detail["confidence"] = ta.get("analysis_confidence")
+        if reqs:
+            detail["title"] = reqs.get("title")
+            detail["estimated_hours"] = reqs.get("estimated_hours")
+            detail["complexity"] = reqs.get("complexity")
+            detail["priority"] = reqs.get("priority")
+            detail["category"] = reqs.get("task_category")
+            detail["skills"] = [
+                {
+                    "name": s.get("skill_name"),
+                    "mandatory": bool(s.get("mandatory")),
+                    "level": s.get("minimum_level"),
+                }
+                for s in reqs.get("required_skills", [])
+            ]
+        if suggestions.get("inferred_fields"):
+            detail["inferred_fields"] = suggestions["inferred_fields"]
+    elif node_name == "workforce_research_agent":
+        res = u.get("research") or {}
+        detail["status"] = res.get("status")
+        detail["rounds"] = res.get("rounds")
+        detail["tools_used"] = res.get("tools_used") or []
+    elif node_name == "load_authoritative_data":
+        ids = u.get("employee_ids")
+        if isinstance(ids, list):
+            detail["total_employees"] = len(ids)
+    elif node_name == "build_employee_context":
+        profs = u.get("employee_profiles")
+        if isinstance(profs, dict):
+            detail["profiles_built"] = len(profs)
+    elif node_name == "calculate_availability":
+        avail = u.get("availability_results") or {}
+        if isinstance(avail, dict):
+            counts: dict[str, int] = {}
+            for item in avail.values():
+                st = str(item.get("status") or "UNKNOWN")
+                counts[st] = counts.get(st, 0) + 1
+            detail["status_counts"] = counts
+    elif node_name == "calculate_workload":
+        wl = u.get("workload_data") or {}
+        if isinstance(wl, dict):
+            detail["overcommitted"] = sum(1 for v in wl.values() if float(v.get("overcommitted_hours") or 0) > 0)
+            detail["total_checked"] = len(wl)
+    elif node_name == "eligibility_filter":
+        elig = u.get("eligibility_results") or {}
+        if isinstance(elig, dict):
+            eligible = sum(1 for v in elig.values() if v.get("eligible"))
+            excluded = len(elig) - eligible
+            reasons: dict[str, int] = {}
+            for v in elig.values():
+                if not v.get("eligible"):
+                    for r in v.get("exclusion_reasons") or []:
+                        code = str(r.get("code") or "OTHER")
+                        reasons[code] = reasons.get(code, 0) + 1
+            top_reasons = sorted(reasons.items(), key=lambda x: -x[1])[:3]
+            detail["eligible"] = eligible
+            detail["excluded"] = excluded
+            detail["top_exclusion_reasons"] = [{"code": c, "count": n} for c, n in top_reasons]
+    elif node_name == "performance_analysis":
+        perf = u.get("performance_results") or {}
+        if isinstance(perf, dict):
+            detail["evaluated"] = len(perf)
+            detail["with_history"] = sum(1 for v in perf.values() if int(v.get("outcomes_reviewed") or 0) > 0)
+    elif node_name == "recommendation_engine":
+        eng = u.get("engine_result") or {}
+        ranked = eng.get("ranked") or u.get("ranked_candidates") or []
+        detail["status"] = eng.get("status")
+        detail["ranked_count"] = len(ranked)
+        if ranked:
+            top = ranked[0]
+            detail["top_candidate"] = {
+                "name": top.get("full_name") or top.get("name"),
+                "code": top.get("employee_code"),
+                "score": top.get("suitability_score"),
+            }
+        if len(ranked) > 1:
+            sec = ranked[1]
+            detail["runner_up"] = {
+                "name": sec.get("full_name") or sec.get("name"),
+                "code": sec.get("employee_code"),
+                "score": sec.get("suitability_score"),
+            }
+    elif node_name == "explanation_agent":
+        exp = u.get("final_explanation") or {}
+        detail["source"] = exp.get("source")
+    elif node_name == "final_validation":
+        val = u.get("validation") or {}
+        checks = val.get("checks") or {}
+        detail["valid"] = val.get("valid")
+        detail["checks_passed"] = sum(1 for ok in checks.values() if ok)
+        detail["checks_total"] = len(checks)
+    return {k: v for k, v in detail.items() if v is not None}
+
+
+def _sse_events(chunk: dict[str, Any]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for node, update in chunk.items():
+        updates = update if isinstance(update, list) else [update]
+        for u in updates:
+            if not isinstance(u, dict):
+                continue
+            for t in u.get("trace", []):
+                ev: dict[str, Any] = {
+                    "event": "node",
+                    "node": t["node_name"],
+                    "status": t["execution_status"],
+                    "duration_ms": t["duration_ms"],
+                }
+                detail = _node_detail(t["node_name"], u)
+                if detail:
+                    ev["detail"] = detail
+                events.append(ev)
+            for r in u.get("agent_tool_results", []):
+                events.append(
+                    {
+                        "event": "tool",
+                        "node": node,
+                        "tool": r["tool_name"],
+                        "status": r["status"],
+                        "duration_ms": r["duration_ms"],
+                        "error_code": r.get("error_code"),
+                    }
+                )
+    return events
+
+
+class RecommendationService:
+    def __init__(
+        self, container: AppContainer, *, persist: bool = True, runtime: AgentRuntime | None = None
+    ) -> None:
+        self.container = container
+        self.persist = persist
+        self.runtime = runtime or runtime_for(container)
+
+    # helpers
+    def _initial_state(
+        self,
+        ctx: RequestContext,
+        request: RecommendationRequest,
+        run_id: uuid.UUID,
+        *,
+        idempotency_key: str | None,
+        previous_snapshot: dict[str, Any] | None,
+        revalidated_from_id: uuid.UUID | None,
+        retry_of_id: uuid.UUID | None,
+    ) -> dict[str, Any]:
+        as_of = request.as_of or datetime.now(UTC)
+        return {
+            "request_id": ctx.request_id,
+            "recommendation_id": str(run_id),
+            "thread_id": str(run_id),
+            "company_id": str(ctx.company.id),
+            "requested_by": request.requested_by or ctx.actor,
+            "as_of": as_of.isoformat(),
+            "request": request.model_dump(mode="json"),
+            "idempotency_key": idempotency_key,
+            "previous_snapshot": previous_snapshot,
+            "revalidated_from_id": str(revalidated_from_id) if revalidated_from_id else None,
+            "retry_of_id": str(retry_of_id) if retry_of_id else None,
+            "research_rounds": 0,
+            "messages": [],
+            "agent_tool_results": [],
+            "agent_warnings": [],
+            "errors": [],
+            "trace": [],
+        }
+
+    def _replay(self, ctx: RequestContext, key: str | None) -> RecommendationResponse | None:
+        if not key:
+            return None
+        with self.container.uow_factory(read_only=True) as uow:
+            stored = uow.recommendations.find_by_idempotency_key(ctx.company.id, key)
+        if stored is None:
+            return None
+        return RecommendationResponse.model_validate(stored.result_snapshot).model_copy(
+            update={"idempotent_replay": True}
+        )
+
+    def _interrupted(
+        self,
+        state: Mapping[str, Any],
+        agent_ctx: AgentContext,
+        exc: BaseException,
+        next_nodes: tuple[str, ...],
+    ) -> RecommendationResponse:
+        code, message, retryable = _classify(exc)
+        resumable = retryable and self.runtime.checkpoints.enabled and bool(next_nodes)
+        error = error_entry(next_nodes[0] if next_nodes else "graph", code, message, retryable)
+        failed_state = {**state, "execution_status": FAILED}
+        response = build_response(failed_state, agent_ctx, extra_errors=[error], resumable=resumable)
+        if agent_ctx.persist:
+            try:
+                return persist_run(
+                    {**failed_state, "errors": [*state.get("errors", []), error]}, agent_ctx, response
+                )
+            except SprintMatchError:
+                pass  # e.g. the database itself is down: report the failure, unpersisted
+        return response
+
+    @staticmethod
+    def _final(values: dict[str, Any]) -> RecommendationResponse:
+        return RecommendationResponse.model_validate(values["final_recommendation"])
+
+    # run (sync)
+    def create(
+        self,
+        ctx: RequestContext,
+        request: RecommendationRequest,
+        *,
+        idempotency_key: str | None = None,
+        previous_snapshot: dict[str, Any] | None = None,
+        revalidated_from_id: uuid.UUID | None = None,
+        retry_of_id: uuid.UUID | None = None,
+    ) -> RecommendationResponse:
+        replay = self._replay(ctx, idempotency_key)
+        if replay is not None:
+            return replay
+        run_id = uuid.uuid4()
+        state = self._initial_state(
+            ctx,
+            request,
+            run_id,
+            idempotency_key=idempotency_key,
+            previous_snapshot=previous_snapshot,
+            revalidated_from_id=revalidated_from_id,
+            retry_of_id=retry_of_id,
+        )
+        graph = self.runtime.sync_graph()
+        config = self.runtime.config(str(run_id))
+        agent_ctx = self.runtime.context(ctx, persist=self.persist)
+        with metered():
+            try:
+                final = graph.invoke(
+                    cast(SprintMatchAgentState, state), config, context=agent_ctx, **self._run_kwargs()
+                )
+            except Exception as exc:
+                values, next_nodes = self._snapshot(graph, config)
+                return self._interrupted({**state, **values}, agent_ctx, exc, next_nodes)
+        return self._final(final)
+
+    def _run_kwargs(self) -> dict[str, Any]:
+        return {"durability": "sync"} if self.runtime.checkpoints.enabled else {}
+
+    def _snapshot(self, graph: Any, config: Any) -> tuple[dict[str, Any], tuple[str, ...]]:
+        if not self.runtime.checkpoints.enabled:
+            return {}, ()
+        try:
+            snap = graph.get_state(config)
+        except Exception:
+            return {}, ()
+        return dict(snap.values or {}), tuple(snap.next)
+
+    def stream(self, ctx: RequestContext, request: RecommendationRequest) -> Iterator[dict[str, Any]]:
+        run_id = uuid.uuid4()
+        state = self._initial_state(
+            ctx,
+            request,
+            run_id,
+            idempotency_key=None,
+            previous_snapshot=None,
+            revalidated_from_id=None,
+            retry_of_id=None,
+        )
+        graph = self.runtime.sync_graph()
+        config = self.runtime.config(str(run_id))
+        agent_ctx = self.runtime.context(ctx, persist=self.persist)
+        mapping = self.container.schema_mapping
+        yield {
+            "event": "started",
+            "recommendation_id": str(run_id),
+            "agent_mode": agent_ctx.agent_mode.value,
+            "adapter_kind": self.container.adapter_kind,
+            "discovered_concepts": mapping.available_concepts() if mapping is not None else [],
+        }
+        final: dict[str, Any] | None = None
+        with metered():
+            try:
+                for chunk in graph.stream(
+                    cast(SprintMatchAgentState, state),
+                    config,
+                    context=agent_ctx,
+                    stream_mode="updates",
+                    **self._run_kwargs(),
+                ):
+                    yield from _sse_events(chunk)
+                    for update in chunk.values():
+                        if isinstance(update, dict) and "final_recommendation" in update:
+                            final = update["final_recommendation"]
+                response = RecommendationResponse.model_validate(final)
+            except Exception as exc:
+                values, next_nodes = self._snapshot(graph, config)
+                response = self._interrupted({**state, **values}, agent_ctx, exc, next_nodes)
+        yield {"event": "result", "recommendation": response.model_dump(mode="json")}
+
+    def resume(self, ctx: RequestContext, run_id: uuid.UUID) -> RecommendationResponse:
+        graph = self.runtime.sync_graph()
+        config = self.runtime.config(str(run_id))
+        values, next_nodes = self._snapshot(graph, config)
+        action = self._resume_action(ctx, run_id, values, next_nodes)
+        if isinstance(action, RecommendationRequest):
+            return self.create(ctx, action, retry_of_id=run_id)
+        agent_ctx = self.runtime.context(ctx, persist=self.persist)
+        with metered():
+            try:
+                final = graph.invoke(None, config, context=agent_ctx, **self._run_kwargs())
+            except Exception as exc:
+                after, after_next = self._snapshot(graph, config)
+                return self._interrupted({**values, **after}, agent_ctx, exc, after_next)
+        return self._final(final)
+
+    def _resume_action(
+        self, ctx: RequestContext, run_id: uuid.UUID, values: dict[str, Any], next_nodes: tuple[str, ...]
+    ) -> RecommendationRequest | None:
+        """None -> continue from the checkpoint; a request -> re-run as a new run linked to ``run_id``."""
+        stored = self._stored(ctx, run_id, required=False)
+        if values and values.get("company_id") != str(ctx.company.id):
+            raise NotFoundError("Agent run not found")
+        if values and next_nodes:
+            return None
+        if stored is None:
+            raise NotFoundError("Agent run not found")
+        if stored.status == RecommendationStatus.FAILED:
+            return RecommendationRequest.model_validate(stored.request_payload)
+        raise RunNotResumableError(
+            "Run already completed successfully; request a new recommendation or revalidate it instead"
+        )
+
+    # run (async: FastAPI)
+    async def acreate(
+        self,
+        ctx: RequestContext,
+        request: RecommendationRequest,
+        *,
+        idempotency_key: str | None = None,
+        previous_snapshot: dict[str, Any] | None = None,
+        revalidated_from_id: uuid.UUID | None = None,
+        retry_of_id: uuid.UUID | None = None,
+    ) -> RecommendationResponse:
+        replay = await asyncio.to_thread(self._replay, ctx, idempotency_key)
+        if replay is not None:
+            return replay
+        run_id = uuid.uuid4()
+        state = self._initial_state(
+            ctx,
+            request,
+            run_id,
+            idempotency_key=idempotency_key,
+            previous_snapshot=previous_snapshot,
+            revalidated_from_id=revalidated_from_id,
+            retry_of_id=retry_of_id,
+        )
+        graph = await self.runtime.async_graph()
+        config = self.runtime.config(str(run_id))
+        agent_ctx = await asyncio.to_thread(self.runtime.context, ctx, persist=self.persist)
+        with metered():
+            try:
+                final = await graph.ainvoke(
+                    cast(SprintMatchAgentState, state), config, context=agent_ctx, **self._run_kwargs()
+                )
+            except Exception as exc:
+                values, next_nodes = await self._asnapshot(graph, config)
+                return await asyncio.to_thread(
+                    self._interrupted, {**state, **values}, agent_ctx, exc, next_nodes
+                )
+        return self._final(final)
+
+    async def _asnapshot(self, graph: Any, config: Any) -> tuple[dict[str, Any], tuple[str, ...]]:
+        if not self.runtime.checkpoints.enabled:
+            return {}, ()
+        try:
+            snap = await graph.aget_state(config)
+        except Exception:
+            return {}, ()
+        return dict(snap.values or {}), tuple(snap.next)
+
+    async def astream(
+        self, ctx: RequestContext, request: RecommendationRequest
+    ) -> AsyncIterator[dict[str, Any]]:
+        run_id = uuid.uuid4()
+        state = self._initial_state(
+            ctx,
+            request,
+            run_id,
+            idempotency_key=None,
+            previous_snapshot=None,
+            revalidated_from_id=None,
+            retry_of_id=None,
+        )
+        graph = await self.runtime.async_graph()
+        config = self.runtime.config(str(run_id))
+        agent_ctx = await asyncio.to_thread(self.runtime.context, ctx, persist=self.persist)
+        mapping = self.container.schema_mapping
+        yield {
+            "event": "started",
+            "recommendation_id": str(run_id),
+            "agent_mode": agent_ctx.agent_mode.value,
+            "adapter_kind": self.container.adapter_kind,
+            "discovered_concepts": mapping.available_concepts() if mapping is not None else [],
+        }
+        final: dict[str, Any] | None = None
+        with metered():
+            try:
+                async for chunk in graph.astream(
+                    cast(SprintMatchAgentState, state),
+                    config,
+                    context=agent_ctx,
+                    stream_mode="updates",
+                    **self._run_kwargs(),
+                ):
+                    for event in _sse_events(chunk):
+                        yield event
+                    for update in chunk.values():
+                        if isinstance(update, dict) and "final_recommendation" in update:
+                            final = update["final_recommendation"]
+                response = RecommendationResponse.model_validate(final)
+            except Exception as exc:
+                values, next_nodes = await self._asnapshot(graph, config)
+                response = await asyncio.to_thread(
+                    self._interrupted, {**state, **values}, agent_ctx, exc, next_nodes
+                )
+        yield {"event": "result", "recommendation": response.model_dump(mode="json")}
+
+    async def aresume(self, ctx: RequestContext, run_id: uuid.UUID) -> RecommendationResponse:
+        graph = await self.runtime.async_graph()
+        config = self.runtime.config(str(run_id))
+        values, next_nodes = await self._asnapshot(graph, config)
+        action = await asyncio.to_thread(self._resume_action, ctx, run_id, values, next_nodes)
+        if isinstance(action, RecommendationRequest):
+            return await self.acreate(ctx, action, retry_of_id=run_id)
+        agent_ctx = await asyncio.to_thread(self.runtime.context, ctx, persist=self.persist)
+        with metered():
+            try:
+                final = await graph.ainvoke(None, config, context=agent_ctx, **self._run_kwargs())
+            except Exception as exc:
+                after, after_next = await self._asnapshot(graph, config)
+                return await asyncio.to_thread(
+                    self._interrupted, {**values, **after}, agent_ctx, exc, after_next
+                )
+        return self._final(final)
+
+    # stored runs
+    def _stored(
+        self, ctx: RequestContext, run_id: uuid.UUID, *, required: bool = True
+    ) -> StoredRecommendation | None:
+        with self.container.uow_factory(read_only=True) as uow:
+            stored = uow.recommendations.get_run(ctx.company.id, run_id)
+        if stored is None and required:
+            raise NotFoundError("Recommendation not found")
+        return stored
+
+    def get(self, ctx: RequestContext, recommendation_id: uuid.UUID) -> RecommendationResponse:
+        stored = self._stored(ctx, recommendation_id)
+        assert stored is not None
+        return RecommendationResponse.model_validate(stored.result_snapshot)
+
+    def get_run(self, ctx: RequestContext, run_id: uuid.UUID) -> StoredRecommendation:
+        stored = self._stored(ctx, run_id)
+        assert stored is not None
+        return stored
+
+    def candidates(self, ctx: RequestContext, recommendation_id: uuid.UUID) -> list[CandidateOut]:
+        r = self.get(ctx, recommendation_id)
+        return [
+            *([r.primary_candidate] if r.primary_candidate else []),
+            *r.alternatives,
+            *r.excluded_candidates,
+        ]
+
+    def node_logs(self, ctx: RequestContext, run_id: uuid.UUID) -> list[ExecutionTraceEntry]:
+        self._stored(ctx, run_id)
+        with self.container.uow_factory(read_only=True) as uow:
+            return uow.recommendations.list_node_logs(ctx.company.id, run_id)
+
+    def tool_executions(self, ctx: RequestContext, run_id: uuid.UUID) -> list[ToolExecutionRecord]:
+        self._stored(ctx, run_id)
+        with self.container.uow_factory(read_only=True) as uow:
+            return uow.recommendations.list_tool_executions(ctx.company.id, run_id)
+
+    def run_errors(self, ctx: RequestContext, run_id: uuid.UUID) -> list[RunErrorRecord]:
+        self._stored(ctx, run_id)
+        with self.container.uow_factory(read_only=True) as uow:
+            return uow.recommendations.list_run_errors(ctx.company.id, run_id)
+
+    def checkpoints(self, ctx: RequestContext, run_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Sanitized checkpoint history (no state values): step, writing node, next nodes, time."""
+        graph = self.runtime.sync_graph()
+        if not self.runtime.checkpoints.enabled:
+            return []
+        config = self.runtime.config(str(run_id))
+        history = list(graph.get_state_history(config))
+        if not history or history[0].values.get("company_id") != str(ctx.company.id):
+            raise NotFoundError("No checkpoints for this run")
+        return [
+            {
+                "checkpoint_id": s.config["configurable"].get("checkpoint_id"),
+                "step": s.metadata.get("step") if s.metadata else None,
+                "source": s.metadata.get("source") if s.metadata else None,
+                "next": list(s.next),
+                "created_at": s.created_at,
+                "execution_status": s.values.get("execution_status"),
+                "research_rounds": s.values.get("research_rounds"),
+                "tool_calls": len(s.values.get("agent_tool_results", [])),
+            }
+            for s in history
+        ]
+
+    def revalidate(
+        self, ctx: RequestContext, recommendation_id: uuid.UUID, *, as_of: datetime | None = None
+    ) -> RecommendationResponse:
+        stored = self._stored(ctx, recommendation_id)
+        assert stored is not None
+        return self.create(
+            ctx,
+            self._revalidation_request(stored, as_of),
+            previous_snapshot=stored.result_snapshot,
+            revalidated_from_id=recommendation_id,
+        )
+
+    async def arevalidate(
+        self, ctx: RequestContext, recommendation_id: uuid.UUID, *, as_of: datetime | None = None
+    ) -> RecommendationResponse:
+        stored = await asyncio.to_thread(self._stored, ctx, recommendation_id)
+        assert stored is not None
+        return await self.acreate(
+            ctx,
+            self._revalidation_request(stored, as_of),
+            previous_snapshot=stored.result_snapshot,
+            revalidated_from_id=recommendation_id,
+        )
+
+    @staticmethod
+    def _revalidation_request(stored: StoredRecommendation, as_of: datetime | None) -> RecommendationRequest:
+        """Same task and execution window, evaluated against the *current* data."""
+        original = RecommendationRequest.model_validate(stored.request_payload)
+        window = stored.result_snapshot.get("execution_window")
+        return original.model_copy(
+            update={
+                "as_of": as_of or datetime.now(UTC),
+                "execution_window": ExecutionWindowRequest(
+                    start=datetime.fromisoformat(window["start"]),
+                    deadline=datetime.fromisoformat(window["end"]),
+                )
+                if window
+                else original.execution_window,
+            }
+        )
+
+
+def sse(event: dict[str, Any]) -> str:
+    return f"event: {event['event']}\ndata: {json.dumps(event, default=str)}\n\n"

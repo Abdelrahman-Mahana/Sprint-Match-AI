@@ -14,14 +14,23 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from sqlalchemy import Engine, create_engine, delete, func, insert, select
 
-from app.agents import graph as routing
-from app.agents import nodes
-from app.agents import nodes as finalize
-from app.agents.graph import AgentRuntime, build_graph, mermaid
-from app.agents.state import AgentContext, CheckpointStore
-from app.application.runner import RecommendationService
-from app.application.services import AppContainer, RecommendationPipeline, RequestContext
+from app import agent
+from app import agent as nodes
+from app import agent as routing
+from app.agent import AgentContext, AgentRuntime, CheckpointStore, RecommendationService, build_graph, mermaid
 from app.core import DataSourceUnavailableError, RunNotResumableError, Settings
+from app.database import (
+    AgentToolExecutionModel,
+    EmployeeModel,
+    LeaveRecordModel,
+    RecommendationCandidateModel,
+    RecommendationRunModel,
+    RecommendationScoreComponentModel,
+    SqlAlchemyUnitOfWorkFactory,
+    TaskAssignmentModel,
+    TaskModel,
+    create_session_factory,
+)
 from app.domain import (
     AgentMode,
     AvailabilityStatus,
@@ -30,7 +39,8 @@ from app.domain import (
     RecommendationStatus,
     ScoringConfig,
 )
-from app.infrastructure.llm import (
+from app.engine import AppContainer, RecommendationPipeline, RequestContext
+from app.llm import (
     ChatTurn,
     LLMUnavailableError,
     MockLLMProvider,
@@ -39,18 +49,6 @@ from app.infrastructure.llm import (
     final_turn,
     tool_call,
 )
-from app.infrastructure.orm import (
-    AgentToolExecutionModel,
-    EmployeeModel,
-    LeaveRecordModel,
-    RecommendationCandidateModel,
-    RecommendationRunModel,
-    RecommendationScoreComponentModel,
-    TaskAssignmentModel,
-    TaskModel,
-    create_session_factory,
-)
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
 from app.schemas import (
     CandidateOut,
     ExecutionWindowRequest,
@@ -454,7 +452,7 @@ def test_sync_stream(test_settings: Settings, pg_engine: Engine, ctx: RequestCon
 def test_final_validation_failure_routes_to_failure_node(
     container: AppContainer, ctx: RequestContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(finalize, "check_invariants", lambda result: ["corrupted ranking"])
+    monkeypatch.setattr(agent, "check_invariants", lambda result: ["corrupted ranking"])
     r = RecommendationService(container).create(ctx, REQUEST)
     assert r.status == RecommendationStatus.FAILED and r.primary_candidate is None and r.explanation is None
     err = next(e for e in r.errors if e.code == "FINAL_VALIDATION_FAILED")

@@ -12,9 +12,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.state import AgentContext, AgentLimits, SprintMatchAgentState
-from app.agents.tools import build_tool_node
-from app.application.services import AppContainer, RequestContext, task_input_from_record
+from app.agent import AgentContext, AgentLimits, SprintMatchAgentState
 from app.domain import (
     Assignment,
     AssignmentStatus,
@@ -44,6 +42,8 @@ from app.domain import (
     TaskPriority,
     TaskRequirements,
 )
+from app.engine import AppContainer, RequestContext, task_input_from_record
+from app.tools import build_tool_node
 
 # ===========================================================================
 # Entity & Workforce Builders

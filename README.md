@@ -6,10 +6,10 @@ Given a task and execution window, SprintMatch AI analyses technical requirement
 
 ## Key Architecture Properties
 
-- **Deterministic Core:** Availability, workload capacity, eligibility gates, and 7-criterion weighted scoring live in pure Python (`app/intelligence/`) under versioned policies (`app/domain/policies.py`). Same inputs always yield identical rankings.
-- **Zero-Hallucination Dual-Plane Agent:** A compiled LangGraph `StateGraph` (`app/agents/graph.py`) runs an optional LLM workforce research loop over read-only database tools (`app/agents/tools/`), followed by direct PostgreSQL ingestion, deterministic evaluation, and independent final invariant checks before saving.
-- **Provider-Independent LLM Integration:** Supports OpenAI-compatible APIs, Ollama, Mock, or `none` (pure deterministic mode) via `app/infrastructure/llm/`.
-- **Adaptive Schema Discovery:** Connects natively to the bundled PostgreSQL schema or adapts dynamically to external SQL databases via `app/infrastructure/schema_discovery/` and `app/infrastructure/adaptive/`.
+- **Deterministic Core:** Availability, workload capacity, eligibility gates, and 7-criterion weighted scoring live in pure Python (`app/engine.py`, `app/analyzer.py`) under versioned policies (`app/domain.py`). Same inputs always yield identical rankings.
+- **Zero-Hallucination Dual-Plane Agent:** A compiled 16-node LangGraph `StateGraph` (`app/agent.py`) runs an optional LLM workforce research loop over 20 read-only database tools (`app/tools.py`), followed by direct PostgreSQL ingestion, deterministic evaluation, and independent final invariant checks before saving.
+- **Provider-Independent LLM Integration:** Supports OpenAI-compatible APIs, Ollama, Mock, or `none` (pure deterministic mode) via `app/llm.py`.
+- **Adaptive Schema Discovery:** Connects natively to the bundled PostgreSQL schema (`app/database.py`) or adapts dynamically to external SQL databases via `app/discovery.py` and `app/adaptive.py`.
 
 ## Requirements
 
@@ -45,15 +45,20 @@ Open `http://localhost:8000/docs` for Swagger API documentation or `http://local
 
 ```text
 app/
-  main.py            FastAPI factory, lifespan, middleware, and router wiring
-  core.py            Settings (.env), logging with secret redaction, API key auth, exceptions, Windows event loop
-  domain.py          Domain enums, error categories, immutable entities, policies, and repository protocols
-  schemas.py         Pydantic v2 API request/response and agent tool schemas
-  api/               REST routers & dependencies (deps, agent, tasks, workforce, database)
-  application/       Services & DI container (services), agent read-only queries (queries), agent runner/SSE (runner)
-  agents/            LangGraph StateGraph (graph), state/checkpointer (state), nodes, and read-only tools/policy
-  intelligence/      Deterministic engines: analyzer, capacity, scoring
-  infrastructure/    SQLAlchemy models (orm), repositories, discovery, adaptive DB adapter, and LLM providers
+  main.py            FastAPI factory, lifespan, middleware, static UI mount, and router wiring
+  core.py            Settings (.env), logging with secret redaction, API key auth, rate limiting, exceptions, Windows event loop
+  domain.py          Domain enums, error categories, immutable entities, versioned policies, and repository/UoW protocols
+  schemas.py         Pydantic v2 API request/response DTOs and read-only agent tool output schemas
+  routes.py          Core REST routers & FastAPI DI (/health, /ready, /agent, /recommendations, /evaluation, /employees, /tasks, /workforce)
+  routes_db.py       Database studio & inspector REST router (/api/v1/database/*: connect, schema-mapping, remap, tables, SQL)
+  analyzer.py        Task intelligence: LLM prompts, injection firewall, bilingual normalization/hints, semantic skill matcher, TaskAnalyzer
+  engine.py          Deterministic core (capacity, calendar, performance, eligibility, 7-criterion scoring, explanations) & AppContainer/Services
+  tools.py           Agent tool plane: AgentContext/RunWorkspace/AgentLimits, AgentQueryService (20 read-only queries), ToolCallPolicy (7 gates), 20 @tool wrappers
+  agent.py           Complete LangGraph 16-node StateGraph, state schema, CheckpointStore, AgentRuntime, RecommendationService & SSE streaming
+  llm.py             Provider-independent LLM clients (OpenAI-compatible, Ollama, Mock), usage metering, and ProviderChatModel (native + JSON plan)
+  database.py        Native PostgreSQL engine/session factories, SQLAlchemy Base + 24 ORM models, 7 SQL repositories, and SqlAlchemyUnitOfWork
+  discovery.py       Safe SQL helpers, SchemaMapping persistence, and dynamic SchemaDiscovery (heuristics + optional LLM refinement)
+  adaptive.py        Read-only adaptive SQL repositories, deterministic IdRegistry, value coercions, AdaptiveUnitOfWork, and native-vs-adaptive resolver
   static/            Self-contained web UI (index.html) served directly by FastAPI
 alembic/             PostgreSQL schema migrations
 scripts/             Unified CLI (cli.py) and deterministic demo dataset catalog/generator/seeder (demo_data.py)

@@ -21,7 +21,7 @@ from app.domain import (
     WindowPreset,
     WorkloadCertainty,
 )
-from app.intelligence.capacity import (
+from app.engine import (
     WorkforceCalculator,
     build_work_blocks,
     next_working_days,

@@ -1,34 +1,37 @@
+"""Core HTTP API routers and FastAPI dependencies: health/readiness, agent & recommendations, evaluation, employees, tasks, and workforce endpoints."""
+
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
 
-from app.api.deps import AsOfDep, Manager, ServicesDep, Viewer, WindowDep
-from app.application.services import RequestContext, Services
-from app.core import get_settings
-from app.domain import (
-    AssignmentStatus,
-    AttendanceStatus,
-    EmploymentStatus,
-    LeaveStatus,
-    LeaveType,
-    SkillVerificationStatus,
-    TaskCategory,
-    TaskComplexity,
-    TaskPriority,
-    TaskStatus,
+from app.agent import RecommendationService, runtime_for, sse
+from app.core import (
+    ApiKeyAuthenticator,
+    AuthenticationError,
+    DataSourceUnavailableError,
+    InputValidationError,
+    Principal,
+    RateLimiter,
+    get_settings,
+    request_id_var,
 )
-from app.infrastructure.orm import (
+from app.database import (
     AttendanceRecordModel,
     DepartmentModel,
     EmployeeCommitmentModel,
@@ -37,6 +40,7 @@ from app.infrastructure.orm import (
     LeaveRecordModel,
     ProjectModel,
     SkillModel,
+    SqlAlchemyUnitOfWork,
     TaskAssignmentModel,
     TaskModel,
     TaskOutcomeModel,
@@ -47,17 +51,939 @@ from app.infrastructure.orm import (
     create_db_engine,
     create_session_factory,
 )
-from app.infrastructure.repositories import SqlAlchemyUnitOfWork
+from app.domain import (
+    AssignmentStatus,
+    AttendanceStatus,
+    Employee,
+    EmploymentStatus,
+    EvaluationSummary,
+    LeaveStatus,
+    LeaveType,
+    NewTaskOutcome,
+    RecommendationStatus,
+    Role,
+    SkillVerificationStatus,
+    TaskAnalysis,
+    TaskCategory,
+    TaskComplexity,
+    TaskPriority,
+    TaskRecord,
+    TaskStatus,
+    WindowPreset,
+)
+from app.engine import AppContainer, RequestContext, Services
+from app.llm import ProviderCapabilities
 from app.schemas import (
+    AgentHealthOut,
+    AgentRunOut,
     AvailabilityOut,
+    CandidateOut,
+    CheckpointOut,
+    CreatedOut,
+    Employee360Out,
+    EmployeePage,
+    ErrorResponse,
     ExecutionWindowRequest,
+    LLMHealthOut,
+    NodeLogOut,
+    PerformanceOut,
+    RecommendationRequest,
+    RecommendationResponse,
+    RunErrorOut,
+    TaskOutcomeRequest,
+    TaskPage,
+    TaskSpecification,
+    ToolExecutionOut,
     WorkforceAnalysisOut,
     WorkforceAnalysisRequest,
 )
+from app.tools import TOOL_NAMES
+
+# ===========================================================================
+# Auth, Rate Limit & Container Dependencies
+# ===========================================================================
+
+def get_container(request: Request) -> AppContainer:
+    container: AppContainer = request.app.state.container
+    return container
+
+
+def get_principal(
+    request: Request, x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None
+) -> Principal:
+    authenticator: ApiKeyAuthenticator = request.app.state.authenticator
+    return authenticator.authenticate(x_api_key)
+
+
+def _context(principal: Principal, container: AppContainer) -> RequestContext:
+    with container.uow_factory() as uow:
+        company = uow.companies.get_by_code(principal.company_code)
+    if company is None:
+        raise AuthenticationError("API key is bound to an unknown company")
+    return RequestContext(
+        company=company, actor=principal.name, role=principal.role, request_id=request_id_var.get() or "n/a"
+    )
+
+
+def require_role(role: Role):  # type: ignore[no-untyped-def]
+    def dependency(
+        principal: Annotated[Principal, Depends(get_principal)],
+        container: Annotated[AppContainer, Depends(get_container)],
+    ) -> RequestContext:
+        principal.require(role)
+        return _context(principal, container)
+
+    return dependency
+
+
+def rate_limited(request: Request, principal: Annotated[Principal, Depends(get_principal)]) -> None:
+    limiter: RateLimiter = request.app.state.rate_limiter
+    limiter.check(principal.name)
+
+
+def services(container: Annotated[AppContainer, Depends(get_container)]) -> Iterator[Services]:
+    """One unit of work per request; routes commit explicitly when they write."""
+    with container.uow_factory() as uow:
+        yield container.services(uow)
+
+
+Viewer = Annotated[RequestContext, Depends(require_role(Role.VIEWER))]
+Manager = Annotated[RequestContext, Depends(require_role(Role.MANAGER))]
+ServicesDep = Annotated[Services, Depends(services)]
+ContainerDep = Annotated[AppContainer, Depends(get_container)]
+
+
+def window_query(
+    preset: Annotated[WindowPreset | None, Query(description="Execution window preset")] = None,
+    start: Annotated[datetime | None, Query(description="Window start (ISO-8601 with offset)")] = None,
+    deadline: Annotated[datetime | None, Query(description="Window end (ISO-8601 with offset)")] = None,
+    working_days: Annotated[int | None, Query(ge=1, le=60)] = None,
+) -> ExecutionWindowRequest | None:
+    if preset is None and start is None and deadline is None:
+        return ExecutionWindowRequest(preset=WindowPreset.NEXT_WORKING_DAYS, working_days=working_days)
+    return ExecutionWindowRequest(preset=preset, start=start, deadline=deadline, working_days=working_days)
+
+
+def as_of_query(
+    as_of: Annotated[datetime | None, Query(description="Evaluation instant; defaults to now")] = None,
+) -> datetime:
+    if as_of is None:
+        return datetime.now(UTC)
+    if as_of.tzinfo is None:
+        raise InputValidationError("as_of must include a timezone offset")
+    return as_of
+
+
+WindowDep = Annotated[ExecutionWindowRequest | None, Depends(window_query)]
+AsOfDep = Annotated[datetime, Depends(as_of_query)]
+
+# ===========================================================================
+# Health & Readiness Routers
+# ===========================================================================
+
+health_router = APIRouter(tags=["health"])
+
+
+@health_router.get("/health")
+def health() -> dict[str, str]:
+    """Liveness: the process is up. Does not touch dependencies."""
+    return {"status": "ok"}
+
+
+@health_router.get("/ready")
+def ready(container: ContainerDep, check_llm: bool = False) -> JSONResponse:
+    """Readiness: the database is reachable. The LLM is optional and only reported (never required)."""
+    body: dict[str, Any] = {"database": "ok"}
+    code = 200
+    try:
+        with container.uow_factory() as uow:
+            uow.ping()
+    except DataSourceUnavailableError:
+        body["database"] = "unavailable"
+        code = 503
+    if container.llm is None:
+        body["llm"] = {"configured": False}
+    elif check_llm:
+        h = container.llm.health_check()
+        body["llm"] = {
+            "configured": True,
+            "provider": h.provider,
+            "model": h.model,
+            "ok": h.ok,
+            "latency_ms": h.latency_ms,
+            "detail": h.detail,
+        }
+    else:
+        body["llm"] = {"configured": True, "provider": container.llm.name, "model": container.llm.model}
+    body["status"] = "ready" if code == 200 else "not_ready"
+    return JSONResponse(status_code=code, content=body)
+
+
+# /api/v1/health/* (authenticated: these may call the LLM provider)
+health_v1_router = APIRouter(prefix="/health", tags=["health"])
+
+
+def _caps(c: ProviderCapabilities | None) -> dict[str, Any] | None:
+    return asdict(c) if c is not None else None
+
+
+@health_v1_router.get("/llm", response_model=LLMHealthOut)
+async def llm_health(_: Viewer, container: ContainerDep, probe: bool = True) -> LLMHealthOut:
+    """Provider reachability, configured model and capabilities (tool calling probed once and cached)."""
+    llm = container.llm
+    if llm is None:
+        return LLMHealthOut(configured=False)
+    h = await asyncio.to_thread(llm.health_check)
+    caps = await asyncio.to_thread(llm.capabilities, probe=probe) if h.ok else llm.capabilities()
+    return LLMHealthOut(
+        configured=True,
+        provider=h.provider,
+        model=h.model,
+        ok=h.ok,
+        latency_ms=h.latency_ms,
+        detail=h.detail,
+        capabilities=_caps(caps),
+    )
+
+
+@health_v1_router.get("/agent", response_model=AgentHealthOut)
+async def agent_health(_: Viewer, container: ContainerDep) -> AgentHealthOut:
+    """Compiled graph, registered tools, resolved agent mode and checkpointer readiness."""
+    runtime = runtime_for(container)
+    decision = await asyncio.to_thread(runtime.mode)
+    graph = runtime.graph_for(None).get_graph()
+    store = runtime.checkpoints
+    try:
+        checkpoint_ok = bool(await store.async_saver()) if store.enabled else False
+        checkpoint_detail = None
+    except Exception as exc:  # report, never crash the health endpoint
+        checkpoint_ok, checkpoint_detail = False, type(exc).__name__
+    ok = checkpoint_ok or not store.enabled
+    return AgentHealthOut(
+        status="ok" if ok else "degraded",
+        graph={
+            "name": "sprintmatch_agent",
+            "nodes": sorted(n for n in graph.nodes if not n.startswith("__")),
+            "edges": len(graph.edges),
+        },
+        tools=list(TOOL_NAMES),
+        agent_mode=decision.mode.value,
+        agent_mode_reason=decision.reason,
+        capabilities=_caps(decision.capabilities),
+        checkpointer={
+            "backend": store.backend,
+            "schema": store.schema if store.backend == "postgres" else None,
+            "ok": checkpoint_ok,
+            "detail": checkpoint_detail,
+            "retention_days": store.retention_days,
+        },
+        limits=asdict(runtime.limits),
+    )
+
+
+# ===========================================================================
+# Agent Endpoints (/agent/*)
+# ===========================================================================
+
+agent_router = APIRouter(prefix="/agent", tags=["agent"])
+
+_ERROR_STATUS = {
+    "NOT_FOUND": 404,
+    "INVALID_INPUT": 422,
+    "DATABASE_UNAVAILABLE": 503,
+    "CHECKPOINT_UNAVAILABLE": 503,
+    "PROVIDER_UNAVAILABLE": 503,
+    "TIMEOUT": 504,
+}
+IdempotencyKey = Annotated[
+    str | None,
+    Header(
+        alias="Idempotency-Key",
+        max_length=120,
+        description="Repeat-safe key: a second request with the same key returns the stored result",
+    ),
+]
+
+
+def recommendation_http(response: RecommendationResponse, success_code: int) -> JSONResponse:
+    """Business outcomes (NEEDS_INPUT, NO_SUITABLE_CANDIDATE ...) are successful requests; FAILED maps by cause."""
+    code = 200 if response.idempotent_replay else success_code
+    if response.status == RecommendationStatus.FAILED:
+        code = next((_ERROR_STATUS[e.code] for e in response.errors if e.code in _ERROR_STATUS), 500)
+    return JSONResponse(status_code=code, content=response.model_dump(mode="json"))
+
+
+_RESPONSES: dict[int | str, dict[str, object]] = {
+    404: {"model": RecommendationResponse},
+    422: {"model": ErrorResponse},
+    503: {"model": RecommendationResponse},
+}
+
+
+@agent_router.post(
+    "/recommend",
+    response_model=RecommendationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limited)],
+    responses=_RESPONSES,
+    summary="Run the LangGraph recommendation agent (async; never assigns automatically)",
+)
+async def recommend(
+    body: RecommendationRequest, ctx: Manager, container: ContainerDep, idempotency_key: IdempotencyKey = None
+) -> JSONResponse:
+    result = await RecommendationService(container).acreate(ctx, body, idempotency_key=idempotency_key)
+    return recommendation_http(result, status.HTTP_201_CREATED)
+
+
+@agent_router.post(
+    "/recommend/stream",
+    dependencies=[Depends(rate_limited)],
+    summary="Run the agent and stream node/tool progress as Server-Sent Events (graph.astream)",
+    response_class=StreamingResponse,
+)
+async def recommend_stream(
+    body: RecommendationRequest, ctx: Manager, container: ContainerDep
+) -> StreamingResponse:
+    async def events() -> AsyncIterator[str]:
+        async for event in RecommendationService(container).astream(ctx, body):
+            yield sse(event)
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@agent_router.get("/runs/{run_id}", response_model=AgentRunOut)
+def get_run(run_id: UUID, ctx: Viewer, container: ContainerDep) -> AgentRunOut:
+    return AgentRunOut.from_stored(RecommendationService(container).get_run(ctx, run_id))
+
+
+@agent_router.get("/runs/{run_id}/logs", response_model=list[NodeLogOut], summary="Node-level execution log")
+def run_logs(run_id: UUID, ctx: Viewer, container: ContainerDep) -> list[NodeLogOut]:
+    logs = RecommendationService(container).node_logs(ctx, run_id)
+    return [NodeLogOut.from_entry(i, e) for i, e in enumerate(logs, start=1)]
+
+
+@agent_router.get("/runs/{run_id}/tools", response_model=list[ToolExecutionOut], summary="Tool calls of the agent")
+def run_tools(run_id: UUID, ctx: Viewer, container: ContainerDep) -> list[ToolExecutionOut]:
+    return [
+        ToolExecutionOut.from_record(r) for r in RecommendationService(container).tool_executions(ctx, run_id)
+    ]
+
+
+@agent_router.get("/runs/{run_id}/errors", response_model=list[RunErrorOut])
+def run_errors(run_id: UUID, ctx: Viewer, container: ContainerDep) -> list[RunErrorOut]:
+    return [RunErrorOut.from_record(r) for r in RecommendationService(container).run_errors(ctx, run_id)]
+
+
+@agent_router.get("/runs/{run_id}/candidates", response_model=list[CandidateOut])
+def run_candidates(run_id: UUID, ctx: Viewer, container: ContainerDep) -> list[CandidateOut]:
+    return RecommendationService(container).candidates(ctx, run_id)
+
+
+@agent_router.get(
+    "/runs/{run_id}/checkpoints",
+    response_model=list[CheckpointOut],
+    summary="Sanitized LangGraph checkpoint history (no state values)",
+)
+def run_checkpoints(run_id: UUID, ctx: Viewer, container: ContainerDep) -> list[CheckpointOut]:
+    return [CheckpointOut(**c) for c in RecommendationService(container).checkpoints(ctx, run_id)]
+
+
+@agent_router.post(
+    "/runs/{run_id}/retry",
+    response_model=RecommendationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limited)],
+    responses={**_RESPONSES, 409: {"model": ErrorResponse}},
+    summary="Resume a run from its checkpoint (or re-run a completed FAILED run as a new linked run)",
+)
+async def retry_run(run_id: UUID, ctx: Manager, container: ContainerDep) -> JSONResponse:
+    result = await RecommendationService(container).aresume(ctx, run_id)
+    return recommendation_http(result, status.HTTP_201_CREATED)
+
+# ===========================================================================
+# Recommendation Endpoints (/recommendations/*)
+# ===========================================================================
+
+recommendations_router = APIRouter(prefix="/recommendations", tags=["recommendations"])
+
+
+@recommendations_router.post(
+    "",
+    response_model=RecommendationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limited)],
+    responses={
+        404: {"model": RecommendationResponse},
+        503: {"model": RecommendationResponse},
+        422: {"model": ErrorResponse},
+    },
+    summary="Recommend an employee for a task via the LangGraph agent (never assigns automatically)",
+)
+async def create_recommendation(
+    body: RecommendationRequest, ctx: Manager, container: ContainerDep, idempotency_key: IdempotencyKey = None
+) -> JSONResponse:
+    result = await RecommendationService(container).acreate(ctx, body, idempotency_key=idempotency_key)
+    return recommendation_http(result, status.HTTP_201_CREATED)
+
+
+@recommendations_router.get("/{recommendation_id}", response_model=RecommendationResponse)
+def get_recommendation(
+    recommendation_id: UUID, ctx: Viewer, container: ContainerDep
+) -> RecommendationResponse:
+    return RecommendationService(container).get(ctx, recommendation_id)
+
+
+@recommendations_router.post(
+    "/{recommendation_id}/revalidate",
+    response_model=RecommendationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limited)],
+    summary="Re-evaluate the same task and window against current workforce data",
+)
+async def revalidate_recommendation(
+    recommendation_id: UUID, ctx: Manager, container: ContainerDep, as_of: AsOfDep
+) -> JSONResponse:
+    result = await RecommendationService(container).arevalidate(ctx, recommendation_id, as_of=as_of)
+    return recommendation_http(result, status.HTTP_201_CREATED)
+
+
+@recommendations_router.get("/{recommendation_id}/candidates", response_model=list[CandidateOut])
+def list_candidates(recommendation_id: UUID, ctx: Viewer, container: ContainerDep) -> list[CandidateOut]:
+    return RecommendationService(container).candidates(ctx, recommendation_id)
+
+# ===========================================================================
+# Evaluation & Outcome Endpoints (/evaluation/*)
+# ===========================================================================
+
+evaluation_router = APIRouter(tags=["evaluation"])
+
+
+@evaluation_router.post("/task-outcomes", response_model=CreatedOut, status_code=status.HTTP_201_CREATED)
+def record_task_outcome(body: TaskOutcomeRequest, ctx: Manager, svc: ServicesDep) -> CreatedOut:
+    outcome_id = svc.uow.performance.record_outcome(
+        ctx.company.id,
+        NewTaskOutcome(
+            **body.model_dump(exclude={"reviewed_at"}), reviewed_at=body.reviewed_at or datetime.now(UTC)
+        ),
+    )
+    svc.uow.audit.record(ctx.company.id, ctx.actor, "task_outcome.recorded", "task_outcome", str(outcome_id))
+    svc.uow.commit()
+    return CreatedOut(id=outcome_id)
+
+
+@evaluation_router.get("/evaluation/metrics", response_model=EvaluationSummary)
+@evaluation_router.get("/evaluation/summary", response_model=EvaluationSummary)
+def evaluation_summary(ctx: Viewer, svc: ServicesDep) -> EvaluationSummary:
+    return svc.uow.performance.evaluation_summary(ctx.company.id)
+
+# ===========================================================================
+# Employee Endpoints (/employees/*)
+# ===========================================================================
+
+employees_router = APIRouter(prefix="/employees", tags=["employees"])
+
+
+class EmployeeUpdate(BaseModel):
+    full_name: str | None = Field(default=None, max_length=200)
+    job_title: str | None = Field(default=None, max_length=120)
+    experience_years: float | None = Field(default=None, ge=0, le=50)
+    employment_status: EmploymentStatus | None = None
+    email: str | None = Field(default=None, max_length=254)
+
+
+@employees_router.get("", response_model=EmployeePage)
+def list_employees(
+    ctx: Viewer,
+    svc: ServicesDep,
+    status: EmploymentStatus | None = None,
+    department_id: UUID | None = None,
+    skill: Annotated[str | None, Query(max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> EmployeePage:
+    page = svc.employees.list_employees(
+        ctx.company, status=status, department_id=department_id, skill=skill, limit=limit, offset=offset
+    )
+    return EmployeePage(items=list(page.items), total=page.total, limit=page.limit, offset=page.offset)
+
+
+@employees_router.get("/{employee_id}", response_model=Employee)
+def get_employee(employee_id: UUID, ctx: Viewer, svc: ServicesDep) -> Employee:
+    return svc.employees.get(ctx.company, employee_id)
+
+
+@employees_router.get("/{employee_id}/360", response_model=Employee360Out)
+def get_employee_360(
+    employee_id: UUID, ctx: Viewer, svc: ServicesDep, window: WindowDep, as_of: AsOfDep
+) -> Employee360Out:
+    resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
+    data = svc.employees.get_360(ctx.company, employee_id, as_of=as_of, window=resolved)
+    return Employee360Out(data=data, window=resolved)
+
+
+@employees_router.get("/{employee_id}/availability", response_model=AvailabilityOut)
+def get_employee_availability(
+    employee_id: UUID, ctx: Viewer, svc: ServicesDep, window: WindowDep, as_of: AsOfDep
+) -> AvailabilityOut:
+    resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
+    employee = svc.employees.get(ctx.company, employee_id)
+    return AvailabilityOut(
+        employee_id=employee_id,
+        employee_code=employee.employee_code,
+        full_name=employee.full_name,
+        availability=svc.employees.availability(ctx.company, employee_id, resolved, as_of),
+    )
+
+
+@employees_router.get("/{employee_id}/performance", response_model=PerformanceOut)
+def get_employee_performance(employee_id: UUID, ctx: Viewer, svc: ServicesDep) -> PerformanceOut:
+    perf = svc.employees.performance(ctx.company, employee_id)
+    return PerformanceOut(summary=perf.summary, outcome_count=len(perf.outcomes))
+
+
+@employees_router.patch("/{employee_id}", response_model=Employee)
+def update_employee(
+    employee_id: UUID,
+    body: EmployeeUpdate,
+    ctx: Manager,
+    svc: ServicesDep,
+) -> Employee:
+    return svc.employees.update_employee(
+        ctx.company,
+        employee_id,
+        full_name=body.full_name,
+        job_title=body.job_title,
+        experience_years=body.experience_years,
+        employment_status=body.employment_status,
+        email=body.email,
+    )
+
+# ===========================================================================
+# Task Endpoints (/tasks/*)
+# ===========================================================================
+
+tasks_router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+def _db_session(svc: Services) -> Session:
+    if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Task write operations require the native SQLAlchemy database adapter.",
+        )
+    return svc.uow.session
+
+
+class TaskAssignRequest(BaseModel):
+    employee_id: UUID
+    task_code: str
+    title: str
+    description: str | None = None
+    estimated_hours: float = 16.0
+    priority: str = "high"
+    complexity: str = "medium"
+    planned_start: datetime | None = None
+    deadline: datetime | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    project_id: UUID | None = None
+    sprint_id: UUID | None = None
+
+
+class TaskUnassignRequest(BaseModel):
+    task_code: str
+    employee_id: UUID | None = None
+
+
+@tasks_router.get("/assigned")
+def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
+    """Return tasks that have an active, planned or completed employee assignment."""
+    if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
+        return []
+    query = text("""
+        SELECT
+            t.id AS task_id,
+            t.task_code,
+            t.title,
+            t.description,
+            t.status AS task_status,
+            t.priority,
+            t.estimated_hours,
+            p.name AS project_name,
+            a.assignment_status,
+            a.allocated_hours,
+            e.id AS employee_id,
+            e.employee_code,
+            e.full_name AS employee_name,
+            e.job_title,
+            d.name AS department_name
+        FROM task_assignments a
+        JOIN tasks t ON t.id = a.task_id
+        JOIN employees e ON e.id = a.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        LEFT JOIN projects p ON p.id = t.project_id
+        WHERE t.company_id = :company_id
+        ORDER BY a.assigned_at DESC
+        LIMIT 100;
+    """)
+    rows = _db_session(svc).execute(query, {"company_id": ctx.company.id}).mappings().all()
+    results = []
+    for r in rows:
+        d = dict(r)
+        d["task_id"] = str(d["task_id"])
+        d["employee_id"] = str(d["employee_id"])
+        if d.get("allocated_hours") is not None:
+            d["allocated_hours"] = float(d["allocated_hours"])
+        results.append(d)
+    return results
+
+
+@tasks_router.post("/assign", status_code=status.HTTP_200_OK)
+def assign_task_to_employee(
+    body: TaskAssignRequest,
+    ctx: Manager,
+    svc: ServicesDep,
+) -> dict[str, Any]:
+    """Validate employment status, leave, capacity, and skills before persisting a task assignment."""
+    session = _db_session(svc)
+    now = datetime.now(UTC)
+    task_start = body.planned_start or now
+    task_end = body.deadline or (task_start + timedelta(days=5))
+
+    # Re-fetch employee from real database
+    employee = (
+        session.query(EmployeeModel)
+        .filter(
+            EmployeeModel.id == body.employee_id,
+            EmployeeModel.company_id == ctx.company.id,
+        )
+        .first()
+    )
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee record not found in database.")
+
+    if employee.employment_status != EmploymentStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Assignment rejected: Employee {employee.full_name} is inactive ({employee.employment_status.value}).",
+        )
+
+    overlapping_leave = (
+        session.query(LeaveRecordModel)
+        .filter(
+            LeaveRecordModel.employee_id == body.employee_id,
+            LeaveRecordModel.status == LeaveStatus.APPROVED,
+            LeaveRecordModel.start_at < task_end,
+            LeaveRecordModel.end_at > task_start,
+        )
+        .first()
+    )
+    if overlapping_leave:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Assignment rejected: Employee {employee.full_name} is on approved leave ({overlapping_leave.leave_type.value}) during this task window.",
+        )
+
+    commitments = (
+        session.query(EmployeeCommitmentModel)
+        .filter(
+            EmployeeCommitmentModel.employee_id == body.employee_id,
+            EmployeeCommitmentModel.start_at < task_end,
+            EmployeeCommitmentModel.end_at > task_start,
+        )
+        .all()
+    )
+    comm_hours = sum(float(c.hours or 0.0) for c in commitments)
+
+    if comm_hours >= 100.0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Assignment rejected: Employee {employee.full_name} is currently BUSY and fully committed "
+                f"({comm_hours:.1f}h total commitments). Available capacity is 0.0h."
+            ),
+        )
+
+    active_assignments = (
+        session.query(TaskAssignmentModel)
+        .filter(
+            TaskAssignmentModel.employee_id == body.employee_id,
+            TaskAssignmentModel.assignment_status.in_([AssignmentStatus.ACTIVE, AssignmentStatus.PLANNED]),
+        )
+        .all()
+    )
+    assigned_hours = sum(
+        float(a.remaining_estimated_hours or a.allocated_hours or 0.0) for a in active_assignments
+    )
+
+    schedules = (
+        session.query(WorkScheduleDayModel)
+        .filter(
+            WorkScheduleDayModel.employee_id == body.employee_id,
+        )
+        .all()
+    )
+    if schedules:
+        weekly_cap = 0.0
+        for s in schedules:
+            diff = (s.end_time.hour + s.end_time.minute / 60.0) - (
+                s.start_time.hour + s.start_time.minute / 60.0
+            )
+            diff -= (s.break_minutes or 0) / 60.0
+            weekly_cap += max(0.0, diff)
+    else:
+        weekly_cap = 35.0
+
+    horizon_days = max(1, (task_end.date() - task_start.date()).days)
+    daily_cap = weekly_cap / 5.0
+    window_cap = daily_cap * min(horizon_days, 5)
+    free_capacity = max(0.0, window_cap - assigned_hours - comm_hours)
+
+    if free_capacity < body.estimated_hours:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Assignment rejected: Employee {employee.full_name} has insufficient available capacity "
+                f"({free_capacity:.1f}h free in window, task requires {body.estimated_hours:.1f}h)."
+            ),
+        )
+
+    if body.required_skills:
+        emp_skills = (
+            session.query(EmployeeSkillModel, SkillModel)
+            .join(SkillModel, SkillModel.id == EmployeeSkillModel.skill_id)
+            .filter(EmployeeSkillModel.employee_id == body.employee_id)
+            .all()
+        )
+        emp_skill_names = {s.name.lower() for _, s in emp_skills}
+        missing = [r for r in body.required_skills if r.lower() not in emp_skill_names]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Assignment rejected: Employee {employee.full_name} lacks required skill(s): {', '.join(missing)}.",
+            )
+
+    task = (
+        session.query(TaskModel)
+        .filter(
+            TaskModel.company_id == ctx.company.id,
+            TaskModel.task_code == body.task_code,
+        )
+        .first()
+    )
+
+    try:
+        priority_enum = TaskPriority(body.priority.lower())
+    except (ValueError, AttributeError):
+        priority_enum = TaskPriority.HIGH
+
+    try:
+        complexity_enum = TaskComplexity(body.complexity.lower())
+    except (ValueError, AttributeError):
+        complexity_enum = TaskComplexity.MEDIUM
+
+    if not task:
+        task = TaskModel(
+            company_id=ctx.company.id,
+            task_code=body.task_code,
+            title=body.title,
+            description=body.description,
+            complexity=complexity_enum,
+            priority=priority_enum,
+            status=TaskStatus.IN_PROGRESS,
+            estimated_hours=body.estimated_hours,
+            remaining_estimated_hours=body.estimated_hours,
+            planned_start=task_start,
+            deadline=task_end,
+            project_id=body.project_id,
+            sprint_id=body.sprint_id,
+        )
+        session.add(task)
+        session.flush()
+    else:
+        task.status = TaskStatus.IN_PROGRESS
+        task.remaining_estimated_hours = body.estimated_hours
+
+    assignment = (
+        session.query(TaskAssignmentModel)
+        .filter(
+            TaskAssignmentModel.task_id == task.id,
+            TaskAssignmentModel.employee_id == body.employee_id,
+        )
+        .first()
+    )
+
+    if not assignment:
+        assignment = TaskAssignmentModel(
+            task_id=task.id,
+            employee_id=body.employee_id,
+            assignment_status=AssignmentStatus.ACTIVE,
+            planned_start=task_start,
+            planned_end=task_end,
+            allocated_hours=body.estimated_hours,
+            remaining_estimated_hours=body.estimated_hours,
+            assigned_at=now,
+        )
+        session.add(assignment)
+    else:
+        assignment.assignment_status = AssignmentStatus.ACTIVE
+        assignment.allocated_hours = body.estimated_hours
+        assignment.remaining_estimated_hours = body.estimated_hours
+        assignment.assigned_at = now
+
+    task_comm = (
+        session.query(EmployeeCommitmentModel)
+        .filter(
+            EmployeeCommitmentModel.employee_id == body.employee_id,
+            EmployeeCommitmentModel.title == f"Assigned: {task.task_code}",
+        )
+        .first()
+    )
+
+    if not task_comm:
+        task_comm = EmployeeCommitmentModel(
+            employee_id=body.employee_id,
+            start_at=task_start,
+            end_at=task_end,
+            hours=body.estimated_hours,
+            title=f"Assigned: {task.task_code}",
+        )
+        session.add(task_comm)
+    else:
+        task_comm.hours = body.estimated_hours
+        task_comm.start_at = task_start
+        task_comm.end_at = task_end
+
+    svc.uow.audit.record(
+        ctx.company.id,
+        ctx.actor,
+        "task.assigned",
+        "task",
+        str(task.id),
+        {"employee_id": str(body.employee_id), "task_code": body.task_code},
+    )
+    svc.uow.commit()
+
+    return {
+        "status": "success",
+        "message": f"Task {task.task_code} successfully assigned to {employee.full_name}",
+        "assignment": {
+            "task_id": str(task.id),
+            "task_code": task.task_code,
+            "title": task.title,
+            "employee_id": str(employee.id),
+            "employee_code": employee.employee_code,
+            "employee_name": employee.full_name,
+            "job_title": employee.job_title,
+            "assigned_at": now.isoformat(),
+            "allocated_hours": float(body.estimated_hours),
+            "assignment_status": "ACTIVE",
+        },
+    }
+
+
+@tasks_router.post("/unassign", status_code=status.HTTP_200_OK)
+def unassign_task_from_employee(
+    body: TaskUnassignRequest,
+    ctx: Manager,
+    svc: ServicesDep,
+) -> dict[str, Any]:
+    session = _db_session(svc)
+    task = (
+        session.query(TaskModel)
+        .filter(
+            TaskModel.company_id == ctx.company.id,
+            TaskModel.task_code == body.task_code,
+        )
+        .first()
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    assignments = session.query(TaskAssignmentModel).filter(TaskAssignmentModel.task_id == task.id)
+    if body.employee_id:
+        assignments = assignments.filter(TaskAssignmentModel.employee_id == body.employee_id)
+    assignment_rows = assignments.all()
+    emp_ids = [body.employee_id] if body.employee_id else [a.employee_id for a in assignment_rows]
+    for a in assignment_rows:
+        session.delete(a)
+
+    if emp_ids:
+        session.query(EmployeeCommitmentModel).filter(
+            EmployeeCommitmentModel.employee_id.in_(emp_ids),
+            EmployeeCommitmentModel.title == f"Assigned: {task.task_code}",
+        ).delete(synchronize_session=False)
+
+    task.status = TaskStatus.TODO
+    svc.uow.audit.record(
+        ctx.company.id,
+        ctx.actor,
+        "task.unassigned",
+        "task",
+        str(task.id),
+        {"task_code": body.task_code},
+    )
+    svc.uow.commit()
+    return {"status": "success", "message": f"Task {body.task_code} unassigned successfully"}
+
+
+@tasks_router.post("", response_model=TaskRecord, status_code=status.HTTP_201_CREATED)
+def create_task(
+    body: TaskSpecification,
+    task_code: Annotated[str, Query(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9_\-]*$")],
+    ctx: Manager,
+    svc: ServicesDep,
+) -> TaskRecord:
+    task_input = body.to_task_input()
+    if not task_input.title.strip():
+        derived = ((task_input.description or "").strip().splitlines()[0] if task_input.description else "Untitled Task")[:120]
+        task_input = task_input.model_copy(update={"title": derived or "Untitled Task"})
+    task = svc.tasks.create(ctx.company, task_code, task_input)
+    svc.uow.audit.record(
+        ctx.company.id, ctx.actor, "task.created", "task", str(task.id), {"task_code": task_code}
+    )
+    svc.uow.commit()
+    return task
+
+
+@tasks_router.get("", response_model=TaskPage)
+def list_tasks(
+    ctx: Viewer,
+    svc: ServicesDep,
+    task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    project_id: UUID | None = None,
+    sprint_id: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> TaskPage:
+    page = svc.tasks.list(
+        ctx.company,
+        status=task_status,
+        project_id=project_id,
+        sprint_id=sprint_id,
+        limit=limit,
+        offset=offset,
+    )
+    return TaskPage(items=list(page.items), total=page.total, limit=page.limit, offset=page.offset)
+
+
+@tasks_router.post("/analyze", response_model=TaskAnalysis, dependencies=[Depends(rate_limited)])
+def analyze_task(body: TaskSpecification, ctx: Manager, svc: ServicesDep) -> TaskAnalysis:
+    analysis = svc.tasks.analyze(ctx.company, body.to_task_input(), persist=True)
+    svc.uow.commit()
+    return analysis
+
+
+@tasks_router.get("/{task_id}", response_model=TaskRecord)
+def get_task(task_id: UUID, ctx: Viewer, svc: ServicesDep) -> TaskRecord:
+    return svc.tasks.get(ctx.company, task_id=task_id)
+
+# ===========================================================================
+# Workforce Endpoints (/workforce/*)
+# ===========================================================================
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/workforce", tags=["workforce"])
+workforce_router = APIRouter(prefix="/workforce", tags=["workforce"])
 
 
 class EmployeeAttendanceUpdate(BaseModel):
@@ -130,7 +1056,7 @@ def _analyze(
     )
 
 
-@router.post("/analyze", response_model=WorkforceAnalysisOut)
+@workforce_router.post("/analyze", response_model=WorkforceAnalysisOut)
 def analyze_workforce(body: WorkforceAnalysisRequest, ctx: Viewer, svc: ServicesDep) -> WorkforceAnalysisOut:
     window = (
         ExecutionWindowRequest(start=body.window_start, deadline=body.window_deadline)
@@ -140,7 +1066,7 @@ def analyze_workforce(body: WorkforceAnalysisRequest, ctx: Viewer, svc: Services
     return _analyze(ctx, svc, window, body.as_of or datetime.now(UTC), body.employee_ids)
 
 
-@router.get("/availability", response_model=WorkforceAnalysisOut)
+@workforce_router.get("/availability", response_model=WorkforceAnalysisOut)
 def workforce_availability(
     ctx: Viewer, svc: ServicesDep, window: WindowDep, as_of: AsOfDep
 ) -> WorkforceAnalysisOut:
@@ -236,7 +1162,7 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
     return out
 
 
-@router.get("/attendance-stats")
+@workforce_router.get("/attendance-stats")
 def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
     if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
         return _adaptive_workforce_attendance_stats(ctx, svc)
@@ -451,7 +1377,7 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
     return out
 
 
-@router.put("/employees/{employee_id}/attendance-profile")
+@workforce_router.put("/employees/{employee_id}/attendance-profile")
 def update_employee_attendance_profile(
     employee_id: UUID,
     body: EmployeeAttendanceUpdate,
@@ -699,7 +1625,7 @@ def update_employee_attendance_profile(
         }
 
 
-@router.post("/employees", summary="Create a new employee with attendance, skills, schedule, and tasks")
+@workforce_router.post("/employees", summary="Create a new employee with attendance, skills, schedule, and tasks")
 def create_employee_profile(
     body: EmployeeCreateRequest,
     services: ServicesDep,
@@ -1124,3 +2050,20 @@ def create_employee_profile(
             "message": f"Successfully created employee {emp.full_name} ({emp.employee_code})",
             "employee": emp_dict,
         }
+
+
+# ===========================================================================
+# Aggregated v1 Router
+# ===========================================================================
+
+v1_router = APIRouter()
+for _router in (
+    health_v1_router,
+    agent_router,
+    recommendations_router,
+    evaluation_router,
+    employees_router,
+    tasks_router,
+    workforce_router,
+):
+    v1_router.include_router(_router)

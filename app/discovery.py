@@ -15,7 +15,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.core import SprintMatchError
-from app.infrastructure.llm import ChatMessage, LLMError, LLMProvider
+from app.llm import ChatMessage, LLMError, LLMProvider
 
 logger = logging.getLogger(__name__)
 

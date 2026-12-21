@@ -17,11 +17,10 @@ import pytest
 from dotenv import dotenv_values
 from sqlalchemy import Engine, create_engine, text
 
-from app.application.services import AppContainer, RequestContext
 from app.core import Settings
+from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
 from app.domain import Role
-from app.infrastructure.orm import create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.engine import AppContainer, RequestContext
 from scripts.cli import upgrade
 from scripts.demo_data import seed_demo_data
 

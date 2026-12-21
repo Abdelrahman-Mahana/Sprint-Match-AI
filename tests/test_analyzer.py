@@ -6,7 +6,8 @@ import json
 import uuid
 from datetime import date
 
-from app.application.runner import _sse_events
+from app.agent import _sse_events
+from app.analyzer import TaskAnalyzer, task_analysis_messages
 from app.domain import (
     RequirementSource,
     ScoringConfig,
@@ -16,17 +17,16 @@ from app.domain import (
     TaskInput,
     TaskPriority,
 )
-from app.infrastructure.llm import LLMUnavailableError, MockLLMProvider
-from app.intelligence.analyzer import TaskAnalyzer, task_analysis_messages
-from app.intelligence.capacity import WorkforceCalculator
-from app.intelligence.scoring import (
+from app.engine import (
     CandidateInput,
     RecommendationEngine,
+    WorkforceCalculator,
     deterministic_explanation,
     explanation_evidence,
     generate_explanation,
     is_grounded,
 )
+from app.llm import LLMUnavailableError, MockLLMProvider
 from tests.helpers import AS_OF, employee, local, profile, requirements, skill, window, workforce
 
 # ===========================================================================
@@ -148,7 +148,7 @@ def test_instruction_like_sentences_never_become_requirements() -> None:
 
 
 def test_injection_detector_keeps_ordinary_requirements_text() -> None:
-    from app.intelligence.analyzer import split_instruction_like
+    from app.analyzer import split_instruction_like
 
     ordinary = "The endpoint must validate input. Python is required for the worker. Assign a reviewer."
     clean, flagged = split_instruction_like(ordinary)
@@ -202,7 +202,7 @@ def test_llm_explanation_fallback_on_ungrounded_output() -> None:
 
 
 def test_arabic_explanation_and_evidence_translation() -> None:
-    from app.intelligence.scoring import is_arabic, translate_evidence_ar
+    from app.engine import is_arabic, translate_evidence_ar
 
     req, result = _result()
     # Test English default

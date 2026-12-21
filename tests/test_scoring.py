@@ -16,8 +16,14 @@ from app.domain import (
     SkillVerificationStatus,
     TaskComplexity,
 )
-from app.intelligence.capacity import WorkforceCalculator, assess_skill, summarize_performance
-from app.intelligence.scoring import CandidateInput, RecommendationEngine, skill_requirement_score
+from app.engine import (
+    CandidateInput,
+    RecommendationEngine,
+    WorkforceCalculator,
+    assess_skill,
+    skill_requirement_score,
+    summarize_performance,
+)
 from tests.helpers import (
     AS_OF,
     PROJECT_ID,

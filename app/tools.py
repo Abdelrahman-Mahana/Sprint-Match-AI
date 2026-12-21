@@ -1,0 +1,1795 @@
+"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 20 LangGraph @tool definitions."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import hashlib
+import json
+import logging
+import threading
+import time
+import uuid
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from datetime import time as dt_time
+from typing import Annotated, Any, Literal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import BaseTool, tool
+from langgraph.prebuilt import ToolNode, ToolRuntime
+from langgraph.prebuilt.tool_node import ToolCallRequest, ToolInvocationError
+from langgraph.types import Command
+from pydantic import BaseModel, Field, ValidationError
+
+from app.analyzer import TaskAnalyzer
+from app.core import (
+    IncompleteDataError,
+    InputValidationError,
+    NotFoundError,
+    Settings,
+    SprintMatchError,
+    categorize,
+    redact,
+)
+from app.domain import (
+    ALGORITHM_VERSION,
+    AgentMode,
+    AvailabilityResult,
+    CandidateEvaluation,
+    Company,
+    Credential,
+    Employee,
+    EmployeeProfile,
+    EmployeeWorkforceData,
+    EmploymentStatus,
+    ExclusionDetail,
+    ExecutionWindow,
+    LeaveStatus,
+    PerformanceSummary,
+    RemainingEffortBasis,
+    RequiredSkill,
+    RequirementSource,
+    Role,
+    ScoringConfig,
+    SkillVerificationStatus,
+    TaskCategory,
+    TaskComplexity,
+    TaskPriority,
+    TaskRecord,
+    TaskRequirements,
+    TaskStatus,
+    ToolExecutionStatus,
+    UnitOfWork,
+    WindowPreset,
+)
+from app.engine import (
+    AppContainer,
+    CandidateInput,
+    PerformanceData,
+    RecommendationPipeline,
+    RequestContext,
+    Services,
+    assess_skill,
+    summarize_performance,
+    task_similarity,
+)
+from app.llm import MALFORMED_ARGUMENTS_KEY
+from app.schemas import (
+    AssignmentOut,
+    AssignmentsOut,
+    AttendanceOut,
+    AttendanceRecordOut,
+    CandidateScoreOut,
+    CapacityOut,
+    CredentialOut,
+    CriterionOut,
+    DependencyOut,
+    EligibilityOut,
+    EmployeeAvailabilityOut,
+    EmployeeExperienceOut,
+    EmployeePerformanceOut,
+    EmployeeProfileOut,
+    EmployeeSkillsOut,
+    EmployeeSummaryOut,
+    EvaluationOut,
+    ExclusionExplanationOut,
+    ExclusionOut,
+    ExperienceEntryOut,
+    LeaveOut,
+    LeavesOut,
+    OutcomeOut,
+    ProjectRoleOut,
+    RankedCandidateOut,
+    RankingOut,
+    RecommendationEvidenceOut,
+    RequiredSkillOut,
+    ScheduleDayOut,
+    ScheduleOut,
+    SearchEmployeesOut,
+    SimilarTaskOut,
+    SimilarTasksOut,
+    SkillOut,
+    SprintOut,
+    TaskDetailsOut,
+    TaskSkillsOut,
+    ToolAvailabilityOut,
+    ToolPerformanceOut,
+    WorkloadItemOut,
+    WorkloadOut,
+)
+
+# ===========================================================================
+# Agent Runtime Context & Workspace
+# ===========================================================================
+
+EXECUTED = {ToolExecutionStatus.OK.value, ToolExecutionStatus.ERROR.value, ToolExecutionStatus.TIMEOUT.value}
+
+
+@dataclass(frozen=True)
+class AgentLimits:
+    max_tool_rounds: int = 5
+    max_tool_calls: int = 20
+    tool_timeout_seconds: float = 10.0
+    max_result_items: int = 25
+    max_result_chars: int = 12_000
+    max_profile_expansions: int = 10
+
+    @classmethod
+    def from_settings(cls, s: Settings) -> AgentLimits:
+        return cls(
+            max_tool_rounds=s.agent_max_tool_rounds,
+            max_tool_calls=s.agent_max_tool_calls,
+            tool_timeout_seconds=s.agent_tool_timeout_seconds,
+            max_result_items=s.agent_max_tool_result_items,
+            max_result_chars=s.agent_max_tool_result_chars,
+            max_profile_expansions=s.agent_max_profile_expansions,
+        )
+
+
+def call_signature(name: str, args: dict[str, Any]) -> str:
+    normalized = json.dumps(args, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(f"{name}:{normalized}".encode()).hexdigest()[:24]
+
+
+class RunWorkspace:
+    """Per-invocation scratch space, never checkpointed.
+
+    Heavy domain objects (full profiles, raw workforce records, outcomes) live here; the checkpointed graph
+    state only holds identifiers and computed summaries. After a resume in another process the workspace is
+    empty and nodes reload the authoritative data from PostgreSQL. Tool-policy bookkeeping (budget, duplicate
+    detection, profile expansion) is rebuilt from the checkpointed tool records on first use.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.profiles: dict[UUID, EmployeeProfile] | None = None
+        self.workforce: dict[UUID, EmployeeWorkforceData] | None = None
+        self.holidays: set[date] | None = None
+        self.performance: PerformanceData | None = None
+        self._results: dict[str, Future[str]] = {}
+        self._calls_used: int | None = None
+        self._expanded: set[str] = set()
+        self._attempts: dict[str, int] = {}
+
+    def count_attempt(self, node: str) -> int:
+        """Attempt number of ``node`` in this invocation (LangGraph's RetryPolicy re-runs the node)."""
+        with self.lock:
+            self._attempts[node] = self._attempts.get(node, 0) + 1
+            return self._attempts[node]
+
+    # tool policy
+    def sync_tool_state(self, records: list[dict[str, Any]], messages: list[Any]) -> None:
+        with self.lock:
+            if self._calls_used is not None:
+                return
+            self._calls_used = sum(1 for r in records if r.get("status") in EXECUTED)
+            contents = {getattr(m, "tool_call_id", None): m.content for m in messages}
+            for r in records:
+                args = r.get("arguments_summary") or {}
+                ref = args.get("employee_id")
+                if isinstance(ref, str) and r.get("status") in EXECUTED:
+                    self._expanded.add(ref.strip().upper())
+                sig = args.get("_signature")
+                content = contents.get(r.get("tool_call_id"))
+                if r.get("status") == ToolExecutionStatus.OK.value and sig and isinstance(content, str):
+                    fut: Future[str] = Future()
+                    fut.set_result(content)
+                    self._results.setdefault(sig, fut)
+
+    def claim(self, signature: str) -> tuple[bool, Future[str]]:
+        """(True, future) for the first call with this signature; (False, future of the first) otherwise."""
+        with self.lock:
+            if signature in self._results:
+                return False, self._results[signature]
+            fut: Future[str] = Future()
+            self._results[signature] = fut
+            return True, fut
+
+    def acquire_call(self, limit: int) -> bool:
+        with self.lock:
+            used = self._calls_used or 0
+            if used >= limit:
+                return False
+            self._calls_used = used + 1
+            return True
+
+    def expand_employee(self, ref: str, limit: int) -> bool:
+        key = ref.strip().upper()
+        with self.lock:
+            if key in self._expanded:
+                return True
+            if len(self._expanded) >= limit:
+                return False
+            self._expanded.add(key)
+            return True
+
+
+@dataclass
+class AgentContext:
+    container: AppContainer
+    request: RequestContext
+    agent_mode: AgentMode = AgentMode.DISABLED
+    agent_mode_reason: str | None = None
+    chat_model: BaseChatModel | None = None
+    limits: AgentLimits = field(default_factory=AgentLimits)
+    workspace: RunWorkspace = field(default_factory=RunWorkspace)
+    explanation_mode: str = "deterministic"
+    persist: bool = True
+
+    @property
+    def llm_provider(self) -> str | None:
+        return self.container.llm.name if self.container.llm else None
+
+    @property
+    def llm_model(self) -> str | None:
+        return self.container.llm.model if self.container.llm else None
+
+    @contextmanager
+    def services(
+        self, *, read_only: bool = False, statement_timeout_ms: int | None = None
+    ) -> Iterator[Services]:
+        """A short-lived unit of work per node/tool (thread-safe: nothing is shared between calls)."""
+        with self.container.uow_factory(
+            read_only=read_only, statement_timeout_ms=statement_timeout_ms
+        ) as uow:
+            yield self.container.services(uow)
+
+# ===========================================================================
+# Tenant-Scoped Read-Only Agent Query Service
+# ===========================================================================
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MAX_RANGE_DAYS = 62
+
+
+def _summary(e: Employee) -> EmployeeSummaryOut:
+    return EmployeeSummaryOut(
+        employee_code=e.employee_code,
+        name=e.full_name,
+        job_title=e.job_title,
+        department=e.department_name,
+        team=e.team_name,
+        employment_status=e.employment_status.value,
+        experience_years=e.experience_years,
+    )
+
+
+def _performance(p: PerformanceSummary) -> ToolPerformanceOut:
+    return ToolPerformanceOut(
+        outcomes_reviewed=p.outcome_count,
+        quality_samples=p.quality_sample_count,
+        quality_mean=p.raw_quality_mean,
+        acceptance_rate=p.acceptance_rate,
+        average_rework=p.average_rework,
+        reliability_samples=p.reliability_sample_count,
+        on_time_rate=p.on_time_rate,
+        attributable_delays=p.attributable_delays,
+        excused_delays=p.excused_delays,
+    )
+
+
+def _availability(a: AvailabilityResult) -> ToolAvailabilityOut:
+    return ToolAvailabilityOut(
+        window_start=a.window.start,
+        window_end=a.window.end,
+        status=a.status.value,
+        presence=a.presence.value,
+        scheduled_hours=a.scheduled_hours,
+        holiday_hours=a.holiday_hours,
+        leave_hours=a.leave_hours,
+        pending_leave_hours=a.pending_leave_hours,
+        available_working_hours=a.available_working_hours,
+        committed_work_hours=a.committed_work_hours,
+        other_commitment_hours=a.other_commitment_hours,
+        available_capacity_hours=a.available_capacity_hours,
+        overcommitted_hours=a.overcommitted_hours,
+        workload_certainty=a.workload_certainty.value,
+        has_schedule=a.has_schedule,
+        warnings=list(a.warnings),
+    )
+
+
+def _required_skill(s: RequiredSkill) -> RequiredSkillOut:
+    return RequiredSkillOut(
+        skill=s.skill_name,
+        minimum_level=s.minimum_level,
+        mandatory=s.mandatory,
+        weight=s.weight,
+        requires_verification=s.requires_verification,
+        source=s.source.value,
+    )
+
+
+def _exclusions(reasons: tuple[ExclusionDetail, ...]) -> list[ExclusionOut]:
+    return [ExclusionOut(code=r.code.value, message=r.message, details=dict(r.details)) for r in reasons]
+
+
+class AgentQueryService:
+    def __init__(
+        self,
+        services: Services,
+        company: Company,
+        *,
+        as_of: datetime,
+        config: ScoringConfig,
+        analyzer: TaskAnalyzer,
+        current_requirements: TaskRequirements | None = None,
+        current_task_code: str | None = None,
+        current_window: ExecutionWindow | None = None,
+    ) -> None:
+        if analyzer.llm is not None:  # pragma: no cover - guarded by the container
+            raise ValueError("tool queries must use the deterministic analyzer (no nested LLM calls)")
+        self.s = services
+        self.uow: UnitOfWork = services.uow
+        self.company = company
+        self.as_of = as_of
+        self.config = config
+        self.analyzer = analyzer
+        self.current_requirements = current_requirements
+        self.current_task_code = current_task_code
+        self.current_window = current_window
+        self.pipeline = RecommendationPipeline(services, company)
+        self.tz = ZoneInfo(company.timezone)
+
+    # resolution helpers
+    def employee(self, ref: str) -> Employee:
+        ref = ref.strip()
+        try:
+            found = self.uow.employees.get_employee(self.company.id, uuid.UUID(ref))
+        except ValueError:
+            found = self.uow.employees.get_employee_by_code(self.company.id, ref)
+        if found is None:
+            raise NotFoundError(f"Employee {ref!r} not found", details={"employee_id": ref})
+        return found
+
+    def profile(self, ref: str) -> EmployeeProfile:
+        e = self.employee(ref)
+        profile = self.uow.employees.get_profiles(self.company.id, [e.id]).get(e.id)
+        if profile is None:  # pragma: no cover - same transaction
+            raise NotFoundError(f"Employee {ref!r} not found")
+        return profile
+
+    def task(self, ref: str) -> TaskRecord:
+        ref = ref.strip()
+        try:
+            found = self.uow.tasks.get_task(self.company.id, uuid.UUID(ref))
+        except ValueError:
+            found = self.uow.tasks.get_task_by_code(self.company.id, ref)
+        if found is None:
+            raise NotFoundError(f"Task {ref!r} not found", details={"task_id": ref})
+        return found
+
+    def requirements(self, task_ref: str | None) -> tuple[TaskRequirements, str | None]:
+        """Requirements of ``task_ref``, or of the task under analysis in this run when omitted."""
+        if task_ref is None or (self.current_task_code and task_ref.strip() == self.current_task_code):
+            if self.current_requirements is None:
+                raise IncompleteDataError("The task under analysis has no validated requirements yet")
+            return self.current_requirements, self.current_task_code
+        from app.engine import task_input_from_record
+
+        record = self.task(task_ref)
+        catalog = self.uow.tasks.get_skill_catalog(self.company.id)
+        analysis = self.analyzer.analyze(task_input_from_record(record), catalog)
+        if analysis.requirements is None:
+            raise IncompleteDataError(
+                f"Task {record.task_code} lacks critical information",
+                details={"missing_information": list(analysis.missing_information)},
+            )
+        return analysis.requirements, record.task_code
+
+    def window(self, start: datetime | None, end: datetime | None) -> ExecutionWindow:
+        if start is None and end is None:
+            if self.current_window is None:
+                raise InputValidationError("window_start and window_end are required")
+            return self.current_window
+        if start is None or end is None:
+            raise InputValidationError("Provide both window_start and window_end, or neither")
+        start = start if start.tzinfo else start.replace(tzinfo=self.tz)
+        end = end if end.tzinfo else end.replace(tzinfo=self.tz)
+        if end - start > timedelta(days=_MAX_RANGE_DAYS):
+            raise InputValidationError(f"Execution windows are limited to {_MAX_RANGE_DAYS} days")
+        return ExecutionWindow(start=start, end=end, preset=WindowPreset.EXPLICIT)
+
+    def date_range(
+        self, start: date | None, end: date | None, *, offset_days: int, length_days: int
+    ) -> tuple[date, date]:
+        """Defaults: [today + offset, today + offset + length]; one given bound anchors the other."""
+        today = self.as_of.astimezone(self.tz).date()
+        if start is None and end is None:
+            start = today + timedelta(days=offset_days)
+        if start is None:
+            assert end is not None
+            start = end - timedelta(days=length_days)
+        if end is None:
+            end = start + timedelta(days=length_days)
+        if end < start:
+            raise InputValidationError("end_date must not be before start_date")
+        if (end - start).days > _MAX_RANGE_DAYS:
+            raise InputValidationError(f"Date ranges are limited to {_MAX_RANGE_DAYS} days")
+        return start, end
+
+    def _range_window(self, start: date, end: date) -> ExecutionWindow:
+        return ExecutionWindow(
+            start=datetime.combine(start, dt_time.min, tzinfo=self.tz),
+            end=datetime.combine(end + timedelta(days=1), dt_time.min, tzinfo=self.tz),
+        )
+
+    def _workforce(
+        self, e: Employee, window: ExecutionWindow, *, attendance_since: datetime | None = None
+    ) -> tuple[EmployeeWorkforceData, AvailabilityResult]:
+        if attendance_since is None:
+            data, holidays = self.s.workforce.workforce_data(self.company, [e.id], window, self.as_of)
+        else:
+            data = self.uow.workforce.get_workforce_data(
+                self.company.id,
+                [e.id],
+                window_start=window.start,
+                window_end=window.end,
+                attendance_since=attendance_since,
+            )
+            holidays = self.s.workforce.holidays(
+                self.company, attendance_since.date(), window.end.date() + timedelta(days=1)
+            )
+        wf = data[e.id]
+        return wf, self.s.workforce.calculate(data, window, self.as_of, holidays)[e.id]
+
+    def _credential(self, c: Credential) -> CredentialOut:
+        valid = c.verification_status != SkillVerificationStatus.REJECTED and (
+            c.expires_at is None or c.expires_at >= self.as_of.date()
+        )
+        return CredentialOut(
+            name=c.name,
+            credential_type=c.credential_type.value,
+            issuer=c.issuer,
+            verification=c.verification_status.value,
+            issued_at=c.issued_at,
+            expires_at=c.expires_at,
+            valid_on_evaluation_date=valid,
+        )
+
+    def _skills(self, profile: EmployeeProfile) -> list[SkillOut]:
+        evidence: dict[uuid.UUID, list[str]] = defaultdict(list)
+        for ev in profile.evidence:
+            evidence[ev.skill_id].append(ev.evidence_type.value)
+        out = []
+        for s in profile.skills:
+            a = assess_skill(s, self.as_of, self.config.skills)
+            out.append(
+                SkillOut(
+                    skill=s.skill_name,
+                    declared_level=s.proficiency_level,
+                    verification=s.verification_status.value,
+                    effective_level=a.effective_level,
+                    months_since_assessment=a.months_since_assessment,
+                    stale=a.stale,
+                    evidence_count=len(evidence[s.skill_id]),
+                    evidence_types=sorted(set(evidence[s.skill_id])),
+                )
+            )
+        return out
+
+    def _projects(self, profile: EmployeeProfile) -> list[ProjectRoleOut]:
+        history = self.uow.performance.get_project_history(self.company.id, [profile.employee.id]).get(
+            profile.employee.id, {}
+        )
+        roles = {m.project_id: (m.project_name, m.role) for m in profile.memberships}
+        out = [
+            ProjectRoleOut(project=name, role=role, completed_tasks=history.get(pid, 0))
+            for pid, (name, role) in roles.items()
+        ]
+        return sorted(out, key=lambda p: (-p.completed_tasks, p.project))
+
+    # employees
+    def search_employees(
+        self,
+        *,
+        department: str | None,
+        team: str | None,
+        job_title: str | None,
+        required_skills: list[str],
+        employment_status: EmploymentStatus | None,
+        limit: int,
+    ) -> SearchEmployeesOut:
+        page = self.uow.employees.search_employees(
+            self.company.id,
+            department=department,
+            team=team,
+            job_title=job_title,
+            skill_names=tuple(required_skills),
+            status=employment_status,
+            limit=limit,
+        )
+        return SearchEmployeesOut(
+            total=page.total, returned=len(page.items), employees=[_summary(e) for e in page.items]
+        )
+
+    def employee_profile(self, ref: str) -> EmployeeProfileOut:
+        profile = self.profile(ref)
+        e = profile.employee
+        window = self.current_window or self.window(self.as_of, self.as_of + timedelta(days=7))
+        wf, availability = self._workforce(e, window)
+        outcomes = self.uow.performance.get_outcomes(self.company.id, [e.id]).get(e.id, [])
+        return EmployeeProfileOut(
+            employee=_summary(e),
+            hire_date=e.hire_date,
+            skills=self._skills(profile),
+            certifications=[self._credential(c) for c in profile.credentials],
+            projects=self._projects(profile),
+            performance=_performance(summarize_performance(e.id, outcomes, self.config.performance)),
+            availability_in_window=_availability(availability),
+            current_assignments=len(wf.assignments),
+        )
+
+    def employee_skills(self, ref: str) -> EmployeeSkillsOut:
+        profile = self.profile(ref)
+        return EmployeeSkillsOut(employee_code=profile.employee.employee_code, skills=self._skills(profile))
+
+    def employee_experience(self, ref: str) -> EmployeeExperienceOut:
+        profile = self.profile(ref)
+        today = self.as_of.date()
+        return EmployeeExperienceOut(
+            employee_code=profile.employee.employee_code,
+            experience_years=profile.employee.experience_years,
+            experiences=[
+                ExperienceEntryOut(
+                    organization_or_project=x.organization_or_project,
+                    role=x.role,
+                    start_date=x.start_date,
+                    end_date=x.end_date,
+                    years=round(((x.end_date or today) - x.start_date).days / 365.25, 1),
+                    skills=list(x.skill_names),
+                )
+                for x in profile.experiences
+            ],
+            projects=self._projects(profile),
+            certifications_and_training=[self._credential(c) for c in profile.credentials],
+        )
+
+    def employee_performance(
+        self,
+        ref: str,
+        *,
+        date_from: date | None,
+        date_to: date | None,
+        task_category: TaskCategory | None,
+        recent_limit: int,
+    ) -> EmployeePerformanceOut:
+        e = self.employee(ref)
+        outcomes = self.uow.performance.get_outcomes(self.company.id, [e.id]).get(e.id, [])
+        selected = [
+            o
+            for o in outcomes
+            if (task_category is None or o.task_category == task_category)
+            and (date_from is None or (o.reviewed_at is not None and o.reviewed_at.date() >= date_from))
+            and (date_to is None or (o.reviewed_at is not None and o.reviewed_at.date() <= date_to))
+        ]
+        recent = sorted(selected, key=lambda o: o.reviewed_at or datetime.min.replace(tzinfo=self.tz))
+        return EmployeePerformanceOut(
+            employee_code=e.employee_code,
+            filters={
+                "date_from": date_from.isoformat() if date_from else None,
+                "date_to": date_to.isoformat() if date_to else None,
+                "task_category": task_category.value if task_category else None,
+            },
+            summary=_performance(summarize_performance(e.id, selected, self.config.performance)),
+            recent_outcomes=[
+                OutcomeOut(
+                    task_code=o.task_code,
+                    task_category=o.task_category.value if o.task_category else None,
+                    complexity=o.complexity.value if o.complexity else None,
+                    quality_score=o.quality_score,
+                    accepted=o.accepted,
+                    rework_count=o.rework_count,
+                    on_time=o.on_time,
+                    delay_reason=o.delay_reason.value if o.delay_reason else None,
+                    reviewed_at=o.reviewed_at.date() if o.reviewed_at else None,
+                )
+                for o in reversed(recent[-recent_limit:])
+            ],
+            periodic_reviews=[
+                EvaluationOut(
+                    period_start=v.period_start,
+                    period_end=v.period_end,
+                    technical_quality=v.technical_quality,
+                    delivery=v.delivery,
+                    collaboration=v.collaboration,
+                )
+                for v in self.uow.performance.get_evaluations(self.company.id, e.id)
+            ],
+        )
+
+    # workforce
+    def attendance(self, ref: str, start: date | None, end: date | None) -> AttendanceOut:
+        e = self.employee(ref)
+        start, end = self.date_range(start, end, offset_days=-14, length_days=14)
+        since = datetime.combine(start, dt_time.min, tzinfo=self.tz)
+        window = self.current_window or self._range_window(end, end)
+        wf, availability = self._workforce(e, window, attendance_since=since)
+        return AttendanceOut(
+            employee_code=e.employee_code,
+            presence_at_evaluation_time=availability.presence.value,
+            start_date=start,
+            end_date=end,
+            records=[
+                AttendanceRecordOut(
+                    work_date=r.work_date, status=r.status.value, check_in=r.check_in, check_out=r.check_out
+                )
+                for r in sorted(wf.attendance, key=lambda r: r.work_date)
+                if start <= r.work_date <= end
+            ],
+        )
+
+    def leaves(self, ref: str, start: date | None, end: date | None) -> LeavesOut:
+        e = self.employee(ref)
+        start, end = self.date_range(start, end, offset_days=0, length_days=14)
+        window = self._range_window(start, end)
+        wf, availability = self._workforce(e, window)
+        return LeavesOut(
+            employee_code=e.employee_code,
+            start_date=start,
+            end_date=end,
+            leaves=[
+                LeaveOut(
+                    leave_type=lv.leave_type.value,
+                    status=lv.status.value,
+                    start_at=lv.start_at,
+                    end_at=lv.end_at,
+                )
+                for lv in sorted(wf.leaves, key=lambda lv: lv.start_at)
+                if lv.status in (LeaveStatus.APPROVED, LeaveStatus.REQUESTED)
+            ],
+            approved_leave_hours_in_range=availability.leave_hours,
+            pending_leave_hours_in_range=availability.pending_leave_hours,
+        )
+
+    def schedule(self, ref: str, start: date | None, end: date | None) -> ScheduleOut:
+        e = self.employee(ref)
+        start, end = self.date_range(start, end, offset_days=0, length_days=6)
+        window = self._range_window(start, end)
+        wf, availability = self._workforce(e, window)
+        holidays = sorted(d for d in self.s.workforce.holidays(self.company, start, end) if start <= d <= end)
+        return ScheduleOut(
+            employee_code=e.employee_code,
+            timezone=wf.timezone,
+            has_schedule=bool(wf.schedule),
+            weekly_schedule=[
+                ScheduleDayOut(
+                    weekday=_WEEKDAYS[d.weekday],
+                    start_time=d.start_time.isoformat(timespec="minutes"),
+                    end_time=d.end_time.isoformat(timespec="minutes"),
+                    break_minutes=d.break_minutes,
+                )
+                for d in sorted(wf.schedule, key=lambda d: d.weekday)
+            ],
+            start_date=start,
+            end_date=end,
+            holidays_in_range=holidays,
+            scheduled_hours_in_range=availability.scheduled_hours,
+            holiday_hours_in_range=availability.holiday_hours,
+        )
+
+    def assignments(self, ref: str, window: ExecutionWindow) -> AssignmentsOut:
+        e = self.employee(ref)
+        wf, _ = self._workforce(e, window)
+        return AssignmentsOut(
+            employee_code=e.employee_code,
+            window_start=window.start,
+            window_end=window.end,
+            assignments=[
+                AssignmentOut(
+                    task_code=a.task_code,
+                    task_title=a.task_title,
+                    status=a.assignment_status.value,
+                    planned_start=a.planned_start,
+                    planned_end=a.planned_end,
+                    allocated_hours=a.allocated_hours,
+                    remaining_estimated_hours=a.remaining_estimated_hours,
+                    active_assignees=a.active_assignee_count,
+                    logged_hours=a.logged_hours,
+                )
+                for a in sorted(wf.assignments, key=lambda a: a.task_code)
+            ],
+        )
+
+    def workload(self, ref: str, window: ExecutionWindow) -> WorkloadOut:
+        e = self.employee(ref)
+        _, a = self._workforce(e, window)
+        return WorkloadOut(
+            employee_code=e.employee_code,
+            window_start=window.start,
+            window_end=window.end,
+            committed_work_hours=a.committed_work_hours,
+            other_commitment_hours=a.other_commitment_hours,
+            workload_certainty=a.workload_certainty.value,
+            items=[
+                WorkloadItemOut(
+                    task_code=i.task_code,
+                    remaining_hours=i.remaining_hours,
+                    basis=i.basis.value,
+                    committed_hours_in_window=i.committed_hours_in_window,
+                    certainty=i.certainty.value,
+                    notes=list(i.notes),
+                )
+                for i in a.items
+            ],
+            unknown_remaining_effort_tasks=[
+                i.task_code for i in a.items if i.basis == RemainingEffortBasis.UNKNOWN
+            ],
+        )
+
+    def capacity(self, ref: str, window: ExecutionWindow) -> CapacityOut:
+        e = self.employee(ref)
+        _, a = self._workforce(e, window)
+        return CapacityOut(
+            employee_code=e.employee_code,
+            window_start=window.start,
+            window_end=window.end,
+            scheduled_hours=a.scheduled_hours,
+            holiday_hours=a.holiday_hours,
+            leave_hours=a.leave_hours,
+            available_working_hours=a.available_working_hours,
+            committed_work_hours=a.committed_work_hours,
+            other_commitment_hours=a.other_commitment_hours,
+            available_capacity_hours=a.available_capacity_hours,
+            overcommitted_hours=a.overcommitted_hours,
+            utilization=a.utilization,
+        )
+
+    def availability(self, ref: str, window: ExecutionWindow) -> EmployeeAvailabilityOut:
+        e = self.employee(ref)
+        _, a = self._workforce(e, window)
+        return EmployeeAvailabilityOut(employee_code=e.employee_code, availability=_availability(a))
+
+    # tasks
+    def task_details(self, task_ref: str | None) -> TaskDetailsOut:
+        if task_ref is None and self.current_task_code is None:
+            req = self._current()
+            return TaskDetailsOut(
+                task_code=None,
+                title=req.title,
+                status=None,
+                project=None,
+                sprint=None,
+                priority=req.priority.value,
+                complexity=req.complexity.value,
+                task_category=req.task_category.value,
+                estimated_hours=req.estimated_hours,
+                remaining_estimated_hours=None,
+                planned_start=None,
+                deadline=None,
+                required_skills=[_required_skill(s) for s in req.required_skills],
+                required_certifications=list(req.required_certifications),
+                dependencies=[],
+                description_excerpt=None,
+            )
+        t = self.task(task_ref or str(self.current_task_code))
+        sprint = self.uow.tasks.get_sprint(self.company.id, t.sprint_id) if t.sprint_id else None
+        return TaskDetailsOut(
+            task_code=t.task_code,
+            title=t.title,
+            status=t.status.value,
+            project=t.project_name,
+            sprint=SprintOut(
+                name=sprint.name, start_date=sprint.start_date, end_date=sprint.end_date, status=sprint.status
+            )
+            if sprint
+            else None,
+            priority=t.priority.value if t.priority else None,
+            complexity=t.complexity.value if t.complexity else None,
+            task_category=t.task_category.value if t.task_category else None,
+            estimated_hours=t.estimated_hours,
+            remaining_estimated_hours=t.remaining_estimated_hours,
+            planned_start=t.planned_start,
+            deadline=t.deadline,
+            required_skills=[_required_skill(s) for s in t.required_skills],
+            required_certifications=list(t.required_certifications),
+            dependencies=[
+                DependencyOut(
+                    task_code=d.task_code,
+                    title=d.title,
+                    status=d.status.value,
+                    dependency_type=d.dependency_type.value,
+                )
+                for d in t.dependencies
+            ],
+            description_excerpt=(t.description or "")[:500] or None,
+        )
+
+    def _current(self) -> TaskRequirements:
+        if self.current_requirements is None:
+            raise IncompleteDataError("The task under analysis has no validated requirements yet")
+        return self.current_requirements
+
+    def task_required_skills(self, task_ref: str | None) -> TaskSkillsOut:
+        req, code = self.requirements(task_ref)
+        return TaskSkillsOut(
+            task_code=code,
+            mandatory=[_required_skill(s) for s in req.required_skills if s.mandatory],
+            optional=[_required_skill(s) for s in req.required_skills if not s.mandatory],
+            required_certifications=list(req.required_certifications),
+        )
+
+    def similar_tasks(
+        self,
+        *,
+        skills: list[str],
+        task_category: TaskCategory | None,
+        complexity: TaskComplexity | None,
+        limit: int,
+    ) -> SimilarTasksOut:
+        catalog = {s.name.lower(): s for s in self.uow.tasks.get_skill_catalog(self.company.id)}
+        unknown = [s for s in skills if s.lower() not in catalog]
+        if unknown:
+            raise InputValidationError(
+                f"Unknown skill(s): {', '.join(unknown)}", details={"unknown": unknown}
+            )
+        if not skills and task_category is None:
+            raise InputValidationError("Provide at least one skill or a task_category")
+        probe = TaskRequirements(
+            title="similarity probe",
+            task_category=task_category or TaskCategory.OTHER,
+            required_skills=tuple(
+                RequiredSkill(
+                    skill_id=catalog[s.lower()].id,
+                    skill_name=catalog[s.lower()].name,
+                    minimum_level=0,
+                    mandatory=False,
+                    source=RequirementSource.MANAGER,
+                )
+                for s in skills
+            ),
+            complexity=complexity or TaskComplexity.MEDIUM,
+            complexity_source=RequirementSource.MANAGER,
+            estimated_hours=1,
+            estimated_hours_source=RequirementSource.MANAGER,
+            priority=TaskPriority.MEDIUM,
+        )
+        ids = self.uow.employees.list_employee_ids(self.company.id)
+        code_of = {
+            p.employee.id: p.employee.employee_code
+            for p in self.uow.employees.get_profiles(self.company.id, ids).values()
+        }
+        by_task: dict[str, list[tuple[str, float | None, float]]] = defaultdict(list)
+        meta: dict[str, tuple[str | None, str | None]] = {}
+        for eid, outcomes in self.uow.performance.get_outcomes(self.company.id, ids).items():
+            for o in outcomes:
+                if complexity is not None and o.complexity != complexity:
+                    continue
+                sim = task_similarity(o, probe)
+                if sim <= 0:
+                    continue
+                by_task[o.task_code].append((code_of.get(eid, "?"), o.quality_score, sim))
+                meta[o.task_code] = (
+                    o.task_category.value if o.task_category else None,
+                    o.complexity.value if o.complexity else None,
+                )
+        results = []
+        for code, rows in by_task.items():
+            qualities = [q for _, q, _ in rows if q is not None]
+            results.append(
+                SimilarTaskOut(
+                    task_code=code,
+                    task_category=meta[code][0],
+                    complexity=meta[code][1],
+                    similarity=round(max(s for _, _, s in rows), 3),
+                    completed_by=sorted({c for c, _, _ in rows}),
+                    average_quality=round(sum(qualities) / len(qualities), 1) if qualities else None,
+                )
+            )
+        results.sort(key=lambda r: (-r.similarity, r.task_code))
+        return SimilarTasksOut(
+            criteria={
+                "skills": [catalog[s.lower()].name for s in skills],
+                "task_category": task_category.value if task_category else None,
+                "complexity": complexity.value if complexity else None,
+                "status": TaskStatus.DONE.value,
+            },
+            results=results[:limit],
+        )
+
+    # deterministic evaluation
+    def _candidate(self, ref: str, requirements: TaskRequirements, window: ExecutionWindow) -> CandidateInput:
+        profile = self.profile(ref)
+        e = profile.employee
+        _, availability = self._workforce(e, window)
+        perf = self.pipeline.performance([e.id])
+        return CandidateInput(
+            profile=profile,
+            availability=availability,
+            outcomes=perf.outcomes.get(e.id, ()),
+            project_history=perf.project_history.get(e.id, {}),
+        )
+
+    def eligibility(self, ref: str, task_ref: str | None, window: ExecutionWindow) -> EligibilityOut:
+        req, code = self.requirements(task_ref)
+        candidate = self._candidate(ref, req, window)
+        result = self.s.engine.check_eligibility(req, candidate, self.as_of)
+        return EligibilityOut(
+            employee_code=candidate.profile.employee.employee_code,
+            task_code=code,
+            eligible=result.eligible,
+            exclusion_reasons=_exclusions(result.exclusion_reasons),
+            warnings=list(result.warnings),
+        )
+
+    def candidate_score(self, ref: str, task_ref: str | None, window: ExecutionWindow) -> CandidateScoreOut:
+        req, code = self.requirements(task_ref)
+        candidate = self._candidate(ref, req, window)
+        eligibility = self.s.engine.check_eligibility(req, candidate, self.as_of)
+        ev: CandidateEvaluation = self.s.engine.score_candidate(req, candidate, eligibility, self.as_of)
+        return CandidateScoreOut(
+            employee_code=ev.employee_code,
+            task_code=code,
+            eligible=ev.eligible,
+            suitability_score=ev.suitability_score,
+            data_coverage=ev.data_coverage,
+            confidence=ev.confidence,
+            confidence_level=ev.confidence_level.value,
+            criteria=[
+                CriterionOut(
+                    criterion=c.criterion.value,
+                    applicable=c.applicable,
+                    has_evidence=c.has_evidence,
+                    raw_score=c.raw_score,
+                    score_used=c.score_used,
+                    weight=round(c.weight, 4),
+                    weighted_score=round(c.weighted_score, 2),
+                    evidence=list(c.evidence),
+                )
+                for c in ev.criteria
+            ],
+            exclusion_reasons=_exclusions(ev.exclusion_reasons),
+            algorithm_version=ALGORITHM_VERSION,
+        )
+
+    def rank(self, task_ref: str | None, window: ExecutionWindow, top_n: int) -> RankingOut:
+        req, code = self.requirements(task_ref)
+        result = self.pipeline.evaluate(req, window, self.as_of)
+        summary: dict[str, int] = defaultdict(int)
+        for c in result.excluded:
+            for r in {r.code.value for r in c.exclusion_reasons}:
+                summary[r] += 1
+        return RankingOut(
+            task_code=code,
+            status=result.status.value,
+            algorithm_version=result.algorithm_version,
+            ranked=[
+                RankedCandidateOut(
+                    rank=c.rank or 0,
+                    employee_code=c.employee_code,
+                    name=c.full_name,
+                    suitability_score=c.suitability_score or 0.0,
+                    data_coverage=c.data_coverage,
+                    confidence_level=c.confidence_level.value,
+                    availability_status=c.availability_status.value,
+                )
+                for c in result.ranked[:top_n]
+            ],
+            eligible_count=len(result.ranked),
+            excluded_count=len(result.excluded),
+            exclusion_summary=dict(sorted(summary.items())),
+            warnings=list(result.warnings),
+        )
+
+    # evidence
+    def recommendation_evidence(self, recommendation_id: str, employee_ref: str) -> RecommendationEvidenceOut:
+        e = self.employee(employee_ref)
+        try:
+            rid = uuid.UUID(recommendation_id.strip())
+        except ValueError as exc:
+            raise InputValidationError("recommendation_id must be a UUID") from exc
+        stored = self.uow.recommendations.get_run(self.company.id, rid)
+        if stored is None:
+            raise NotFoundError("Recommendation not found", details={"recommendation_id": recommendation_id})
+        snap = stored.result_snapshot
+        candidates = [
+            *([snap["primary_candidate"]] if snap.get("primary_candidate") else []),
+            *snap.get("alternatives", []),
+            *snap.get("excluded_candidates", []),
+        ]
+        match = next((c for c in candidates if c.get("employee_code") == e.employee_code), None)
+        if match is None:
+            return RecommendationEvidenceOut(
+                recommendation_id=str(rid),
+                employee_code=e.employee_code,
+                found=False,
+                status=stored.status.value,
+            )
+        return RecommendationEvidenceOut(
+            recommendation_id=str(rid),
+            employee_code=e.employee_code,
+            found=True,
+            status=stored.status.value,
+            rank=match.get("rank"),
+            eligible=match.get("eligible"),
+            suitability_score=match.get("suitability_score"),
+            score_components=[
+                {
+                    k: c.get(k)
+                    for k in ("criterion", "raw_score", "score_used", "weight", "has_evidence", "evidence")
+                }
+                for c in match.get("score_components", [])
+            ],
+            exclusion_reasons=list(match.get("exclusion_reasons", [])),
+        )
+
+    def explain_exclusion(
+        self, ref: str, task_ref: str | None, window: ExecutionWindow
+    ) -> ExclusionExplanationOut:
+        result = self.eligibility(ref, task_ref, window)
+        summary = (
+            "Eligible: no hard constraint excludes this employee."
+            if result.eligible
+            else "Excluded by: " + "; ".join(r.message for r in result.exclusion_reasons)
+        )
+        return ExclusionExplanationOut(
+            employee_code=result.employee_code,
+            task_code=result.task_code,
+            eligible=result.eligible,
+            reasons=result.exclusion_reasons,
+            summary=summary,
+        )
+
+
+logger = logging.getLogger(__name__)
+
+
+# ===========================================================================
+# Tool Base Helpers & Safety
+# ===========================================================================
+
+# Injected by the ToolNode (never visible to the model). Parameterized with Any so pydantic does not try to
+# serialize the run context when tool inputs are traced.
+AgentRuntimeArg = ToolRuntime[Any, Any]
+
+
+class ToolExecutionError(SprintMatchError):
+    code = "TOOL_EXECUTION_ERROR"
+    http_status = 500
+
+
+class ToolResultTooLargeError(ToolExecutionError):
+    code = "TOOL_RESULT_TOO_LARGE"
+
+
+def _trim(obj: Any, max_items: int, truncated: dict[str, int], path: str) -> Any:
+    if isinstance(obj, list):
+        if len(obj) > max_items:
+            truncated[path or "$"] = len(obj)
+            obj = obj[:max_items]
+        return [_trim(x, max_items, truncated, f"{path}[]") for x in obj]
+    if isinstance(obj, dict):
+        return {k: _trim(v, max_items, truncated, f"{path}.{k}" if path else k) for k, v in obj.items()}
+    return obj
+
+
+def bounded_json(data: dict[str, Any], limits: AgentLimits) -> str:
+    """Serialize within the configured item/character budget, marking any truncation explicitly."""
+    items = limits.max_result_items
+    while True:
+        truncated: dict[str, int] = {}
+        trimmed = _trim(data, items, truncated, "")
+        if truncated:
+            trimmed["_truncated"] = {"max_items": items, "original_lengths": truncated}
+        text = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"), default=str)
+        if len(text) <= limits.max_result_chars:
+            return text
+        if items <= 1:
+            raise ToolResultTooLargeError(
+                f"Tool result exceeds {limits.max_result_chars} characters even after truncation"
+            )
+        items = max(1, items // 2)
+
+
+def query_service(ctx: AgentContext, state: dict[str, Any], services: Any) -> AgentQueryService:
+    req = state.get("requirements")
+    window = state.get("execution_window")
+    record = state.get("task_record") or {}
+    return AgentQueryService(
+        services,
+        ctx.request.company,
+        as_of=datetime.fromisoformat(state["as_of"]),
+        config=ctx.container.config,
+        analyzer=ctx.container.deterministic_analyzer,
+        current_requirements=TaskRequirements.model_validate(req) if req else None,
+        current_task_code=record.get("task_code"),
+        current_window=ExecutionWindow.model_validate(window) if window else None,
+    )
+
+
+def run_query(runtime: ToolRuntime, fn: Callable[[AgentQueryService], BaseModel]) -> str:
+    ctx = runtime.context
+    if not isinstance(ctx, AgentContext):
+        raise ToolExecutionError("Tools can only run inside a SprintMatch agent run")
+    state: dict[str, Any] = dict(runtime.state or {})
+    timeout_ms = int(ctx.limits.tool_timeout_seconds * 1000)
+    with ctx.services(read_only=True, statement_timeout_ms=timeout_ms) as services:
+        output = fn(query_service(ctx, state, services))
+    return bounded_json(output.model_dump(mode="json"), ctx.limits)
+
+
+def error_payload(code: str, message: str, *, retryable: bool = False) -> str:
+    return json.dumps(
+        {
+            "error": {
+                "code": code,
+                "category": categorize(code).value,
+                "message": redact(message)[:300],
+                "retryable": retryable,
+            }
+        }
+    )
+
+
+def format_tool_error(e: Exception) -> str:
+    """``ToolNode`` error handler: every failure becomes a structured, secret-free JSON error for the model."""
+    if isinstance(e, SprintMatchError):
+        return error_payload(e.code, e.message, retryable=e.retryable)
+    if isinstance(e, ToolInvocationError | ValidationError):
+        return error_payload("INVALID_TOOL_ARGUMENTS", "Arguments do not match the tool schema")
+    return error_payload("INTERNAL_ERROR", "Unexpected tool failure")
+
+
+def employee_codes_in(data: Any, limit: int = 50) -> list[str]:
+    """Employee codes present in a tool result (schema fields ``employee_code`` / ``completed_by``)."""
+    found: set[str] = set()
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k == "employee_code" and isinstance(v, str):
+                    found.add(v)
+                elif k == "completed_by" and isinstance(v, list):
+                    found.update(x for x in v if isinstance(x, str))
+                else:
+                    walk(v)
+        elif isinstance(obj, list):
+            for x in obj:
+                walk(x)
+
+    walk(data)
+    return sorted(found)[:limit]
+
+# ===========================================================================
+# Tool Call Policy Guardrails
+# ===========================================================================
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="sprintmatch-tool")
+
+# Read-only tools; a higher role can be required per tool if one ever exposes more sensitive data.
+TOOL_MIN_ROLE: dict[str, Role] = {}
+_SCALAR_RESULT_KEYS = (
+    "employee_code",
+    "task_code",
+    "status",
+    "eligible",
+    "suitability_score",
+    "total",
+    "returned",
+    "eligible_count",
+    "excluded_count",
+    "found",
+)
+
+
+def summarize_arguments(args: dict[str, Any], signature: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"_signature": signature}
+    for key, value in list(args.items())[:12]:
+        if isinstance(value, str):
+            out[key] = value[:80]
+        elif isinstance(value, list):
+            out[key] = [str(v)[:40] for v in value[:10]]
+        elif isinstance(value, int | float | bool) or value is None:
+            out[key] = value
+        else:
+            out[key] = type(value).__name__
+    return out
+
+
+def summarize_result(content: str) -> dict[str, Any]:
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return {"chars": len(content)}
+    if not isinstance(data, dict):
+        return {"chars": len(content)}
+    if "error" in data and isinstance(data["error"], dict):
+        return {"error": data["error"].get("code")}
+    out: dict[str, Any] = {"chars": len(content), "employee_codes": employee_codes_in(data)}
+    for key, value in data.items():
+        if isinstance(value, list):
+            out[f"{key}_count"] = len(value)
+        elif key in _SCALAR_RESULT_KEYS:
+            out[key] = value
+    if "_truncated" in data:
+        out["truncated"] = True
+    return out
+
+
+def _error_code(content: str) -> str | None:
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return None
+    err = data.get("error") if isinstance(data, dict) else None
+    return err.get("code") if isinstance(err, dict) else None
+
+
+@dataclass
+class _Call:
+    ctx: AgentContext
+    name: str
+    call_id: str
+    args: dict[str, Any]
+    signature: str
+    round: int
+    sequence: int
+    started: float
+
+
+class ToolCallPolicy:
+    # shared steps
+    def _prepare(self, request: ToolCallRequest) -> _Call:
+        ctx = request.runtime.context
+        if not isinstance(ctx, AgentContext):  # pragma: no cover - the graph always provides it
+            raise TypeError("ToolNode must run inside a SprintMatch agent graph")
+        state: dict[str, Any] = dict(request.state or {})
+        messages = list(state.get("messages", []))
+        records = list(state.get("agent_tool_results", []))
+        ctx.workspace.sync_tool_state(records, messages)
+        call = request.tool_call
+        args = dict(call.get("args") or {})
+        last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+        ids = [c["id"] for c in last_ai.tool_calls] if last_ai else []
+        index = ids.index(call["id"]) if call["id"] in ids else len(ids)
+        return _Call(
+            ctx=ctx,
+            name=call["name"],
+            call_id=str(call["id"]),
+            args=args,
+            signature=call_signature(call["name"], args),
+            round=int(state.get("research_rounds", 0)),
+            sequence=len(records) + index + 1,
+            started=time.perf_counter(),
+        )
+
+    def _reject_reason(self, request: ToolCallRequest, c: _Call) -> tuple[str, str] | None:
+        tool = request.tool
+        if tool is None:
+            return "UNKNOWN_TOOL", f"{c.name!r} is not an approved tool"
+        if MALFORMED_ARGUMENTS_KEY in c.args:
+            return "INVALID_TOOL_ARGUMENTS", "Arguments are not valid JSON"
+        schema = tool.tool_call_schema
+        if isinstance(schema, type) and issubclass(schema, BaseModel):
+            unexpected = sorted(set(c.args) - set(schema.model_fields))
+            if unexpected:
+                return "INVALID_TOOL_ARGUMENTS", f"Unexpected argument(s): {', '.join(unexpected)}"
+            try:
+                schema.model_validate(c.args)
+            except ValidationError as exc:
+                fields = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
+                return "INVALID_TOOL_ARGUMENTS", f"Invalid argument(s): {', '.join(fields)}"
+        min_role = TOOL_MIN_ROLE.get(c.name, Role.VIEWER)
+        if c.ctx.request.role.rank < min_role.rank:
+            return "FORBIDDEN", f"role {c.ctx.request.role.value} may not use {c.name}"
+        return None
+
+    def _limit_reason(self, c: _Call) -> tuple[str, str] | None:
+        limits = c.ctx.limits
+        ref = c.args.get("employee_id")
+        if isinstance(ref, str) and not c.ctx.workspace.expand_employee(ref, limits.max_profile_expansions):
+            return (
+                "PROFILE_EXPANSION_LIMIT",
+                f"At most {limits.max_profile_expansions} distinct employees can be inspected per run",
+            )
+        # Checked last so that rejected calls never consume the execution budget.
+        if not c.ctx.workspace.acquire_call(limits.max_tool_calls):
+            return (
+                "TOOL_CALL_BUDGET_EXCEEDED",
+                f"At most {limits.max_tool_calls} tool calls per recommendation",
+            )
+        return None
+
+    def _finish(
+        self,
+        c: _Call,
+        status: ToolExecutionStatus,
+        content: str,
+        error_code: str | None = None,
+    ) -> Command[Any]:
+        duration = int((time.perf_counter() - c.started) * 1000)
+        record = {
+            "sequence": c.sequence,
+            "research_round": c.round,
+            "tool_call_id": c.call_id,
+            "tool_name": c.name,
+            "status": status.value,
+            "arguments_summary": summarize_arguments(c.args, c.signature),
+            "result_summary": summarize_result(content),
+            "error_code": error_code,
+            "duration_ms": duration,
+        }
+        logger.info(
+            "agent tool call",
+            extra={
+                "tool": c.name,
+                "tool_status": status.value,
+                "error_code": error_code,
+                "duration_ms": duration,
+                "request_id": c.ctx.request.request_id,
+            },
+        )
+        ok = status in (ToolExecutionStatus.OK, ToolExecutionStatus.DUPLICATE)
+        message = ToolMessage(
+            content=content, name=c.name, tool_call_id=c.call_id, status="success" if ok else "error"
+        )
+        return Command(update={"messages": [message], "agent_tool_results": [record]})
+
+    def _outcome(self, c: _Call, result: Any) -> tuple[ToolExecutionStatus, str, str | None]:
+        message = result if isinstance(result, ToolMessage) else None
+        if message is None:  # pragma: no cover - our tools never return Commands
+            return (
+                ToolExecutionStatus.ERROR,
+                error_payload("TOOL_EXECUTION_ERROR", "Unexpected tool output"),
+                ("TOOL_EXECUTION_ERROR"),
+            )
+        content = message.content if isinstance(message.content, str) else json.dumps(message.content)
+        if message.status == "error":
+            code = _error_code(content) or "TOOL_EXECUTION_ERROR"
+            return ToolExecutionStatus.ERROR, content, code
+        return ToolExecutionStatus.OK, content, None
+
+    def _pre(self, request: ToolCallRequest) -> tuple[_Call, Command[Any] | Future[str] | None, bool]:
+        """Returns (call, early result | duplicate future | None, owns_future)."""
+        c = self._prepare(request)
+        rejected = self._reject_reason(request, c)
+        if rejected:
+            code, message = rejected
+            return c, self._finish(c, ToolExecutionStatus.REJECTED, error_payload(code, message), code), False
+        first, fut = c.ctx.workspace.claim(c.signature)
+        if not first:
+            return c, fut, False
+        limited = self._limit_reason(c)
+        if limited:
+            code, message = limited
+            content = error_payload(code, message)
+            fut.set_result(content)
+            return c, self._finish(c, ToolExecutionStatus.REJECTED, content, code), True
+        return c, fut, True
+
+    def _duplicate(self, c: _Call, content: str) -> Command[Any]:
+        return self._finish(c, ToolExecutionStatus.DUPLICATE, content, _error_code(content))
+
+    def _timeout(self, c: _Call, fut: Future[str]) -> Command[Any]:
+        content = error_payload(
+            "TOOL_TIMEOUT", f"Tool exceeded {c.ctx.limits.tool_timeout_seconds:g}s", retryable=True
+        )
+        if not fut.done():
+            fut.set_result(content)
+        return self._finish(c, ToolExecutionStatus.TIMEOUT, content, "TOOL_TIMEOUT")
+
+    # sync (graph.invoke / graph.stream)
+    def wrap(
+        self, request: ToolCallRequest, execute: Callable[[ToolCallRequest], ToolMessage | Command[Any]]
+    ) -> ToolMessage | Command[Any]:
+        c, early, owns = self._pre(request)
+        if isinstance(early, Command):
+            return early
+        assert early is not None
+        if not owns:
+            try:
+                return self._duplicate(c, early.result(timeout=c.ctx.limits.tool_timeout_seconds))
+            except FutureTimeout:
+                return self._timeout(c, Future())
+        context = contextvars.copy_context()
+        job = _EXECUTOR.submit(context.run, execute, request)
+        try:
+            result = job.result(timeout=c.ctx.limits.tool_timeout_seconds)
+        except FutureTimeout:
+            return self._timeout(c, early)
+        status, content, code = self._outcome(c, result)
+        early.set_result(content)
+        return self._finish(c, status, content, code)
+
+    # async (graph.ainvoke / graph.astream)
+    async def awrap(
+        self,
+        request: ToolCallRequest,
+        execute: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        c, early, owns = self._pre(request)
+        if isinstance(early, Command):
+            return early
+        assert early is not None
+        timeout = c.ctx.limits.tool_timeout_seconds
+        if not owns:
+            try:
+                content = await asyncio.wait_for(asyncio.wrap_future(early), timeout)
+            except TimeoutError:
+                return self._timeout(c, Future())
+            return self._duplicate(c, content)
+        try:
+            result = await asyncio.wait_for(execute(request), timeout)
+        except TimeoutError:
+            return self._timeout(c, early)
+        status, content, code = self._outcome(c, result)
+        early.set_result(content)
+        return self._finish(c, status, content, code)
+
+# ===========================================================================
+# Employee Lookup Tools
+# ===========================================================================
+
+EmployeeId = Annotated[str, Field(description="Employee code (e.g. EMP-001) or employee UUID", max_length=64)]
+CategoryName = Literal[
+    "backend_development",
+    "frontend_development",
+    "mobile_development",
+    "data_engineering",
+    "machine_learning",
+    "devops",
+    "qa_testing",
+    "database",
+    "security",
+    "other",
+]
+
+
+@tool("search_employees")
+def search_employees(
+    runtime: AgentRuntimeArg,
+    department: Annotated[str | None, Field(description="Exact department name", max_length=120)] = None,
+    team: Annotated[str | None, Field(description="Exact team name", max_length=120)] = None,
+    job_title: Annotated[str | None, Field(description="Part of the job title", max_length=120)] = None,
+    required_skills: Annotated[
+        list[str], Field(description="Skill names every result must hold", max_length=10)
+    ] = [],  # noqa: B006 - immutable default for the tool schema
+    employment_status: Literal["ACTIVE", "SUSPENDED", "INACTIVE"] | None = "ACTIVE",
+    limit: Annotated[int, Field(ge=1, le=50)] = 25,
+) -> str:
+    """Find employees with database filters (department, team, job title, skills held, employment status).
+
+    Returns employee codes and work-related profile fields only. Use it to discover candidates; it does not
+    evaluate suitability.
+    """
+    return run_query(
+        runtime,
+        lambda q: q.search_employees(
+            department=department,
+            team=team,
+            job_title=job_title,
+            required_skills=list(required_skills),
+            employment_status=EmploymentStatus(employment_status) if employment_status else None,
+            limit=limit,
+        ),
+    )
+
+
+@tool("get_employee_profile")
+def get_employee_profile(employee_id: EmployeeId, runtime: AgentRuntimeArg) -> str:
+    """Retrieve the Employee 360 professional profile: skills (declared, verification, effective level),
+    certifications, projects, reviewed-performance indicators with sample counts, and availability in the
+    current execution window."""
+    return run_query(runtime, lambda q: q.employee_profile(employee_id))
+
+
+@tool("get_employee_skills")
+def get_employee_skills(employee_id: EmployeeId, runtime: AgentRuntimeArg) -> str:
+    """Retrieve an employee's skills with declared level, verification status, effective level (after
+    verification and staleness factors) and the types of supporting evidence."""
+    return run_query(runtime, lambda q: q.employee_skills(employee_id))
+
+
+@tool("get_employee_experience")
+def get_employee_experience(employee_id: EmployeeId, runtime: AgentRuntimeArg) -> str:
+    """Retrieve previous projects and responsibilities, relevant experience entries with their skills,
+    completed tasks per project, and certifications/training."""
+    return run_query(runtime, lambda q: q.employee_experience(employee_id))
+
+
+@tool("get_employee_performance")
+def get_employee_performance(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    date_from: Annotated[date | None, Field(description="Only outcomes reviewed on/after this date")] = None,
+    date_to: Annotated[date | None, Field(description="Only outcomes reviewed on/before this date")] = None,
+    task_category: CategoryName | None = None,
+) -> str:
+    """Retrieve historical task performance (quality, acceptance, rework, on-time delivery, delays) with
+    sample counts. Missing evidence is reported as null, never as zero."""
+    return run_query(
+        runtime,
+        lambda q: q.employee_performance(
+            employee_id,
+            date_from=date_from,
+            date_to=date_to,
+            task_category=TaskCategory(task_category) if task_category else None,
+            recent_limit=10,
+        ),
+    )
+
+
+EMPLOYEE_TOOLS = [
+    search_employees,
+    get_employee_profile,
+    get_employee_skills,
+    get_employee_experience,
+    get_employee_performance,
+]
+
+# ===========================================================================
+# Task Analysis & Requirement Tools
+# ===========================================================================
+
+TaskId = Annotated[
+    str | None,
+    Field(
+        description="Task code (e.g. TASK-SCN-01) or UUID; default: the task being researched", max_length=64
+    ),
+]
+
+
+@tool("get_task_details")
+def get_task_details(runtime: AgentRuntimeArg, task_id: TaskId = None) -> str:
+    """Retrieve a task with its project, sprint, priority, complexity, estimate, dates, required skills,
+    required certifications and dependencies."""
+    return run_query(runtime, lambda q: q.task_details(task_id))
+
+
+@tool("get_task_required_skills")
+def get_task_required_skills(runtime: AgentRuntimeArg, task_id: TaskId = None) -> str:
+    """Retrieve the mandatory and optional skill requirements (with minimum levels and their source) and
+    required certifications of a task."""
+    return run_query(runtime, lambda q: q.task_required_skills(task_id))
+
+
+@tool("search_similar_tasks")
+def search_similar_tasks(
+    runtime: AgentRuntimeArg,
+    skills: Annotated[list[str], Field(description="Skill names of the new task", max_length=10)] = [],  # noqa: B006
+    task_category: CategoryName | None = None,
+    complexity: Literal["low", "medium", "high", "critical"] | None = None,
+    limit: Annotated[int, Field(ge=1, le=25)] = 10,
+) -> str:
+    """Find previously completed, reviewed tasks similar to the given skills/category/complexity, with who
+    completed them and their average reviewed quality."""
+    return run_query(
+        runtime,
+        lambda q: q.similar_tasks(
+            skills=list(skills),
+            task_category=TaskCategory(task_category) if task_category else None,
+            complexity=TaskComplexity(complexity) if complexity else None,
+            limit=limit,
+        ),
+    )
+
+
+TASK_TOOLS = [get_task_details, get_task_required_skills, search_similar_tasks]
+
+# ===========================================================================
+# Workforce Capacity Tools
+# ===========================================================================
+
+WindowStart = Annotated[
+    datetime | None, Field(description="Window start (ISO-8601 with offset); default: the task's window")
+]
+WindowEnd = Annotated[
+    datetime | None, Field(description="Window end (ISO-8601 with offset); default: the task's window")
+]
+StartDate = Annotated[date | None, Field(description="First day (inclusive)")]
+EndDate = Annotated[date | None, Field(description="Last day (inclusive)")]
+
+
+@tool("get_employee_attendance")
+def get_employee_attendance(
+    employee_id: EmployeeId, runtime: AgentRuntimeArg, start_date: StartDate = None, end_date: EndDate = None
+) -> str:
+    """Retrieve attendance evidence (check-in/check-out records) and presence at evaluation time.
+    Default range: the last 14 days. Presence today does not imply capacity for the task."""
+    return run_query(runtime, lambda q: q.attendance(employee_id, start_date, end_date))
+
+
+@tool("get_employee_leave")
+def get_employee_leave(
+    employee_id: EmployeeId, runtime: AgentRuntimeArg, start_date: StartDate = None, end_date: EndDate = None
+) -> str:
+    """Retrieve approved and requested leave overlapping a date range (default: next 14 days), with the
+    approved and pending leave hours inside the range."""
+    return run_query(runtime, lambda q: q.leaves(employee_id, start_date, end_date))
+
+
+@tool("get_employee_schedule")
+def get_employee_schedule(
+    employee_id: EmployeeId, runtime: AgentRuntimeArg, start_date: StartDate = None, end_date: EndDate = None
+) -> str:
+    """Retrieve the weekly working schedule, company holidays and scheduled hours for a date range
+    (default: the next 7 days)."""
+    return run_query(runtime, lambda q: q.schedule(employee_id, start_date, end_date))
+
+
+@tool("get_employee_assignments")
+def get_employee_assignments(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Retrieve current planned/active task assignments relevant to an execution window."""
+    return run_query(runtime, lambda q: q.assignments(employee_id, q.window(window_start, window_end)))
+
+
+@tool("calculate_employee_workload")
+def calculate_employee_workload(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Calculate remaining committed work inside an execution window per assignment (with the effort basis
+    and certainty; unknown remaining effort is flagged, never assumed)."""
+    return run_query(runtime, lambda q: q.workload(employee_id, q.window(window_start, window_end)))
+
+
+@tool("calculate_employee_capacity")
+def calculate_employee_capacity(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Calculate remaining working capacity in an execution window: scheduled, holiday and leave hours,
+    committed work, other commitments and available capacity (with the formula used)."""
+    return run_query(runtime, lambda q: q.capacity(employee_id, q.window(window_start, window_end)))
+
+
+@tool("get_employee_availability")
+def get_employee_availability(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Return the availability status (AVAILABLE, PARTIALLY_AVAILABLE, BUSY, UNAVAILABLE, UNKNOWN) for an
+    execution window with the supporting hours and warnings."""
+    return run_query(runtime, lambda q: q.availability(employee_id, q.window(window_start, window_end)))
+
+
+WORKFORCE_TOOLS = [
+    get_employee_attendance,
+    get_employee_leave,
+    get_employee_schedule,
+    get_employee_assignments,
+    calculate_employee_workload,
+    calculate_employee_capacity,
+    get_employee_availability,
+]
+
+# ===========================================================================
+# Official Ranking & Eligibility Tools
+# ===========================================================================
+
+@tool("evaluate_employee_eligibility")
+def evaluate_employee_eligibility(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    task_id: TaskId = None,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Execute the deterministic eligibility rules (employment status, mandatory skills and thresholds,
+    certifications, access, leave, capacity) for one employee and a task."""
+    return run_query(
+        runtime, lambda q: q.eligibility(employee_id, task_id, q.window(window_start, window_end))
+    )
+
+
+@tool("get_candidate_score")
+def get_candidate_score(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    task_id: TaskId = None,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Retrieve the deterministic candidate evaluation: suitability score (0-100, not a probability),
+    criterion breakdown with weights and evidence, data coverage and confidence."""
+    return run_query(
+        runtime, lambda q: q.candidate_score(employee_id, task_id, q.window(window_start, window_end))
+    )
+
+
+@tool("rank_task_candidates")
+def rank_task_candidates(
+    runtime: AgentRuntimeArg,
+    task_id: TaskId = None,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+    top_n: Annotated[int, Field(ge=1, le=10)] = 5,
+) -> str:
+    """Execute the official recommendation engine for a task and return the ranked eligible candidates and
+    a summary of exclusion reasons."""
+    return run_query(runtime, lambda q: q.rank(task_id, q.window(window_start, window_end), top_n))
+
+
+@tool("get_recommendation_evidence")
+def get_recommendation_evidence(
+    recommendation_id: Annotated[str, Field(description="Recommendation UUID", max_length=64)],
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+) -> str:
+    """Retrieve the stored evidence (score components, exclusion reasons) of an employee in an existing
+    recommendation."""
+    return run_query(runtime, lambda q: q.recommendation_evidence(recommendation_id, employee_id))
+
+
+@tool("explain_exclusion_reason")
+def explain_exclusion_reason(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    task_id: TaskId = None,
+    window_start: WindowStart = None,
+    window_end: WindowEnd = None,
+) -> str:
+    """Return the structured reasons why an employee is excluded from a task (or confirm eligibility)."""
+    return run_query(
+        runtime, lambda q: q.explain_exclusion(employee_id, task_id, q.window(window_start, window_end))
+    )
+
+
+RECOMMENDATION_TOOLS = [
+    evaluate_employee_eligibility,
+    get_candidate_score,
+    rank_task_candidates,
+    get_recommendation_evidence,
+    explain_exclusion_reason,
+]
+
+# ===========================================================================
+# ToolNode Builder & Registry
+# ===========================================================================
+
+ALL_TOOLS: list[BaseTool] = [*EMPLOYEE_TOOLS, *WORKFORCE_TOOLS, *TASK_TOOLS, *RECOMMENDATION_TOOLS]
+TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in ALL_TOOLS)
+TOOL_NODE_NAME = "tool_execution"
+
+assert len(set(TOOL_NAMES)) == len(TOOL_NAMES), "tool names must be unique"
+
+
+def build_tool_node() -> ToolNode:
+    policy = ToolCallPolicy()
+    return ToolNode(
+        ALL_TOOLS,
+        name=TOOL_NODE_NAME,
+        handle_tool_errors=format_tool_error,
+        wrap_tool_call=policy.wrap,
+        awrap_tool_call=policy.awrap,
+    )

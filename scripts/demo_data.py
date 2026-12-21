@@ -13,8 +13,8 @@ from sqlalchemy import Engine, func, insert, select, text
 from sqlalchemy.orm import Session
 
 from app.core import ConflictError, SprintMatchError
-from app.infrastructure.orm import Base, CompanyModel
-from app.intelligence.capacity import is_working_day, next_working_days
+from app.database import Base, CompanyModel
+from app.engine import is_working_day, next_working_days
 
 # ===========================================================================
 # Demo Skill & Employee Catalog

@@ -15,14 +15,12 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.agents.tools import TOOL_NAMES
-from app.application.queries import AgentQueryService
-from app.application.runner import RecommendationService
-from app.application.services import AppContainer, RequestContext
+from app.agent import RecommendationService
 from app.core import DataSourceUnavailableError
-from app.infrastructure.orm import create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
+from app.engine import AppContainer, RequestContext
 from app.schemas import RecommendationRequest
+from app.tools import TOOL_NAMES, AgentQueryService
 from tests.conftest import AS_OF
 from tests.helpers import agent_context, call, content, execute, tool_state
 
@@ -278,7 +276,7 @@ def test_invalid_and_missing_inputs(
 def test_unknown_tool_is_rejected_and_logged(
     container: AppContainer, ctx: RequestContext, state: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    with caplog.at_level(logging.INFO, logger="app.agents.tools"):
+    with caplog.at_level(logging.INFO, logger="app.tools"):
         messages, records = execute(
             agent_context(container, ctx), state, call("execute_sql", query="DROP TABLE x")
         )

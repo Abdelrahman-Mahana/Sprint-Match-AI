@@ -11,9 +11,10 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
+from app.analyzer import TaskAnalyzer
 from app.core import Settings
 from app.domain import ScoringConfig, Skill, TaskInput
-from app.infrastructure.llm import (
+from app.llm import (
     MALFORMED_ARGUMENTS_KEY,
     ChatMessage,
     LLMConfig,
@@ -35,7 +36,6 @@ from app.infrastructure.llm import (
     to_openai_messages,
     tool_call,
 )
-from app.intelligence.analyzer import TaskAnalyzer
 
 # ===========================================================================
 # LLM Provider & Retry Tests
@@ -386,7 +386,7 @@ def test_chat_model_native_mode_returns_real_tool_calls() -> None:
 
 
 def test_chat_model_marks_malformed_arguments() -> None:
-    from app.infrastructure.llm import ToolCallData
+    from app.llm import ToolCallData
 
     bad = ToolCallData(id="c9", name="get_employee_profile", arguments=None, raw_arguments="{oops")
     provider = MockLLMProvider(chat_responses=[calls_turn(bad)])
@@ -427,7 +427,7 @@ def test_json_plan_mode_validates_against_allowlist() -> None:
 def test_invalid_tool_plan_is_rejected_after_one_repair() -> None:
     import pytest
 
-    from app.infrastructure.llm import LLMInvalidOutputError
+    from app.llm import LLMInvalidOutputError
 
     provider = MockLLMProvider(["not json", '{"action": "dance"}'])
     model = ProviderChatModel(provider=provider, mode="json_plan").bind_tools([LOOKUP])

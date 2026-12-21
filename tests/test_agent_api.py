@@ -11,7 +11,7 @@ from sqlalchemy import Engine
 
 from app.core import ApiKeyConfig, Settings, hash_api_key
 from app.domain import Role
-from app.infrastructure.llm import MockLLMProvider, calls_turn, final_turn, tool_call
+from app.llm import MockLLMProvider, calls_turn, final_turn, tool_call
 from app.main import create_app
 from tests.conftest import AS_OF, make_container
 

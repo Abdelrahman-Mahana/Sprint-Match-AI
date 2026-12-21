@@ -26,7 +26,7 @@ from app.domain import (
     TaskPriority,
     TaskRequirements,
 )
-from app.infrastructure.llm import ChatMessage, LLMError, LLMProvider, LLMUnavailableError
+from app.llm import ChatMessage, LLMError, LLMProvider, LLMUnavailableError
 
 logger = logging.getLogger(__name__)
 

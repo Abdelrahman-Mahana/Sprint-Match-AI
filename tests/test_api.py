@@ -7,10 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
-from app.application.services import AppContainer
 from app.core import ApiKeyConfig, Settings, hash_api_key
+from app.database import TaskAssignmentModel
 from app.domain import Role
-from app.infrastructure.orm import TaskAssignmentModel
+from app.engine import AppContainer
 from app.main import create_app
 from tests.conftest import AS_OF
 

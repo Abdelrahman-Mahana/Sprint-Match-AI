@@ -230,7 +230,7 @@ class CandidateOut(ApiModel):
 
     @classmethod
     def from_evaluation(cls, e: CandidateEvaluation, *, is_arabic_task: bool = False) -> CandidateOut:
-        from app.intelligence.scoring import translate_evidence_ar
+        from app.engine import translate_evidence_ar
 
         return cls(
             employee_id=e.employee_id,

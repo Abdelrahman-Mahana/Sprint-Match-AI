@@ -11,7 +11,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.core import get_settings
-from app.infrastructure.orm import Base
+from app.database import Base
 
 config = context.config
 

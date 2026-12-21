@@ -18,6 +18,20 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.core import Settings
+from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
+from app.discovery import (
+    MappingError,
+    ReadOnlySourceError,
+    SchemaDiscovery,
+    SchemaMapping,
+    TableMapping,
+    dialect_of,
+    load_mapping,
+    quote,
+    run,
+    run_one,
+    save_mapping,
+)
 from app.domain import (
     Assignment,
     AssignmentStatus,
@@ -67,22 +81,7 @@ from app.domain import (
     UnitOfWorkFactory,
     WorkforceRepository,
 )
-from app.infrastructure.discovery import (
-    MappingError,
-    ReadOnlySourceError,
-    SchemaDiscovery,
-    SchemaMapping,
-    TableMapping,
-    dialect_of,
-    load_mapping,
-    quote,
-    run,
-    run_one,
-    save_mapping,
-)
-from app.infrastructure.llm import LLMProvider
-from app.infrastructure.orm import create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.llm import LLMProvider
 
 logger = logging.getLogger(__name__)
 
@@ -920,7 +919,7 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 if part
             )
             if role_corpus.strip():
-                from app.intelligence.analyzer import hinted_skill_names
+                from app.analyzer import hinted_skill_names
 
                 inferred_names = sorted(hinted_skill_names(role_corpus))
                 role_level = min(90, max(70, round(64 + exp * 4.0)))
@@ -1877,7 +1876,7 @@ class AdaptivePerformanceRepository(AdaptiveRepository):
                         if p
                     )
                     if corpus.strip():
-                        from app.intelligence.analyzer import TaskAnalyzer
+                        from app.analyzer import TaskAnalyzer
 
                         task_cat = TaskAnalyzer._infer_category(corpus, [], [])
                     else:
@@ -2217,7 +2216,7 @@ class AdaptiveUnitOfWorkFactory:
         company_code: str = "default",
     ) -> None:
         if not mapping.is_usable():
-            from app.infrastructure.discovery import MappingError
+            from app.discovery import MappingError
 
             raise MappingError(
                 "The discovered schema has no employees table; review schema_mapping.json "

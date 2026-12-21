@@ -55,9 +55,9 @@ known-third-party = ["alembic"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "DTZ"]
 "scripts/**" = ["S", "DTZ", "S311"]
-"app/api/database.py" = ["S608", "SIM105", "S110", "B905"]
-"app/infrastructure/discovery.py" = ["S608", "DTZ", "B905"]
-"app/infrastructure/adaptive.py" = ["S608", "SIM105", "S110"]
+"app/routes_db.py" = ["S608", "SIM105", "S110", "B905"]
+"app/discovery.py" = ["S608", "DTZ", "B905"]
+"app/adaptive.py" = ["S608", "SIM105", "S110"]
 
 [tool.mypy]
 python_version = "3.12"

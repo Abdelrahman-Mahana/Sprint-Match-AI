@@ -13,8 +13,14 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Engine, create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 
-from app.application.services import AppContainer, RequestContext
 from app.core import ConflictError, DataSourceUnavailableError, NotFoundError
+from app.database import (
+    Base,
+    CompanyModel,
+    EmployeeModel,
+    SqlAlchemyUnitOfWorkFactory,
+    create_session_factory,
+)
 from app.domain import (
     AvailabilityStatus,
     PresenceStatus,
@@ -23,8 +29,7 @@ from app.domain import (
     TaskInput,
     WindowPreset,
 )
-from app.infrastructure.orm import Base, CompanyModel, EmployeeModel, create_session_factory
-from app.infrastructure.repositories import SqlAlchemyUnitOfWorkFactory
+from app.engine import AppContainer, RequestContext
 from app.schemas import ExecutionWindowRequest
 from scripts.cli import ROOT, upgrade
 from scripts.demo_data import SeedRefusedError, generate_demo_dataset, seed_demo_data, validate_dataset

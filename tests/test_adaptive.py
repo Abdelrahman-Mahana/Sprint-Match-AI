@@ -11,10 +11,8 @@ import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from sqlalchemy import create_engine, text
 
-from app.agents.state import AgentLimits
-from app.agents.tools import ALL_TOOLS, TOOL_NAMES, ToolResultTooLargeError, bounded_json, format_tool_error
-from app.application.runner import RecommendationService
-from app.application.services import AppContainer, RequestContext
+from app.adaptive import _saved_mapping_is_usable, employment_status, resolve
+from app.agent import RecommendationService
 from app.core import (
     ApiKeyAuthenticator,
     ApiKeyConfig,
@@ -31,6 +29,7 @@ from app.core import (
     redact,
     register_secrets,
 )
+from app.discovery import SchemaDiscovery
 from app.domain import (
     AvailabilityStatus,
     Company,
@@ -39,10 +38,17 @@ from app.domain import (
     RecommendationStatus,
     Role,
 )
-from app.infrastructure.adaptive import _saved_mapping_is_usable, employment_status, resolve
-from app.infrastructure.discovery import SchemaDiscovery
-from app.infrastructure.llm import MockLLMProvider
+from app.engine import AppContainer, RequestContext
+from app.llm import MockLLMProvider
 from app.schemas import ExecutionWindowRequest, RecommendationRequest, TaskSpecification
+from app.tools import (
+    ALL_TOOLS,
+    TOOL_NAMES,
+    AgentLimits,
+    ToolResultTooLargeError,
+    bounded_json,
+    format_tool_error,
+)
 
 # ===========================================================================
 # Adaptive Database Tests
@@ -417,7 +423,7 @@ def test_error_categories_cover_standard_set() -> None:
 def test_sqlite_fastapi_agent_end_to_end_none_vs_llm(tmp_path) -> None:  # type: ignore[no-untyped-def]
     from fastapi.testclient import TestClient
 
-    from app.infrastructure.llm import calls_turn, final_turn, tool_call
+    from app.llm import calls_turn, final_turn, tool_call
     from app.main import create_app
 
     db_file = tmp_path / "live_sqlite.db"
