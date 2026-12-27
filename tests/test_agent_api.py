@@ -118,11 +118,43 @@ def test_failed_run_maps_to_http_and_can_be_retried_as_new_run(client: TestClien
 
 def test_health_endpoints(client: TestClient) -> None:
     agent = client.get("/api/v1/health/agent", headers=VIEWER).json()
-    assert agent["agent_mode"] == "native" and len(agent["tools"]) == 20
+    assert agent["agent_mode"] == "native" and len(agent["tools"]) == 24
     assert "tool_execution" in agent["graph"]["nodes"] and agent["checkpointer"]["backend"] == "memory"
+    assert {"track_current_work", "plan_schedule"} <= set(agent["graph"]["nodes"])
     llm = client.get("/api/v1/health/llm", headers=VIEWER).json()
     assert llm["configured"] and llm["capabilities"]["tool_calling"] is True
     assert client.get("/api/v1/health/agent").status_code == 401  # authenticated
+
+
+def test_agent_recommend_with_workload_tracking_enabled(
+    test_settings: Settings, pg_engine: Engine
+) -> None:
+    settings = test_settings.model_copy(
+        update={
+            "workload_tracking_enabled": True,
+            "api_keys": [
+                ApiKeyConfig(
+                    name="mgr",
+                    role=Role.MANAGER,
+                    company_code="NDS",
+                    key_sha256=hash_api_key("agent-manager-key"),
+                ),
+            ],
+            "rate_limit_per_minute": 1000,
+        }
+    )
+    with TestClient(create_app(settings, make_container(settings, pg_engine, None))) as wl_client:
+        res = wl_client.post(
+            "/api/v1/agent/recommend",
+            json={"task_code": "TASK-SCN-09", "as_of": AS_OF.isoformat()},
+            headers=MANAGER,
+        )
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert body["status"] == "SUCCESS"
+        assert body["primary_candidate"]["current_workload"]
+        assert body["primary_candidate"]["proposed_schedule"]["feasible"] is True
+        assert body["team_workload_summary"]
 
 
 def test_permissions_and_metrics(client: TestClient) -> None:

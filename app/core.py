@@ -101,6 +101,11 @@ class Settings(BaseSettings):
     default_horizon_working_days: int = Field(default=5, ge=1, le=60)
     accept_llm_effort_estimates: bool = False
 
+    # Workload tracking & priority-aware slot scheduling
+    workload_tracking_enabled: bool = False
+    max_concurrent_tasks: int = Field(default=3, ge=1, le=5)
+    allow_advisory_preemption: bool = True
+
     # Demo data
     demo_reference_date: date | None = None
     demo_seed: int = 20261103
@@ -151,6 +156,7 @@ _CATEGORY_BY_CODE: dict[str, ErrorCategory] = {
     "CONFLICT": ErrorCategory.VALIDATION_ERROR,
     "UNAUTHENTICATED": ErrorCategory.VALIDATION_ERROR,
     "FORBIDDEN": ErrorCategory.VALIDATION_ERROR,
+    "READ_ONLY_SOURCE": ErrorCategory.VALIDATION_ERROR,
     "RATE_LIMITED": ErrorCategory.VALIDATION_ERROR,
     "RUN_NOT_RESUMABLE": ErrorCategory.VALIDATION_ERROR,
     "DATABASE_UNAVAILABLE": ErrorCategory.DATABASE_ERROR,

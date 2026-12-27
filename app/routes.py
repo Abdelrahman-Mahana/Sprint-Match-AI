@@ -26,6 +26,7 @@ from app.core import (
     AuthenticationError,
     DataSourceUnavailableError,
     InputValidationError,
+    NotFoundError,
     Principal,
     RateLimiter,
     get_settings,
@@ -36,6 +37,7 @@ from app.database import (
     DepartmentModel,
     EmployeeCommitmentModel,
     EmployeeModel,
+    EmployeeSkillEvidenceModel,
     EmployeeSkillModel,
     LeaveRecordModel,
     ProjectModel,
@@ -45,6 +47,7 @@ from app.database import (
     TaskModel,
     TaskOutcomeModel,
     TaskRequiredSkillModel,
+    TaskScheduleSlotModel,
     TeamModel,
     TimesheetEntryModel,
     WorkScheduleDayModel,
@@ -55,8 +58,11 @@ from app.domain import (
     AssignmentStatus,
     AttendanceStatus,
     Employee,
+    EmployeeProfile,
     EmploymentStatus,
     EvaluationSummary,
+    EvidenceType,
+    ExecutionWindow,
     LeaveStatus,
     LeaveType,
     NewTaskOutcome,
@@ -83,16 +89,25 @@ from app.schemas import (
     Employee360Out,
     EmployeePage,
     ErrorResponse,
+    ExecutionWindowOut,
     ExecutionWindowRequest,
+    FreeBlockApiOut,
     LLMHealthOut,
     NodeLogOut,
     PerformanceOut,
     RecommendationRequest,
     RecommendationResponse,
     RunErrorOut,
+    ScheduleSlotInput,
     TaskOutcomeRequest,
     TaskPage,
+    TaskProgressOut,
+    TaskProgressUpdateRequest,
     TaskSpecification,
+    TeamWorkloadDetailOut,
+    TeamWorkloadListOut,
+    TeamWorkloadMemberOut,
+    TeamWorkloadMemberTaskOut,
     ToolExecutionOut,
     WorkforceAnalysisOut,
     WorkforceAnalysisRequest,
@@ -512,6 +527,13 @@ def get_employee(employee_id: UUID, ctx: Viewer, svc: ServicesDep) -> Employee:
     return svc.employees.get(ctx.company, employee_id)
 
 
+@employees_router.get("/{employee_id}/profile", response_model=EmployeeProfile)
+def get_employee_profile_endpoint(
+    employee_id: UUID, ctx: Viewer, svc: ServicesDep
+) -> EmployeeProfile:
+    return svc.employees.get_profile(ctx.company, employee_id)
+
+
 @employees_router.get("/{employee_id}/360", response_model=Employee360Out)
 def get_employee_360(
     employee_id: UUID, ctx: Viewer, svc: ServicesDep, window: WindowDep, as_of: AsOfDep
@@ -587,6 +609,7 @@ class TaskAssignRequest(BaseModel):
     required_skills: list[str] = Field(default_factory=list)
     project_id: UUID | None = None
     sprint_id: UUID | None = None
+    proposed_slots: list[ScheduleSlotInput] | None = None
 
 
 class TaskUnassignRequest(BaseModel):
@@ -599,8 +622,10 @@ def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
     """Return tasks that have an active, planned or completed employee assignment."""
     if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
         return []
+    session = _db_session(svc)
     query = text("""
         SELECT
+            a.id AS assignment_id,
             t.id AS task_id,
             t.task_code,
             t.title,
@@ -608,6 +633,13 @@ def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
             t.status AS task_status,
             t.priority,
             t.estimated_hours,
+            COALESCE(a.progress_percent, t.progress_percent, 0) AS progress_percent,
+            COALESCE(a.remaining_estimated_hours, t.remaining_estimated_hours) AS remaining_estimated_hours,
+            t.is_blocked,
+            t.blocker_reason,
+            t.deadline,
+            a.planned_start,
+            a.planned_end,
             p.name AS project_name,
             a.assignment_status,
             a.allocated_hours,
@@ -615,24 +647,49 @@ def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
             e.employee_code,
             e.full_name AS employee_name,
             e.job_title,
-            d.name AS department_name
+            d.name AS department_name,
+            tm.name AS team_name
         FROM task_assignments a
         JOIN tasks t ON t.id = a.task_id
         JOIN employees e ON e.id = a.employee_id
         LEFT JOIN departments d ON d.id = e.department_id
+        LEFT JOIN teams tm ON tm.id = e.team_id
         LEFT JOIN projects p ON p.id = t.project_id
         WHERE t.company_id = :company_id
         ORDER BY a.assigned_at DESC
         LIMIT 100;
     """)
-    rows = _db_session(svc).execute(query, {"company_id": ctx.company.id}).mappings().all()
+    rows = session.execute(query, {"company_id": ctx.company.id}).mappings().all()
+    assignment_ids = [r["assignment_id"] for r in rows]
+    slots_by_assign: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
+    if assignment_ids:
+        slot_rows = session.execute(
+            select(TaskScheduleSlotModel)
+            .where(TaskScheduleSlotModel.assignment_id.in_(assignment_ids))
+            .order_by(TaskScheduleSlotModel.assignment_id, TaskScheduleSlotModel.slot_index)
+        ).scalars()
+        for sl in slot_rows:
+            slots_by_assign[sl.assignment_id].append(
+                {
+                    "slot_index": sl.slot_index,
+                    "start": sl.slot_start.isoformat(),
+                    "end": sl.slot_end.isoformat(),
+                    "net_hours": float(sl.net_hours),
+                    "slot_status": sl.slot_status,
+                }
+            )
     results = []
     for r in rows:
         d = dict(r)
+        aid = d.pop("assignment_id")
         d["task_id"] = str(d["task_id"])
         d["employee_id"] = str(d["employee_id"])
-        if d.get("allocated_hours") is not None:
-            d["allocated_hours"] = float(d["allocated_hours"])
+        d["progress_percent"] = int(d.get("progress_percent") or 0)
+        d["is_blocked"] = bool(d.get("is_blocked") or False)
+        for num_key in ("estimated_hours", "remaining_estimated_hours", "allocated_hours"):
+            if d.get(num_key) is not None:
+                d[num_key] = float(d[num_key])
+        d["scheduled_slots"] = slots_by_assign.get(aid, [])
         results.append(d)
     return results
 
@@ -647,7 +704,13 @@ def assign_task_to_employee(
     session = _db_session(svc)
     now = datetime.now(UTC)
     task_start = body.planned_start or now
+    if task_start.tzinfo is None:
+        task_start = task_start.replace(tzinfo=UTC)
     task_end = body.deadline or (task_start + timedelta(days=5))
+    if task_end.tzinfo is None:
+        task_end = task_end.replace(tzinfo=UTC)
+    if task_end <= task_start:
+        task_end = task_start + timedelta(days=1)
 
     # Re-fetch employee from real database
     employee = (
@@ -703,42 +766,22 @@ def assign_task_to_employee(
             ),
         )
 
-    active_assignments = (
-        session.query(TaskAssignmentModel)
-        .filter(
-            TaskAssignmentModel.employee_id == body.employee_id,
-            TaskAssignmentModel.assignment_status.in_([AssignmentStatus.ACTIVE, AssignmentStatus.PLANNED]),
-        )
-        .all()
-    )
-    assigned_hours = sum(
-        float(a.remaining_estimated_hours or a.allocated_hours or 0.0) for a in active_assignments
-    )
+    eval_window = ExecutionWindow(start=task_start, end=task_end, preset=WindowPreset.EXPLICIT)
+    wf_data, holidays = svc.workforce.workforce_data(ctx.company, [body.employee_id], eval_window, now)
+    avail = svc.workforce.calculate(wf_data, eval_window, now, holidays)[body.employee_id]
+    free_capacity = avail.available_capacity_hours
 
-    schedules = (
-        session.query(WorkScheduleDayModel)
-        .filter(
-            WorkScheduleDayModel.employee_id == body.employee_id,
-        )
-        .all()
-    )
-    if schedules:
-        weekly_cap = 0.0
-        for s in schedules:
-            diff = (s.end_time.hour + s.end_time.minute / 60.0) - (
-                s.start_time.hour + s.start_time.minute / 60.0
+    if body.proposed_slots:
+        slotted_hours = sum(s.net_hours for s in body.proposed_slots)
+        if slotted_hours + 1e-6 < body.estimated_hours:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Assignment rejected: Proposed schedule slots provide {slotted_hours:.1f}h, "
+                    f"less than required {body.estimated_hours:.1f}h."
+                ),
             )
-            diff -= (s.break_minutes or 0) / 60.0
-            weekly_cap += max(0.0, diff)
-    else:
-        weekly_cap = 35.0
-
-    horizon_days = max(1, (task_end.date() - task_start.date()).days)
-    daily_cap = weekly_cap / 5.0
-    window_cap = daily_cap * min(horizon_days, 5)
-    free_capacity = max(0.0, window_cap - assigned_hours - comm_hours)
-
-    if free_capacity < body.estimated_hours:
+    elif free_capacity + 1e-6 < body.estimated_hours:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -796,12 +839,16 @@ def assign_task_to_employee(
             deadline=task_end,
             project_id=body.project_id,
             sprint_id=body.sprint_id,
+            started_at=now,
+            last_progress_at=now,
         )
         session.add(task)
         session.flush()
     else:
         task.status = TaskStatus.IN_PROGRESS
         task.remaining_estimated_hours = body.estimated_hours
+        task.started_at = task.started_at or now
+        task.last_progress_at = now
 
     assignment = (
         session.query(TaskAssignmentModel)
@@ -822,36 +869,50 @@ def assign_task_to_employee(
             allocated_hours=body.estimated_hours,
             remaining_estimated_hours=body.estimated_hours,
             assigned_at=now,
+            started_at=now,
+            last_progress_at=now,
         )
         session.add(assignment)
     else:
         assignment.assignment_status = AssignmentStatus.ACTIVE
+        assignment.planned_start = task_start
+        assignment.planned_end = task_end
         assignment.allocated_hours = body.estimated_hours
         assignment.remaining_estimated_hours = body.estimated_hours
         assignment.assigned_at = now
+        assignment.started_at = assignment.started_at or now
+        assignment.last_progress_at = now
+    session.flush()
 
-    task_comm = (
-        session.query(EmployeeCommitmentModel)
-        .filter(
-            EmployeeCommitmentModel.employee_id == body.employee_id,
-            EmployeeCommitmentModel.title == f"Assigned: {task.task_code}",
-        )
-        .first()
-    )
+    session.query(TaskScheduleSlotModel).filter(
+        TaskScheduleSlotModel.assignment_id == assignment.id
+    ).delete(synchronize_session=False)
 
-    if not task_comm:
-        task_comm = EmployeeCommitmentModel(
-            employee_id=body.employee_id,
-            start_at=task_start,
-            end_at=task_end,
-            hours=body.estimated_hours,
-            title=f"Assigned: {task.task_code}",
-        )
-        session.add(task_comm)
-    else:
-        task_comm.hours = body.estimated_hours
-        task_comm.start_at = task_start
-        task_comm.end_at = task_end
+    persisted_slots: list[dict[str, Any]] = []
+    if body.proposed_slots:
+        for idx, slot in enumerate(sorted(body.proposed_slots, key=lambda s: (s.slot_index, s.start))):
+            slot_start = slot.start if slot.start.tzinfo else slot.start.replace(tzinfo=UTC)
+            slot_end = slot.end if slot.end.tzinfo else slot.end.replace(tzinfo=UTC)
+            row = TaskScheduleSlotModel(
+                assignment_id=assignment.id,
+                task_id=task.id,
+                employee_id=body.employee_id,
+                slot_index=idx,
+                slot_start=slot_start,
+                slot_end=slot_end,
+                net_hours=Decimal(str(round(slot.net_hours, 2))),
+                slot_status="PLANNED",
+            )
+            session.add(row)
+            persisted_slots.append(
+                {
+                    "slot_index": idx,
+                    "start": slot_start.isoformat(),
+                    "end": slot_end.isoformat(),
+                    "net_hours": round(float(slot.net_hours), 2),
+                    "slot_status": "PLANNED",
+                }
+            )
 
     svc.uow.audit.record(
         ctx.company.id,
@@ -859,7 +920,11 @@ def assign_task_to_employee(
         "task.assigned",
         "task",
         str(task.id),
-        {"employee_id": str(body.employee_id), "task_code": body.task_code},
+        {
+            "employee_id": str(body.employee_id),
+            "task_code": body.task_code,
+            "scheduled_slots": len(persisted_slots),
+        },
     )
     svc.uow.commit()
 
@@ -877,6 +942,7 @@ def assign_task_to_employee(
             "assigned_at": now.isoformat(),
             "allocated_hours": float(body.estimated_hours),
             "assignment_status": "ACTIVE",
+            "scheduled_slots": persisted_slots,
         },
     }
 
@@ -912,6 +978,36 @@ def unassign_task_from_employee(
             EmployeeCommitmentModel.employee_id.in_(emp_ids),
             EmployeeCommitmentModel.title == f"Assigned: {task.task_code}",
         ).delete(synchronize_session=False)
+        auto_emps = [
+            row[0]
+            for row in session.query(TaskOutcomeModel.employee_id)
+            .filter(
+                TaskOutcomeModel.task_id == task.id,
+                TaskOutcomeModel.employee_id.in_(emp_ids),
+                TaskOutcomeModel.quality_score.is_(None),
+                TaskOutcomeModel.reviewer_id.is_(None),
+            )
+            .all()
+        ]
+        if auto_emps:
+            session.query(TaskOutcomeModel).filter(
+                TaskOutcomeModel.task_id == task.id,
+                TaskOutcomeModel.employee_id.in_(auto_emps),
+                TaskOutcomeModel.quality_score.is_(None),
+                TaskOutcomeModel.reviewer_id.is_(None),
+            ).delete(synchronize_session=False)
+            es_ids = [
+                row[0]
+                for row in session.query(EmployeeSkillModel.id)
+                .filter(EmployeeSkillModel.employee_id.in_(auto_emps))
+                .all()
+            ]
+            if es_ids:
+                session.query(EmployeeSkillEvidenceModel).filter(
+                    EmployeeSkillEvidenceModel.task_id == task.id,
+                    EmployeeSkillEvidenceModel.employee_skill_id.in_(es_ids),
+                    EmployeeSkillEvidenceModel.evidence_type == EvidenceType.TASK_OUTCOME,
+                ).delete(synchronize_session=False)
 
     task.status = TaskStatus.TODO
     svc.uow.audit.record(
@@ -976,6 +1072,60 @@ def analyze_task(body: TaskSpecification, ctx: Manager, svc: ServicesDep) -> Tas
 @tasks_router.get("/{task_id}", response_model=TaskRecord)
 def get_task(task_id: UUID, ctx: Viewer, svc: ServicesDep) -> TaskRecord:
     return svc.tasks.get(ctx.company, task_id=task_id)
+
+
+@tasks_router.patch("/{task_id}/progress", response_model=TaskProgressOut)
+def update_task_progress(
+    task_id: str,
+    body: TaskProgressUpdateRequest,
+    ctx: Manager,
+    svc: ServicesDep,
+) -> TaskProgressOut:
+    """Update task progress percentage, status, blocker state, and optional timesheet hours atomically."""
+    res = svc.uow.tasks.update_progress(
+        ctx.company.id,
+        task_id,
+        recorded_by=ctx.actor,
+        progress_percent=body.progress_percent,
+        status=body.status,
+        remaining_estimated_hours=body.remaining_estimated_hours,
+        employee_id=body.employee_id,
+        logged_hours_delta=body.logged_hours_delta,
+        entry_date=body.entry_date,
+        is_blocked=body.is_blocked,
+        blocker_reason=body.blocker_reason,
+        note=body.note,
+    )
+    svc.uow.audit.record(
+        ctx.company.id,
+        ctx.actor,
+        "task.progress_updated",
+        "task",
+        str(res.task.id),
+        {
+            "task_code": res.task.task_code,
+            "previous_progress_percent": res.previous_progress_percent,
+            "new_progress_percent": res.new_progress_percent,
+            "new_status": res.new_status.value,
+        },
+    )
+    svc.uow.commit()
+    return TaskProgressOut(
+        task_id=res.task.id,
+        task_code=res.task.task_code,
+        assignment_id=res.assignment_id,
+        employee_id=res.employee_id,
+        previous_status=res.previous_status,
+        new_status=res.new_status,
+        previous_progress_percent=res.previous_progress_percent,
+        new_progress_percent=res.new_progress_percent,
+        remaining_estimated_hours=res.remaining_estimated_hours,
+        logged_hours_delta=res.logged_hours_delta,
+        is_blocked=res.is_blocked,
+        blocker_reason=res.blocker_reason,
+        last_progress_at=res.last_progress_at,
+        history_entry_id=res.history_entry_id,
+    )
 
 # ===========================================================================
 # Workforce Endpoints (/workforce/*)
@@ -1071,6 +1221,139 @@ def workforce_availability(
     ctx: Viewer, svc: ServicesDep, window: WindowDep, as_of: AsOfDep
 ) -> WorkforceAnalysisOut:
     return _analyze(ctx, svc, window, as_of, None)
+
+
+def _build_team_workload_detail(
+    summary: Any,
+    profiles: dict[UUID, Any],
+    avail: dict[UUID, Any],
+    snapshots: dict[UUID, Any],
+    resolved_window: ExecutionWindow,
+) -> TeamWorkloadDetailOut:
+    members: list[TeamWorkloadMemberOut] = []
+    ordered_ids = sorted(
+        summary.member_ids,
+        key=lambda u: profiles[u].employee.employee_code if u in profiles else str(u),
+    )
+    for eid in ordered_ids:
+        prof = profiles.get(eid)
+        av = avail.get(eid)
+        snap = snapshots.get(eid)
+        if prof is None or av is None:
+            continue
+        members.append(
+            TeamWorkloadMemberOut(
+                employee_id=eid,
+                employee_code=prof.employee.employee_code,
+                full_name=prof.employee.full_name,
+                job_title=prof.employee.job_title,
+                availability_status=av.status,
+                available_capacity_hours=av.available_capacity_hours,
+                committed_hours=round(av.committed_work_hours + av.other_commitment_hours, 2),
+                active_wip_count=snap.active_wip_count if snap else 0,
+                free_slot_hours=snap.free_slot_hours if snap else 0.0,
+                active_tasks=[
+                    TeamWorkloadMemberTaskOut(
+                        task_id=t.task_id,
+                        task_code=t.task_code,
+                        title=t.title,
+                        task_status=t.task_status,
+                        priority=t.priority,
+                        progress_percent=t.progress_percent,
+                        remaining_hours=t.remaining_hours,
+                        is_blocked=t.is_blocked,
+                        is_stale=t.is_stale,
+                        is_at_risk=t.is_at_risk,
+                    )
+                    for t in (snap.active_tasks if snap else ())
+                ],
+                free_blocks=[
+                    FreeBlockApiOut(
+                        start=b.start,
+                        end=b.end,
+                        local_date=b.local_date,
+                        net_hours=b.net_hours,
+                    )
+                    for b in (snap.free_blocks if snap else ())
+                ],
+            )
+        )
+    return TeamWorkloadDetailOut(
+        team_id=summary.team_id,
+        team_name=summary.team_name,
+        department_name=summary.department_name,
+        member_count=summary.member_count,
+        available_count=summary.available_count,
+        partially_available_count=summary.partially_available_count,
+        busy_count=summary.busy_count,
+        unavailable_count=summary.unavailable_count,
+        available_work_hours=summary.available_work_hours,
+        committed_hours=summary.committed_hours,
+        free_capacity_hours=summary.free_capacity_hours,
+        utilization=summary.utilization,
+        is_saturated=summary.is_saturated,
+        earliest_free_slot_start=summary.earliest_free_slot_start,
+        active_tasks_count=summary.active_tasks_count,
+        window=ExecutionWindowOut(
+            start=resolved_window.start,
+            end=resolved_window.end,
+            preset=resolved_window.preset,
+        ),
+        members=members,
+    )
+
+
+@workforce_router.get("/teams/load", response_model=TeamWorkloadListOut)
+def get_teams_workload(
+    ctx: Viewer,
+    svc: ServicesDep,
+    window: WindowDep,
+    as_of: AsOfDep,
+    department: Annotated[str | None, Query(max_length=120)] = None,
+) -> TeamWorkloadListOut:
+    """Return per-team capacity, saturation status, earliest free slot, and member active task progress."""
+    resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
+    summaries, snapshots, avail, profiles = svc.workforce.team_workloads(
+        ctx.company,
+        resolved,
+        as_of,
+        department_filter=department,
+        min_slot_hours=svc.engine.config.workload.min_slot_hours,
+        workload_policy=svc.engine.config.workload,
+    )
+    teams_out = [
+        _build_team_workload_detail(s, profiles, avail, snapshots, resolved) for s in summaries
+    ]
+    return TeamWorkloadListOut(
+        window=ExecutionWindowOut(start=resolved.start, end=resolved.end, preset=resolved.preset),
+        as_of=as_of,
+        total_teams=len(teams_out),
+        saturated_teams=sum(1 for t in teams_out if t.is_saturated),
+        teams=teams_out,
+    )
+
+
+@workforce_router.get("/teams/{team_id}/load", response_model=TeamWorkloadDetailOut)
+def get_team_workload_detail(
+    team_id: str,
+    ctx: Viewer,
+    svc: ServicesDep,
+    window: WindowDep,
+    as_of: AsOfDep,
+) -> TeamWorkloadDetailOut:
+    """Return detailed workload, saturation status, and member tasks for one team (UUID or name)."""
+    resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
+    summaries, snapshots, avail, profiles = svc.workforce.team_workloads(
+        ctx.company,
+        resolved,
+        as_of,
+        team_filter=team_id,
+        min_slot_hours=svc.engine.config.workload.min_slot_hours,
+        workload_policy=svc.engine.config.workload,
+    )
+    if not summaries:
+        raise NotFoundError(f"Team {team_id!r} not found")
+    return _build_team_workload_detail(summaries[0], profiles, avail, snapshots, resolved)
 
 
 def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> list[dict]:

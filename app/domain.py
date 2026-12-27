@@ -107,6 +107,10 @@ class TaskPriority(StrEnum):
     HIGH = "high"
     URGENT = "urgent"
 
+    @property
+    def rank(self) -> int:
+        return {"low": 1, "medium": 2, "high": 3, "urgent": 4}[self.value]
+
 
 class TaskCategory(StrEnum):
     BACKEND_DEVELOPMENT = "backend_development"
@@ -192,8 +196,10 @@ class WorkloadCertainty(StrEnum):
 
 
 class RemainingEffortBasis(StrEnum):
+    TASK_COMPLETED = "task_completed"
     ASSIGNMENT_REMAINING_ESTIMATE = "ASSIGNMENT_REMAINING_ESTIMATE"
     TASK_REMAINING_SOLE_ASSIGNEE = "TASK_REMAINING_SOLE_ASSIGNEE"
+    PROGRESS_PERCENT = "progress_percent"
     ALLOCATION_MINUS_LOGGED = "ALLOCATION_MINUS_LOGGED"
     UNKNOWN = "UNKNOWN"
 
@@ -390,6 +396,27 @@ class ProjectMembership(DomainModel):
     role: str
 
 
+class CompletedTaskRecord(DomainModel):
+    """Completed past task stored on an employee's professional profile."""
+
+    task_id: UUID
+    task_code: str
+    title: str
+    description: str | None = None
+    project_id: UUID | None = None
+    project_name: str | None = None
+    task_category: TaskCategory | None = None
+    complexity: TaskComplexity | None = None
+    estimated_hours: float | None = Field(default=None, ge=0)
+    required_skill_ids: tuple[UUID, ...] = ()
+    required_skills: tuple[str, ...] = ()
+    completed_at: datetime | None = None
+    quality_score: float | None = Field(default=None, ge=0, le=100)
+    accepted: bool | None = True
+    rework_count: int = Field(default=0, ge=0)
+    on_time: bool | None = None
+
+
 class EmployeeProfile(DomainModel):
     """Task-independent professional profile (the data part of the Employee 360 view)."""
 
@@ -399,6 +426,7 @@ class EmployeeProfile(DomainModel):
     experiences: tuple[Experience, ...] = ()
     credentials: tuple[Credential, ...] = ()
     memberships: tuple[ProjectMembership, ...] = ()
+    completed_tasks: tuple[CompletedTaskRecord, ...] = ()
 
     def skill(self, skill_id: UUID) -> EmployeeSkill | None:
         return next((s for s in self.skills if s.skill_id == skill_id), None)
@@ -450,6 +478,12 @@ class TaskRecord(DomainModel):
     required_skills: tuple[RequiredSkill, ...] = ()
     required_certifications: tuple[str, ...] = ()
     dependencies: tuple[TaskDependencyRef, ...] = ()
+    progress_percent: int = Field(default=0, ge=0, le=100)
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    last_progress_at: datetime | None = None
+    is_blocked: bool = False
+    blocker_reason: str | None = None
 
 
 class SkillRequirementInput(DomainModel):
@@ -501,6 +535,7 @@ class TaskRequirements(DomainModel):
 
     task_id: UUID | None = None
     title: str
+    description: str | None = None
     task_category: TaskCategory
     required_skills: tuple[RequiredSkill, ...]
     complexity: TaskComplexity
@@ -581,6 +616,25 @@ class LeaveRecord(DomainModel):
     status: LeaveStatus
 
 
+class TimeSlot(DomainModel):
+    start: datetime
+    end: datetime
+    local_date: date
+    net_hours: float = Field(ge=0)
+
+
+class ScheduleSlotRecord(DomainModel):
+    id: UUID | None = None
+    assignment_id: UUID | None = None
+    task_id: UUID | None = None
+    employee_id: UUID | None = None
+    slot_index: int = Field(default=0, ge=0)
+    slot_start: datetime
+    slot_end: datetime
+    net_hours: float = Field(gt=0)
+    slot_status: str = "PLANNED"
+
+
 class Assignment(DomainModel):
     id: UUID
     task_id: UUID
@@ -596,6 +650,21 @@ class Assignment(DomainModel):
     task_remaining_estimated_hours: float | None = Field(default=None, ge=0)
     active_assignee_count: int = Field(default=1, ge=1)
     logged_hours: float = Field(default=0.0, ge=0)
+    # Enriched workload tracking & schedule slot metadata:
+    task_status: TaskStatus | None = None
+    task_priority: TaskPriority | None = None
+    task_estimated_hours: float | None = Field(default=None, ge=0)
+    deadline: datetime | None = None
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    task_progress_percent: int | None = Field(default=None, ge=0, le=100)
+    is_blocked: bool = False
+    blocker_reason: str | None = None
+    assigned_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    last_progress_at: datetime | None = None
+    latest_timesheet_at: datetime | None = None
+    scheduled_slots: tuple[ScheduleSlotRecord, ...] = ()
 
 
 class Commitment(DomainModel):
@@ -627,6 +696,12 @@ class WorkloadItem(DomainModel):
     committed_hours_in_window: float
     certainty: WorkloadCertainty
     notes: tuple[str, ...] = ()
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    progress_source: Literal["EXPLICIT", "INFERRED"] = "EXPLICIT"
+    is_blocked: bool = False
+    is_stale: bool = False
+    is_at_risk: bool = False
+    risk_deficit_hours: float = 0.0
 
 
 class AvailabilityResult(DomainModel):
@@ -655,6 +730,151 @@ class AvailabilityResult(DomainModel):
     has_schedule: bool
     items: tuple[WorkloadItem, ...] = ()
     warnings: tuple[str, ...] = ()
+    free_blocks: tuple[TimeSlot, ...] = ()
+
+
+class TeamRecord(DomainModel):
+    team_id: UUID
+    team_name: str
+    department_id: UUID | None = None
+    department_name: str | None = None
+    member_ids: tuple[UUID, ...] = ()
+
+
+class ActiveTaskSummary(DomainModel):
+    assignment_id: UUID
+    task_id: UUID
+    task_code: str
+    title: str
+    task_status: TaskStatus
+    assignment_status: AssignmentStatus
+    priority: TaskPriority
+    progress_percent: int = Field(default=0, ge=0, le=100)
+    progress_source: Literal["EXPLICIT", "INFERRED"] = "EXPLICIT"
+    estimated_hours: float | None = None
+    allocated_hours: float | None = None
+    logged_hours: float = 0.0
+    remaining_hours: float | None = None
+    committed_hours_in_window: float = 0.0
+    planned_start: datetime | None = None
+    planned_end: datetime | None = None
+    deadline: datetime | None = None
+    is_blocked: bool = False
+    blocker_reason: str | None = None
+    is_stale: bool = False
+    is_at_risk: bool = False
+    risk_deficit_hours: float = 0.0
+
+
+class EmployeeWorkloadSnapshot(DomainModel):
+    employee_id: UUID
+    employee_code: str = ""
+    full_name: str = ""
+    team_id: UUID | None = None
+    team_name: str | None = None
+    active_tasks: tuple[ActiveTaskSummary, ...] = ()
+    completed_tasks_in_window: tuple[ActiveTaskSummary, ...] = ()
+    active_wip_count: int = 0
+    at_risk_count: int = 0
+    stale_count: int = 0
+    blocked_count: int = 0
+    free_blocks: tuple[TimeSlot, ...] = ()
+    free_slot_hours: float = 0.0
+    warnings: tuple[str, ...] = ()
+
+
+class TeamLoadSummary(DomainModel):
+    team_id: UUID | None = None
+    team_name: str
+    department_name: str | None = None
+    member_count: int = 0
+    available_count: int = 0
+    partially_available_count: int = 0
+    busy_count: int = 0
+    unavailable_count: int = 0
+    available_work_hours: float = 0.0
+    committed_hours: float = 0.0
+    free_capacity_hours: float = 0.0
+    utilization: float | None = None
+    is_saturated: bool = False
+    earliest_free_slot_start: datetime | None = None
+    active_tasks_count: int = 0
+    member_ids: tuple[UUID, ...] = ()
+
+
+class ProposedSlot(DomainModel):
+    slot_index: int = Field(ge=0)
+    task_code: str
+    task_title: str
+    is_new_task: bool
+    start: datetime
+    end: datetime
+    local_date: date
+    net_hours: float = Field(gt=0)
+
+
+class DeferralSuggestion(DomainModel):
+    task_id: UUID
+    task_code: str
+    task_title: str
+    current_priority: TaskPriority
+    deferred_hours: float = Field(gt=0)
+    current_planned_end: datetime | None = None
+    suggested_new_end: datetime | None = None
+    reason: str
+    advisory_only: Literal[True] = True
+
+
+class ProposedSchedule(DomainModel):
+    feasible: bool = True
+    wip_exceeded: bool = False
+    slotting_mode: Literal["FREE_SLOTS", "ADVISORY_PREEMPTION", "INFEASIBLE"] = "FREE_SLOTS"
+    active_wip_before: int = 0
+    active_wip_after: int = 0
+    parallel_wip_after: int = 0
+    max_concurrent_tasks: int = 3
+    total_new_task_hours: float = 0.0
+    free_slot_hours_used: float = 0.0
+    preempted_hours: float = 0.0
+    preemptable_hours_available: float = 0.0
+    remaining_buffer_hours_after: float = 0.0
+    infeasibility_reason: str | None = None
+    slots: tuple[ProposedSlot, ...] = ()
+    deferral_suggestions: tuple[DeferralSuggestion, ...] = ()
+
+
+class TaskProgressHistoryEntry(DomainModel):
+    id: UUID
+    company_id: UUID
+    task_id: UUID
+    assignment_id: UUID | None = None
+    employee_id: UUID | None = None
+    recorded_by: str
+    previous_status: str | None = None
+    new_status: str
+    previous_progress_percent: int | None = Field(default=None, ge=0, le=100)
+    new_progress_percent: int = Field(ge=0, le=100)
+    remaining_estimated_hours: float | None = Field(default=None, ge=0)
+    logged_hours_delta: float = Field(default=0.0, ge=0)
+    is_blocked: bool = False
+    note: str | None = None
+    recorded_at: datetime
+
+
+class TaskProgressUpdateResult(DomainModel):
+    task: TaskRecord
+    assignment_id: UUID | None = None
+    employee_id: UUID | None = None
+    previous_status: TaskStatus
+    new_status: TaskStatus
+    previous_progress_percent: int
+    new_progress_percent: int
+    remaining_estimated_hours: float | None = None
+    logged_hours_delta: float = 0.0
+    is_blocked: bool = False
+    blocker_reason: str | None = None
+    last_progress_at: datetime
+    history_entry_id: UUID
 
 # ===========================================================================
 # Performance Entities
@@ -665,10 +885,14 @@ class TaskOutcomeRecord(DomainModel):
 
     task_id: UUID
     task_code: str
+    title: str = ""
+    description: str | None = None
     project_id: UUID | None = None
+    project_name: str | None = None
     task_category: TaskCategory | None = None
     complexity: TaskComplexity | None = None
     required_skill_ids: tuple[UUID, ...] = ()
+    required_skill_names: tuple[str, ...] = ()
     quality_score: float | None = Field(default=None, ge=0, le=100)
     accepted: bool | None = None
     rework_count: int = Field(default=0, ge=0)
@@ -676,6 +900,25 @@ class TaskOutcomeRecord(DomainModel):
     delay_reason: DelayReason | None = None
     blocker_hours: float = Field(default=0, ge=0)
     reviewed_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
+class MatchedPastTask(DomainModel):
+    """Related past task from an employee's profile matched against a candidate task."""
+
+    task_id: UUID
+    task_code: str
+    title: str
+    project_name: str | None = None
+    task_category: TaskCategory | None = None
+    complexity: TaskComplexity | None = None
+    similarity_score: float = Field(ge=0, le=1)
+    matched_skills: tuple[str, ...] = ()
+    shared_keywords: tuple[str, ...] = ()
+    match_reasons: tuple[str, ...] = ()
+    quality_score: float | None = Field(default=None, ge=0, le=100)
+    on_time: bool | None = None
+    completed_at: datetime | None = None
 
 
 class PerformanceSummary(DomainModel):
@@ -765,6 +1008,9 @@ class CandidateEvaluation(DomainModel):
     confidence_level: ConfidenceLevel
     missing_information: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    current_workload: tuple[ActiveTaskSummary, ...] = ()
+    proposed_schedule: ProposedSchedule | None = None
+    similar_past_tasks: tuple[MatchedPastTask, ...] = ()
 
     def criterion(self, criterion: Criterion) -> CriterionScore | None:
         return next((c for c in self.criteria if c.criterion == criterion), None)
@@ -787,6 +1033,7 @@ class EngineResult(DomainModel):
     excluded: tuple[CandidateEvaluation, ...]
     data_quality: DataQuality
     warnings: tuple[str, ...] = ()
+    team_workloads: tuple[TeamLoadSummary, ...] = ()
 
     @property
     def primary(self) -> CandidateEvaluation | None:
@@ -797,6 +1044,7 @@ class EngineResult(DomainModel):
 # ===========================================================================
 
 ALGORITHM_VERSION = "sprintmatch-scoring-1.1.0"
+WORKLOAD_ALGORITHM_VERSION = "sprintmatch-scoring-1.2.0"
 
 
 class AvailabilityPolicy(DomainModel):
@@ -863,6 +1111,23 @@ class ComplexityPolicy(DomainModel):
     neutral_prior: float = 60.0  # used when neither seniority nor demonstrated complexity is known
 
 
+class WorkloadPolicy(DomainModel):
+    enabled: bool = False
+    max_concurrent_tasks: int = Field(default=3, ge=1, le=5)
+    max_tasks_per_window: int = Field(default=3, ge=1, le=6)
+    min_slot_hours: float = Field(default=1.0, gt=0, le=8.0)
+    stale_progress_working_days: int = Field(default=3, ge=1, le=14)
+    allow_advisory_preemption: bool = True
+    min_priority_for_preemption: TaskPriority = TaskPriority.HIGH
+    min_priority_gap: int = Field(default=1, ge=1, le=3)
+    urgent_can_preempt_at_risk: bool = False
+    context_switch_penalty_per_task: float = Field(default=8.0, ge=0, le=30.0)
+    preemption_base_penalty: float = Field(default=12.0, ge=0, le=40.0)
+    preemption_ratio_penalty: float = Field(default=15.0, ge=0, le=40.0)
+    at_risk_in_flight_penalty: float = Field(default=10.0, ge=0, le=30.0)
+    stale_in_flight_penalty: float = Field(default=5.0, ge=0, le=20.0)
+
+
 class ScoringConfig(DomainModel):
     weights: dict[Criterion, float] = Field(
         default_factory=lambda: {
@@ -882,6 +1147,7 @@ class ScoringConfig(DomainModel):
     experience: ExperiencePolicy = Field(default_factory=ExperiencePolicy)
     complexity: ComplexityPolicy = Field(default_factory=ComplexityPolicy)
     confidence: ConfidencePolicy = Field(default_factory=ConfidencePolicy)
+    workload: WorkloadPolicy = Field(default_factory=WorkloadPolicy)
     # capacity ratio (capacity / required hours) at which the capacity score reaches 100
     capacity_full_score_ratio: float = Field(default=2.0, gt=1.0)
     close_candidates_margin: float = Field(default=2.0, ge=0)
@@ -905,8 +1171,15 @@ class ScoringConfig(DomainModel):
             raise ValueError("weights must sum to 1.0")
         return self
 
+    @property
+    def algorithm_version(self) -> str:
+        return WORKLOAD_ALGORITHM_VERSION if self.workload.enabled else ALGORITHM_VERSION
+
     def fingerprint(self) -> str:
-        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        payload = self.model_dump(mode="json")
+        if not self.workload.enabled:
+            payload.pop("workload", None)
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 # ===========================================================================
@@ -1172,6 +1445,26 @@ class TaskRepository(Protocol):
         offset: int = 0,
     ) -> Page[TaskRecord]: ...
     def create_task(self, company_id: UUID, task: NewTask) -> TaskRecord: ...
+    def update_progress(
+        self,
+        company_id: UUID,
+        task_ref: UUID | str,
+        *,
+        recorded_by: str,
+        progress_percent: int | None = None,
+        status: TaskStatus | None = None,
+        remaining_estimated_hours: float | None = None,
+        employee_id: UUID | None = None,
+        logged_hours_delta: float = 0.0,
+        entry_date: date | None = None,
+        is_blocked: bool | None = None,
+        blocker_reason: str | None = None,
+        note: str | None = None,
+        as_of: datetime | None = None,
+    ) -> TaskProgressUpdateResult: ...
+    def get_progress_history(
+        self, company_id: UUID, task_ref: UUID | str, *, limit: int = 10
+    ) -> tuple[TaskRecord, list[TaskProgressHistoryEntry]]: ...
     def get_skill_catalog(self, company_id: UUID) -> list[Skill]: ...
     def get_sprint(self, company_id: UUID, sprint_id: UUID) -> Sprint | None: ...
     def project_exists(self, company_id: UUID, project_id: UUID) -> bool: ...
@@ -1189,6 +1482,7 @@ class WorkforceRepository(Protocol):
     ) -> dict[UUID, EmployeeWorkforceData]: ...
 
     def get_holidays(self, company_id: UUID, start: date, end: date) -> list[Holiday]: ...
+    def list_teams(self, company_id: UUID) -> list[TeamRecord]: ...
 
 
 class PerformanceRepository(Protocol):

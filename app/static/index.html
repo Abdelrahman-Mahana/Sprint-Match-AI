@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SprintMatch AI · Task Allocation & Workforce Intelligence Studio</title>
 
-  <!-- Fonts: Plus Jakarta Sans, Inter & JetBrains Mono -->
+  <!-- Fonts: Plus Jakarta Sans, Inter, IBM Plex Sans Arabic & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
     rel="stylesheet">
 
   <!-- FontAwesome 6 Icons CDN -->
@@ -25,8 +25,8 @@
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'Plus Jakarta Sans', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
-            display: ['Plus Jakarta Sans', 'Inter', 'sans-serif'],
+            sans: ['Inter', 'IBM Plex Sans Arabic', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'IBM Plex Sans Arabic', 'Inter', 'sans-serif'],
             mono: ['JetBrains Mono', 'ui-monospace', 'Menlo', 'monospace']
           },
           colors: {
@@ -39,11 +39,15 @@
             ink: 'rgb(var(--ink-primary) / <alpha-value>)',
             'ink-secondary': 'rgb(var(--ink-secondary) / <alpha-value>)',
             'ink-muted': 'rgb(var(--ink-muted) / <alpha-value>)',
+            cta: 'rgb(var(--cta-bg) / <alpha-value>)',
+            'cta-hover': 'rgb(var(--cta-hover) / <alpha-value>)',
+            'cta-ink': 'rgb(var(--cta-ink) / <alpha-value>)',
             accent: 'rgb(var(--accent) / <alpha-value>)',
             'accent-solid': 'rgb(var(--accent-solid) / <alpha-value>)',
             'accent-solid-hover': 'rgb(var(--accent-solid-hover) / <alpha-value>)',
             'accent-soft': 'rgb(var(--accent-soft) / <alpha-value>)',
             'accent-ink': 'rgb(var(--accent-ink) / <alpha-value>)',
+            'accent-border': 'rgb(var(--accent-border) / <alpha-value>)',
             success: 'rgb(var(--success) / <alpha-value>)',
             'success-soft': 'rgb(var(--success-soft) / <alpha-value>)',
             'success-ink': 'rgb(var(--success-ink) / <alpha-value>)',
@@ -58,255 +62,16 @@
             'info-ink': 'rgb(var(--info-ink) / <alpha-value>)',
           },
           boxShadow: {
-            '2xs': '0 1px 1px rgba(15, 23, 42, 0.03)',
-            'xs': '0 1px 2px rgba(15, 23, 42, 0.05)',
+            '2xs': '0 1px 1px rgba(20, 20, 19, 0.03)',
+            'xs': '0 1px 2px rgba(20, 20, 19, 0.05)',
           }
         }
       }
     }
   </script>
 
-  <style>
-    :root {
-      --bg-canvas: 246 247 249;
-      --bg-surface: 255 255 255;
-      --bg-subtle: 241 243 246;
-      --bg-hover: 233 236 241;
-      --border-line: 226 230 237;
-      --border-strong: 204 211 222;
-
-      --ink-primary: 17 22 34;
-      --ink-secondary: 71 81 102;
-      --ink-muted: 107 117 139;
-
-      --accent: 37 99 235;
-      --accent-solid: 37 99 235;
-      --accent-solid-hover: 29 78 216;
-      --accent-soft: 239 245 255;
-      --accent-ink: 29 78 216;
-
-      --success: 15 118 110;
-      --success-soft: 236 253 245;
-      --success-ink: 17 94 89;
-
-      --warning: 180 83 9;
-      --warning-soft: 255 251 235;
-      --warning-ink: 146 64 14;
-
-      --danger: 190 18 60;
-      --danger-soft: 255 241 242;
-      --danger-ink: 159 18 57;
-
-      --info: 71 85 105;
-      --info-soft: 241 245 249;
-      --info-ink: 51 65 85;
-    }
-
-    .dark {
-      --bg-canvas: 12 15 22;
-      --bg-surface: 19 23 34;
-      --bg-subtle: 27 33 48;
-      --bg-hover: 36 44 63;
-      --border-line: 38 46 65;
-      --border-strong: 54 65 90;
-
-      --ink-primary: 241 244 249;
-      --ink-secondary: 174 183 201;
-      --ink-muted: 132 144 168;
-
-      --accent: 96 165 250;
-      --accent-solid: 37 99 235;
-      --accent-solid-hover: 59 130 246;
-      --accent-soft: 26 39 66;
-      --accent-ink: 147 197 253;
-
-      --success: 45 212 191;
-      --success-soft: 16 43 39;
-      --success-ink: 94 234 212;
-
-      --warning: 251 191 36;
-      --warning-soft: 43 33 17;
-      --warning-ink: 252 211 77;
-
-      --danger: 251 113 133;
-      --danger-soft: 47 21 29;
-      --danger-ink: 253 164 175;
-
-      --info: 148 163 184;
-      --info-soft: 30 38 54;
-      --info-ink: 203 213 225;
-    }
-
-    html {
-      scroll-behavior: smooth;
-    }
-
-    body {
-      font-feature-settings: "cv02", "cv03", "cv04", "cv11", "tnum";
-      -webkit-font-smoothing: antialiased;
-      position: relative;
-    }
-
-    h1, h2, h3, h4 {
-      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
-      letter-spacing: -0.015em;
-    }
-
-    /* Flat Tokenized Surface Primitives (Zero Layered Chrome) */
-    .panel,
-    .o-sheet {
-      background-color: rgb(var(--bg-surface));
-      border: 1px solid rgb(var(--border-line));
-      transition: border-color 150ms ease, background-color 150ms ease;
-    }
-
-    .ui-card-interactive {
-      transition: border-color 150ms ease, background-color 150ms ease;
-    }
-
-    .ui-card-interactive:hover {
-      border-color: rgb(var(--border-strong));
-    }
-
-    /* Unified Form Control Primitive */
-    .ui-field {
-      background-color: rgb(var(--bg-subtle));
-      border: 1px solid rgb(var(--border-line));
-      color: rgb(var(--ink-primary));
-      transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-    }
-
-    .ui-field::placeholder {
-      color: rgb(var(--ink-muted));
-    }
-
-    .ui-field:hover {
-      border-color: rgb(var(--border-strong));
-    }
-
-    .ui-field:focus {
-      outline: none;
-      background-color: rgb(var(--bg-surface));
-      border-color: rgb(var(--accent));
-      box-shadow: 0 0 0 3px rgb(var(--accent) / 0.14);
-    }
-
-    /* Bespoke Select Chevron */
-    select {
-      appearance: none;
-      -webkit-appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-      background-repeat: no-repeat;
-      background-position: right 0.7rem center;
-      background-size: 0.85rem;
-      padding-right: 2.15rem !important;
-    }
-
-    .dark select {
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-    }
-
-    .no-scrollbar::-webkit-scrollbar {
-      display: none;
-    }
-
-    .no-scrollbar {
-      -ms-overflow-style: none;
-      scrollbar-width: none;
-    }
-
-    /* Shimmer Loading Skeleton */
-    @keyframes skeletonPulse {
-      0%, 100% { opacity: 0.45; }
-      50% { opacity: 0.9; }
-    }
-
-    .skeleton-shimmer {
-      animation: skeletonPulse 1.5s ease-in-out infinite;
-    }
-
-    /* View, Modal & Card Motion */
-    @keyframes viewFadeSlide {
-      from {
-        opacity: 0;
-        transform: translateY(6px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    @keyframes modalSpring {
-      from {
-        opacity: 0;
-        transform: scale(0.98) translateY(4px);
-      }
-      to {
-        opacity: 1;
-        transform: scale(1) translateY(0);
-      }
-    }
-
-    @keyframes cardReveal {
-      from {
-        opacity: 0;
-        transform: translateY(5px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .animate-view-enter {
-      animation: viewFadeSlide 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-    }
-
-    .animate-modal-enter {
-      animation: modalSpring 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-
-    .animate-card-reveal {
-      animation: cardReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger, 0ms) both;
-    }
-
-    /* Accessible Focus Ring */
-    button:focus-visible,
-    input:focus-visible,
-    select:focus-visible,
-    textarea:focus-visible {
-      outline: 2px solid rgb(var(--accent));
-      outline-offset: 2px;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-      }
-    }
-
-    /* Custom Scrollbars */
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-
-    ::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    ::-webkit-scrollbar-thumb {
-      background: rgb(var(--border-strong));
-      border-radius: 9999px;
-    }
-
-    ::-webkit-scrollbar-thumb:hover {
-      background: rgb(var(--ink-muted));
-    }
-  </style>
+  <!-- Custom Enterprise Design System -->
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 
 <body
@@ -314,27 +79,32 @@
 
   <!-- Mobile Sidebar Backdrop -->
   <div id="mobileSidebarBackdrop" onclick="toggleMobileSidebar(false)"
-    class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-40 hidden lg:hidden transition-opacity"></div>
+    class="fixed inset-0 modal-backdrop z-40 hidden lg:hidden transition-opacity"></div>
 
   <!-- ================= APP SHELL: LEFT SIDEBAR + MAIN COLUMN ================= -->
   <div class="min-h-screen flex w-full relative z-10">
 
     <!-- ================= 1. SIDEBAR NAVIGATION ================= -->
     <aside id="appSidebar"
-      class="fixed lg:sticky top-0 left-0 h-screen w-60 shrink-0 bg-surface border-r border-line flex flex-col justify-between z-40 -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out">
+      class="fixed lg:sticky top-0 left-0 h-screen w-64 shrink-0 bg-surface border-r border-line flex flex-col justify-between z-40 -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out">
 
       <!-- Top Brand + Navigation -->
-      <div class="flex flex-col flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <div class="flex flex-col flex-1 overflow-y-auto px-3.5 py-4 space-y-6">
         <!-- Brand Header -->
-        <div class="flex items-center justify-between px-2">
+        <div class="flex items-center justify-between px-1.5">
           <button type="button" onclick="switchMainView('form')" class="flex items-center gap-2.5 cursor-pointer group text-left">
             <span
-              class="w-8 h-8 rounded-lg bg-accent-solid text-white flex items-center justify-center text-sm font-bold shrink-0">
-              <i class="fa-solid fa-wand-magic-sparkles"></i>
+              class="w-8 h-8 rounded-lg bg-cta text-cta-ink flex items-center justify-center shrink-0 border border-line-strong/30">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="2.5" y="3.5" width="9" height="4" rx="1.2" stroke="currentColor" stroke-width="1.6" />
+                <rect x="8.5" y="12.5" width="9" height="4" rx="1.2" stroke="currentColor" stroke-width="1.6" />
+                <path d="M11.5 5.5H15.5C16.0523 5.5 16.5 5.94772 16.5 6.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M8.5 14.5H4.5C3.94772 14.5 3.5 14.0523 3.5 13.5V7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.55" />
+              </svg>
             </span>
             <span class="flex flex-col">
-              <span class="font-bold text-sm tracking-tight text-ink leading-tight">SprintMatch AI</span>
-              <span class="text-[10px] text-ink-muted font-medium">Workforce Intelligence</span>
+              <span class="font-display font-bold text-[14px] tracking-tight text-ink leading-tight">SprintMatch</span>
+              <span class="text-[10px] text-ink-muted font-medium tracking-wide">Workforce Intelligence</span>
             </span>
           </button>
           <button type="button" onclick="toggleMobileSidebar(false)"
@@ -345,64 +115,64 @@
 
         <!-- Primary Navigation Group -->
         <div class="space-y-1">
-          <div class="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+          <div class="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-ink-muted">
             Workspace
           </div>
-          <nav class="space-y-1 text-xs">
+          <nav class="space-y-0.5 text-[13px]">
             <button type="button" onclick="switchMainView('form')" id="topNavForm"
-              class="w-full px-3 py-2 rounded-lg bg-accent-soft text-accent-ink font-semibold transition-colors duration-150 flex items-center justify-between cursor-pointer">
-              <span class="flex items-center gap-2.5">
-                <i class="fa-solid fa-wand-magic-sparkles text-xs text-accent-ink w-4 text-center"></i>
-                <span>Task Allocation</span>
+              class="w-full px-2.5 py-2 rounded-lg bg-accent-soft text-accent-ink font-semibold transition-colors duration-150 flex items-center justify-between gap-2 cursor-pointer">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <i class="fa-solid fa-crosshairs text-xs text-accent-ink w-4 text-center shrink-0"></i>
+                <span class="truncate">Task Allocation</span>
               </span>
             </button>
 
             <button type="button" onclick="switchMainView('workforce')" id="topNavWorkforce"
-              class="w-full px-3 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between cursor-pointer">
-              <span class="flex items-center gap-2.5">
-                <i class="fa-solid fa-users text-xs text-ink-muted w-4 text-center"></i>
-                <span>Workforce &amp; Capacity</span>
+              class="w-full px-2.5 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between gap-2 cursor-pointer">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <i class="fa-solid fa-users text-xs text-ink-muted w-4 text-center shrink-0"></i>
+                <span class="truncate">Workforce &amp; Capacity</span>
               </span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium"
+              <span class="text-[11px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium tabular-nums whitespace-nowrap shrink-0"
                 id="topWorkforceCount">--</span>
             </button>
 
             <button type="button" onclick="switchMainView('database')" id="topNavDatabase"
-              class="w-full px-3 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between cursor-pointer">
-              <span class="flex items-center gap-2.5">
-                <i class="fa-solid fa-database text-xs text-ink-muted w-4 text-center"></i>
-                <span>Database Explorer</span>
+              class="w-full px-2.5 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between gap-2 cursor-pointer">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <i class="fa-solid fa-database text-xs text-ink-muted w-4 text-center shrink-0"></i>
+                <span class="truncate">Database Explorer</span>
               </span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium"
+              <span class="text-[11px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium tabular-nums whitespace-nowrap shrink-0"
                 id="topDbCount">--</span>
             </button>
           </nav>
         </div>
 
         <!-- Quick Scenarios Shortcut Group -->
-        <div class="space-y-1 pt-3 border-t border-line">
-          <div class="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+        <div class="space-y-1 pt-4 border-t border-line">
+          <div class="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-ink-muted">
             Quick Scenarios
           </div>
-          <div class="space-y-0.5 text-xs">
+          <div class="space-y-0.5 text-[12px]">
             <button type="button" onclick="quickLoadPreset('BACKEND-REFUND')"
-              class="w-full px-3 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
+              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
               <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span>
               <span class="truncate">Payment Refund API</span>
             </button>
             <button type="button" onclick="quickLoadPreset('FRONTEND-ANALYTICS')"
-              class="w-full px-3 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
+              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
               <span class="w-1.5 h-1.5 rounded-full bg-success shrink-0"></span>
               <span class="truncate">Analytics Dashboard</span>
             </button>
             <button type="button" onclick="quickLoadPreset('DEVOPS-K8S')"
-              class="w-full px-3 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
+              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
               <span class="w-1.5 h-1.5 rounded-full bg-warning shrink-0"></span>
               <span class="truncate">K8s Multi-Region</span>
             </button>
             <button type="button" onclick="quickLoadPreset('AI-RAG')"
-              class="w-full px-3 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
-              <span class="w-1.5 h-1.5 rounded-full bg-info shrink-0"></span>
+              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
+              <span class="w-1.5 h-1.5 rounded-full bg-ink-muted shrink-0"></span>
               <span class="truncate">Compliance RAG Agent</span>
             </button>
           </div>
@@ -410,40 +180,40 @@
       </div>
 
       <!-- Sidebar Footer: Live DB Status + Profile + Theme -->
-      <div class="p-3 border-t border-line space-y-2.5">
+      <div class="p-3.5 border-t border-line space-y-3 bg-surface">
         <button type="button" onclick="openDatabaseModal()" id="healthBadge"
-          class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-subtle hover:bg-hover text-[11px] text-ink font-mono border border-line transition-colors cursor-pointer"
+          class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-subtle/70 hover:bg-subtle text-[11px] text-ink font-medium border border-line transition-colors cursor-pointer"
           title="Manage Database Connection">
-          <span class="flex items-center gap-2 truncate">
+          <span class="flex items-center gap-2 min-w-0">
             <span class="w-2 h-2 rounded-full bg-success shrink-0" id="healthDot"></span>
             <span id="healthText" class="truncate">Connecting...</span>
           </span>
           <i class="fa-solid fa-plug text-[10px] text-ink-muted shrink-0"></i>
         </button>
 
-        <div class="flex items-center justify-between gap-2 px-1">
+        <div class="flex items-center justify-between gap-2 pt-0.5">
           <button type="button" onclick="toggleModal('settingsModal')"
             class="flex items-center gap-2.5 cursor-pointer group min-w-0 text-left" title="System Settings">
             <div
-              class="w-8 h-8 rounded-full bg-subtle border border-line flex items-center justify-center font-bold text-xs text-ink uppercase font-mono shrink-0">
+              class="w-8 h-8 rounded-full bg-subtle border border-line flex items-center justify-center font-semibold text-[11px] text-ink uppercase font-mono shrink-0">
               PM
             </div>
-            <div class="text-xs leading-tight truncate">
-              <div class="font-semibold text-ink group-hover:text-accent transition-colors truncate">Project Manager</div>
-              <div class="text-[10px] text-ink-muted">Scrum Master</div>
+            <div class="text-xs leading-snug min-w-0">
+              <div class="font-semibold text-ink group-hover:text-accent transition-colors whitespace-nowrap">Project Manager</div>
+              <div class="text-[10px] text-ink-muted whitespace-nowrap">Scrum Master</div>
             </div>
           </button>
 
           <div class="flex items-center gap-1 shrink-0">
             <button type="button" onclick="toggleTheme()"
-              class="w-8 h-8 rounded-lg bg-subtle hover:bg-hover text-ink-secondary border border-line flex items-center justify-center transition-colors cursor-pointer"
+              class="w-7 h-7 rounded-md bg-subtle/70 hover:bg-hover text-ink-secondary border border-line flex items-center justify-center transition-colors cursor-pointer"
               title="Toggle Light / Dark Mode">
-              <i id="themeIcon" class="fa-solid fa-moon text-xs"></i>
+              <i id="themeIcon" class="fa-solid fa-moon text-[11px]"></i>
             </button>
             <button type="button" onclick="toggleModal('settingsModal')"
-              class="w-8 h-8 rounded-lg bg-subtle hover:bg-hover text-ink-muted hover:text-ink border border-line flex items-center justify-center transition-colors cursor-pointer"
-              title="API & Settings">
-              <i class="fa-solid fa-sliders text-xs"></i>
+              class="w-7 h-7 rounded-md bg-subtle/70 hover:bg-hover text-ink-muted hover:text-ink border border-line flex items-center justify-center transition-colors cursor-pointer"
+              title="API &amp; Settings">
+              <i class="fa-solid fa-sliders text-[11px]"></i>
             </button>
           </div>
         </div>
@@ -464,15 +234,15 @@
             <i class="fa-solid fa-bars text-sm"></i>
           </button>
           <div class="truncate">
-            <h1 id="topPageTitle" class="text-sm font-bold text-ink leading-tight truncate">Task Allocation Studio</h1>
-            <p id="topPageSubtitle" class="text-[11px] text-ink-muted hidden sm:block truncate">AI-assisted skill verification &amp; deterministic sprint matching</p>
+            <h1 id="topPageTitle" class="text-[15px] font-bold text-ink leading-tight truncate">Task Allocation Studio</h1>
+            <p id="topPageSubtitle" class="text-[11px] text-ink-muted hidden sm:block truncate">Deterministic skill verification &amp; sprint capacity matching</p>
           </div>
         </div>
 
         <!-- Context-Aware Command Search Bar -->
         <div class="flex items-center gap-2 flex-1 justify-end max-w-md min-w-0">
           <div
-            class="ui-field w-full max-w-[210px] sm:max-w-xs md:max-w-sm rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs">
+            class="ui-field w-full max-w-[210px] sm:max-w-xs md:max-w-sm rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs">
             <i class="fa-solid fa-magnifying-glass text-ink-muted text-[11px] shrink-0"></i>
             <input type="text" id="odooOmniSearch" oninput="handleOmniSearch()"
               placeholder="Filter presets or candidates..."
@@ -481,7 +251,7 @@
               class="hidden text-ink-muted hover:text-ink p-0.5 cursor-pointer shrink-0" title="Clear search">
               <i class="fa-solid fa-xmark text-[11px]"></i>
             </button>
-            <kbd class="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-medium text-ink-muted bg-surface border border-line rounded shrink-0">Ctrl K</kbd>
+            <kbd class="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-medium text-ink-muted bg-subtle border border-line rounded shrink-0">Ctrl K</kbd>
           </div>
         </div>
       </header>
@@ -490,29 +260,31 @@
       <main class="flex-1 px-4 sm:px-6 lg:px-8 py-4 sm:py-6 max-w-[1440px] w-full mx-auto min-w-0">
 
     <!-- ================= VIEW MODE A: TASK ALLOCATION STUDIO ================= -->
-    <div id="viewFormContainer" class="max-w-5xl mx-auto space-y-4 animate-view-enter">
+    <div id="viewFormContainer" class="max-w-5xl mx-auto space-y-5 animate-view-enter">
 
       <!-- ================= CARD 1: UNIFIED TASK SPECIFICATION CONSOLE ================= -->
       <article class="panel rounded-xl overflow-hidden divide-y divide-line">
 
         <!-- Header & Preset Selector -->
-        <div class="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             <span
-              class="w-9 h-9 rounded-lg bg-accent-soft text-accent-ink border border-accent/15 flex items-center justify-center text-sm font-bold shrink-0">
-              <i class="fa-solid fa-pen-ruler"></i>
+              class="w-9 h-9 rounded-lg bg-subtle text-ink border border-line flex items-center justify-center shrink-0">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4.5 5.5H15.5M4.5 10H11.5M4.5 14.5H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
             </span>
             <div class="min-w-0">
-              <h2 class="text-sm sm:text-base font-bold text-ink">New Task Specification</h2>
-              <p class="text-xs text-ink-secondary">Describe what needs to be built — SprintMatch extracts skills, checks availability, and ranks candidates.</p>
+              <h2 class="text-[15px] font-bold text-ink leading-tight">Task Specification</h2>
+              <p class="text-xs text-ink-secondary mt-0.5">Define the engineering deliverable — SprintMatch extracts skills, checks live capacity, and ranks candidates.</p>
             </div>
           </div>
 
-          <div class="flex items-center gap-2 w-full sm:w-auto">
+          <div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
             <label for="taskPresetSelect"
-              class="text-xs font-medium text-ink-secondary whitespace-nowrap shrink-0">Template:</label>
+              class="text-xs font-medium text-ink-muted whitespace-nowrap shrink-0">Template</label>
             <select id="taskPresetSelect" onchange="onPresetChange()"
-              class="ui-field rounded-lg px-3 py-1.5 text-xs font-medium w-full sm:w-auto sm:max-w-xs cursor-pointer">
+              class="ui-field rounded-lg px-3 py-1.5 text-xs font-medium w-full sm:w-64 cursor-pointer">
               <optgroup label="Core Backend &amp; Distributed Systems">
                 <option value="BACKEND-REFUND" selected>Payment Refund API Engine (FastAPI, PostgreSQL, Redis, Kafka)</option>
                 <option value="BACKEND-STREAM">Kafka Ledger Event Streamer (Kafka, Microservices, Python)</option>
@@ -550,8 +322,8 @@
         </div>
 
         <!-- Quick-Start Template Pills -->
-        <div class="px-5 py-2.5 bg-subtle/40 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar" id="quickPresetPills">
-          <span class="text-[11px] font-medium text-ink-muted mr-1 shrink-0">Quick fill:</span>
+        <div class="px-6 py-2.5 bg-subtle/40 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar" id="quickPresetPills">
+          <span class="text-[11px] font-medium text-ink-muted mr-1 shrink-0">Presets:</span>
           <button type="button" data-preset="BACKEND-REFUND" onclick="quickLoadPreset('BACKEND-REFUND')"
             class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-accent-soft text-accent-ink border border-accent/25 transition-colors cursor-pointer shrink-0">Backend API</button>
           <button type="button" data-preset="FRONTEND-ANALYTICS" onclick="quickLoadPreset('FRONTEND-ANALYTICS')"
@@ -569,104 +341,99 @@
         </div>
 
         <!-- Form Fields Body -->
-        <div class="p-5 space-y-4">
+        <div class="p-6 space-y-5">
           <div class="space-y-1.5">
             <label for="taskTitleInput" class="text-xs font-semibold text-ink flex flex-wrap items-center justify-between gap-2">
-              <span>Task Title <span class="text-[11px] font-normal text-ink-muted">(Optional — AI auto-titles from description)</span></span>
-              <span class="text-[11px] text-ink-muted font-normal">Concise engineering deliverable</span>
+              <span>Task Title <span class="text-[11px] font-normal text-ink-muted">(optional)</span></span>
             </label>
-            <input type="text" id="taskTitleInput" placeholder="Leave blank to auto-generate from your description, or type a title..."
+            <input type="text" id="taskTitleInput" placeholder="Leave blank to infer from description, or enter a concise title..."
               value="Build High-Throughput Idempotent Payment Refund API Engine"
-              class="ui-field w-full rounded-lg px-3.5 py-2 text-sm font-semibold">
+              class="ui-field w-full rounded-lg px-3.5 py-2.5 text-sm font-semibold">
           </div>
 
           <div class="space-y-1.5">
             <label for="taskDescInput" class="text-xs font-semibold text-ink flex items-center justify-between gap-2">
-              <span>Task Description &amp; Requirements</span>
+              <span>Task Description &amp; Technical Requirements</span>
               <span id="taskDescCounter" class="text-[11px] font-mono text-ink-muted font-normal tabular-nums">40 words · 296 chars</span>
             </label>
             <textarea id="taskDescInput" rows="4" oninput="updateTaskDescCounter()"
-              placeholder="Write freely in English or Arabic — SprintMatch extracts skills, estimates effort, complexity &amp; priority automatically if omitted..."
-              class="ui-field w-full rounded-lg p-3.5 text-xs leading-relaxed font-sans resize-y">Design and expose an asynchronous, idempotent REST endpoint using FastAPI and Python to process full and partial payment refunds. Persist transaction ledgers in PostgreSQL with atomic row-level locks, publish state-change events to Kafka, and implement Redis-backed idempotency caching.</textarea>
+              placeholder="Describe scope, stack, and constraints in English or Arabic — omitted parameters are inferred automatically..."
+              class="ui-field w-full rounded-lg p-3.5 text-[13px] leading-relaxed font-sans resize-y">Design and expose an asynchronous, idempotent REST endpoint using FastAPI and Python to process full and partial payment refunds. Persist transaction ledgers in PostgreSQL with atomic row-level locks, publish state-change events to Kafka, and implement Redis-backed idempotency caching.</textarea>
             <div id="smartSkillsPreviewStrip" class="hidden flex items-center gap-1.5 flex-wrap pt-1"></div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
             <div>
-              <label for="taskHoursInput" class="text-xs font-semibold text-ink-secondary flex items-center justify-between">
-                <span>Estimated Effort</span>
-                <span class="text-[10px] font-medium text-accent-ink">Auto</span>
+              <label for="taskHoursInput" class="text-xs font-semibold text-ink-secondary block">
+                Estimated Effort
               </label>
-              <div class="relative mt-1">
-                <input type="number" id="taskHoursInput" step="1" min="1" max="500" value="16" placeholder="Auto (AI)"
-                  class="ui-field w-full rounded-lg px-3 py-2 pr-14 text-xs font-mono font-semibold">
-                <span class="absolute right-3 top-2 text-[11px] text-ink-muted font-mono pointer-events-none">Hours</span>
+              <div class="relative mt-1.5">
+                <input type="number" id="taskHoursInput" step="1" min="1" max="500" value="16" placeholder="Auto"
+                  class="ui-field w-full rounded-lg px-3 py-2 pr-14 text-xs font-mono font-medium tabular-nums">
+                <span class="absolute right-3 top-2 text-[11px] text-ink-muted pointer-events-none">hours</span>
               </div>
             </div>
 
             <div>
-              <label for="taskComplexityInput" class="text-xs font-semibold text-ink-secondary flex items-center justify-between">
-                <span>Complexity</span>
-                <span class="text-[10px] font-medium text-accent-ink">Auto</span>
+              <label for="taskComplexityInput" class="text-xs font-semibold text-ink-secondary block">
+                Complexity
               </label>
               <select id="taskComplexityInput"
-                class="ui-field mt-1 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
-                <option value="">Auto (AI Detect)</option>
-                <option value="low">Low Complexity</option>
-                <option value="medium">Medium Complexity</option>
-                <option value="high" selected>High Complexity</option>
-                <option value="critical">Critical Complexity</option>
+                class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
+                <option value="">Auto-detect</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high" selected>High</option>
+                <option value="critical">Critical</option>
               </select>
             </div>
 
             <div>
-              <label for="taskPriorityInput" class="text-xs font-semibold text-ink-secondary flex items-center justify-between">
-                <span>Priority</span>
-                <span class="text-[10px] font-medium text-accent-ink">Auto</span>
+              <label for="taskPriorityInput" class="text-xs font-semibold text-ink-secondary block">
+                Priority
               </label>
               <select id="taskPriorityInput"
-                class="ui-field mt-1 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
-                <option value="">Auto (AI Detect)</option>
-                <option value="low">Low Priority</option>
-                <option value="medium">Medium Priority</option>
-                <option value="high" selected>High Priority</option>
-                <option value="urgent">Urgent Priority</option>
+                class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
+                <option value="">Auto-detect</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high" selected>High</option>
+                <option value="urgent">Urgent</option>
               </select>
             </div>
 
             <div>
-              <label for="taskDeadlineInput" class="text-xs font-semibold text-ink-secondary flex items-center justify-between">
-                <span>Target Deadline</span>
-                <span class="text-[10px] font-medium text-accent-ink">Auto</span>
+              <label for="taskDeadlineInput" class="text-xs font-semibold text-ink-secondary block">
+                Target Deadline
               </label>
               <input type="date" id="taskDeadlineInput" value="2026-11-26"
-                class="ui-field mt-1 w-full rounded-lg px-3 py-2 text-xs font-mono cursor-pointer">
+                class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium tabular-nums cursor-pointer">
             </div>
           </div>
         </div>
 
         <!-- Flush Action Footer -->
-        <div class="px-5 py-3.5 bg-subtle/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+        <div class="px-6 py-3.5 bg-subtle/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
             <button type="button" onclick="runRecommendationAgent()" id="btnRunAgent"
-              class="w-full sm:w-auto px-4 py-2 bg-accent-solid hover:bg-accent-solid-hover text-white font-semibold rounded-lg text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer">
-              <i class="fa-solid fa-wand-magic-sparkles text-xs" id="agentBtnIcon"></i>
-              <span id="agentBtnText">Run SprintMatch AI Recommendation</span>
-              <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/15 text-white rounded border border-white/20">Ctrl ↵</kbd>
+              class="btn-primary w-full sm:w-auto px-4 py-2 font-semibold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-play text-[11px]" id="agentBtnIcon"></i>
+              <span id="agentBtnText">Run Recommendation</span>
+              <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded">Ctrl ↵</kbd>
             </button>
 
             <button type="button" onclick="smartFillTaskForm()" id="btnSmartFill"
-              class="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-accent-soft hover:bg-accent/15 text-accent-ink border border-accent/20 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              title="Let AI infer missing title, hours, complexity, priority &amp; required skills">
-              <i class="fa-solid fa-sparkles text-[11px]" id="smartFillIcon"></i>
-              <span>Auto-Fill with AI</span>
+              class="btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              title="Infer missing title, hours, complexity, priority &amp; required skills">
+              <i class="fa-solid fa-bolt text-[11px] text-accent" id="smartFillIcon"></i>
+              <span>Auto-Fill Details</span>
             </button>
           </div>
 
           <button type="button" onclick="resetTaskForm()"
-            class="w-full sm:w-auto px-3 py-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
-            <i class="fa-solid fa-rotate-left text-xs"></i>
-            <span>Clear Form</span>
+            class="btn-ghost w-full sm:w-auto px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-rotate-left text-[11px]"></i>
+            <span>Clear</span>
           </button>
         </div>
       </article>
@@ -687,12 +454,12 @@
         </div>
         <div class="flex items-center gap-2 flex-wrap">
           <button type="button" onclick="switchMainView('workforce')"
-            class="px-3 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer">
+            class="btn-primary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-users text-xs"></i>
             <span>View Workforce</span>
           </button>
           <button type="button" onclick="openManualAssignModal()"
-            class="px-3 py-1.5 bg-surface hover:bg-hover text-ink border border-line rounded-lg text-xs font-semibold transition-colors cursor-pointer">
+            class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
             Change Assignee
           </button>
           <button type="button" onclick="unassignCurrentDeveloper()"
@@ -704,27 +471,17 @@
 
       <!-- ================= AWAITING RECOMMENDATION READY STRIP ================= -->
       <div id="awaitingRecommendationState"
-        class="panel rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center gap-3 min-w-0">
-          <div
-            class="w-9 h-9 rounded-lg bg-accent-soft text-accent-ink border border-accent/15 flex items-center justify-center text-sm shrink-0">
-            <i class="fa-solid fa-wand-magic-sparkles"></i>
-          </div>
-          <div class="min-w-0">
-            <h3 class="text-sm font-bold text-ink">Matching Engine Ready</h3>
-            <p class="text-xs text-ink-secondary">
-              Pick a quick preset or describe your task above, then click <strong class="text-accent-ink">Run SprintMatch AI Recommendation</strong>.
-            </p>
-          </div>
+        class="rounded-xl border border-line bg-surface/60 px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-accent shrink-0"></span>
+          <span class="text-ink-secondary truncate">
+            <strong class="font-semibold text-ink">Engine ready</strong> — run recommendation to evaluate skills, live sprint capacity, and 7-factor rankings.
+          </span>
         </div>
-        <div class="flex items-center gap-2 text-[11px] text-ink-secondary shrink-0 flex-wrap">
-          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-subtle border border-line"><i class="fa-solid fa-check text-success text-[10px]"></i> Verified Skills</span>
-          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-subtle border border-line"><i class="fa-solid fa-check text-success text-[10px]"></i> Live Capacity</span>
-          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-subtle border border-line"><i class="fa-solid fa-check text-success text-[10px]"></i> 7-Factor Score</span>
-        </div>
+        <span class="text-[11px] font-mono text-ink-muted shrink-0">Ctrl ↵ to run</span>
       </div>
 
-      <!-- ================= AI AGENT LIVE THINKING CONSOLE (UNIFIED FLAT PANEL) ================= -->
+      <!-- ================= AI AGENT LIVE THINKING CONSOLE (PIPELINE STEPPER) ================= -->
       <div id="agentThinkingContainer" class="hidden">
         <div class="panel rounded-xl overflow-hidden divide-y divide-line">
 
@@ -732,19 +489,19 @@
           <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 select-none">
             <div class="flex items-center gap-2.5 min-w-0">
               <div id="thinkingStatusIcon"
-                class="w-7 h-7 rounded-lg bg-accent-soft text-accent-ink flex items-center justify-center text-xs shrink-0">
-                <i class="fa-solid fa-sparkles animate-pulse" id="thinkingIconInner"></i>
+                class="w-7 h-7 rounded-lg bg-accent-soft text-accent-ink border border-accent-border/60 flex items-center justify-center text-xs shrink-0">
+                <i class="fa-solid fa-circle-notch fa-spin" id="thinkingIconInner"></i>
               </div>
               <div class="flex items-center gap-2 flex-wrap min-w-0">
-                <span id="thinkingHeaderLabel" class="text-xs sm:text-sm font-semibold text-ink">Thinking...</span>
+                <span id="thinkingHeaderLabel" class="text-xs sm:text-sm font-semibold text-ink">Analyzing task...</span>
                 <span id="thinkingSecondsBadge"
-                  class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-subtle text-ink-secondary font-medium">0.0s</span>
+                  class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-subtle text-ink-secondary font-medium tabular-nums">0.0s</span>
                 <span id="thinkingActiveStepBadge"
-                  class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent/20">Step 1 of 5</span>
+                  class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent/20 tabular-nums">Step 1 of 5</span>
                 <span id="thinkingAdapterBadge"
                   class="hidden text-[10px] font-mono px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent/20"></span>
                 <span id="thinkingFunnelBadge"
-                  class="hidden text-[10px] font-mono px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line"></span>
+                  class="hidden text-[10px] font-mono px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line tabular-nums"></span>
               </div>
             </div>
             <button type="button" id="chatGptThinkingToggle" onclick="toggleThinkingDetails()"
@@ -755,15 +512,15 @@
           </div>
 
           <!-- Flush Progress Strip -->
-          <div id="thinkingProgressBarContainer" class="w-full bg-subtle h-0.5 overflow-hidden border-0">
+          <div id="thinkingProgressBarContainer" class="pipeline-progress-track w-full overflow-hidden border-0">
             <div id="thinkingProgressBar" class="bg-accent-solid h-full transition-all duration-300 ease-out" style="width: 20%;"></div>
           </div>
 
-          <!-- Active Step Spotlight (Flat directly inside Panel) -->
+          <!-- Active Step Spotlight -->
           <div id="thinkingActiveStepCard" class="relative px-5 py-4 bg-surface">
             <div class="flex items-start gap-3">
               <div id="activeStepIconBox"
-                class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink flex items-center justify-center text-sm shrink-0 mt-0.5">
+                class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink border border-accent/15 flex items-center justify-center text-sm shrink-0 mt-0.5">
                 <i id="activeStepIcon" class="fa-solid fa-compass fa-spin"></i>
               </div>
               <div class="flex-1 min-w-0 space-y-1">
@@ -787,9 +544,9 @@
 
           <!-- Completed Steps Timeline (Expandable) -->
           <div id="chatGptThinkingBody"
-            class="hidden px-5 py-4 bg-subtle/30 space-y-3.5 text-xs text-ink-secondary leading-relaxed font-sans">
+            class="hidden px-5 py-4 bg-subtle/35 space-y-3.5 text-xs text-ink-secondary leading-relaxed font-sans">
 
-            <div class="pl-3.5 border-l-2 border-line space-y-3.5">
+            <div class="pipeline-rail space-y-3.5">
               <!-- Step 1 -->
               <div id="thoughtItem1" class="hidden space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
@@ -920,10 +677,23 @@
           <div id="autoCompletedStrip"
             class="hidden bg-accent-soft/60 px-5 py-2.5 flex flex-wrap items-center gap-2 text-xs">
             <span class="font-semibold text-accent-ink flex items-center gap-1.5 mr-1">
-              <i class="fa-solid fa-sparkles text-[11px]"></i>
+              <i class="fa-solid fa-bolt text-[11px]"></i>
               <span>Auto-Completed by Agent:</span>
             </span>
             <div id="autoCompletedPills" class="flex items-center gap-1.5 flex-wrap"></div>
+          </div>
+
+          <!-- 2B. Team Capacity Context Strip (Shown when team_workload_summary is non-empty) -->
+          <div id="resultTeamCapacityStrip" hidden
+            class="hidden bg-subtle/45 px-5 py-3 space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="font-bold text-ink uppercase tracking-wider text-[10px] flex items-center gap-1.5">
+                <i class="fa-solid fa-layer-group text-accent"></i>
+                <span id="resultTeamCapacityHeading">Team Capacity Context</span>
+              </span>
+              <span id="resultTeamCapacityMeta" class="text-[10px] font-mono text-ink-muted tabular-nums"></span>
+            </div>
+            <div id="resultTeamCapacityList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"></div>
           </div>
 
           <!-- 3. Primary Candidate Content (Hero + Factors + Decision Brief) -->
@@ -958,7 +728,7 @@
                     </span>
                     <span id="heroBadgeEligibility"
                       class="inline-flex items-center gap-1.5 text-xs font-medium text-accent-ink bg-accent-soft border border-accent/20 px-2.5 py-0.5 rounded-md">
-                      <i class="fa-solid fa-shield-check text-[10px]"></i>
+                      <i class="fa-solid fa-shield-halved text-[10px]"></i>
                       <span>Eligible · All Rules Passed</span>
                     </span>
                   </div>
@@ -992,16 +762,24 @@
 
                 <div class="flex flex-col gap-2">
                   <button type="button" onclick="assignRecommendedEmployee()" id="btnAssignHero"
-                    class="px-4 py-2 bg-success hover:opacity-90 text-white rounded-lg text-xs font-semibold transition-opacity flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                    class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
                     <i class="fa-solid fa-user-check text-xs"></i>
                     <span>Assign Developer</span>
                   </button>
                   <button type="button" onclick="openPrimaryEmployee360()"
-                    class="px-3.5 py-1.5 bg-subtle hover:bg-hover text-ink border border-line rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
-                    <i class="fa-solid fa-address-card text-xs"></i>
+                    class="btn-secondary px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                    <i class="fa-solid fa-address-card text-xs text-ink-secondary"></i>
                     <span>360° Profile</span>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <!-- Current In-Flight Work & Proposed Execution Schedule -->
+            <div id="heroWorkloadScheduleSection" hidden class="hidden p-5 sm:p-6 bg-subtle/20">
+              <div id="heroWorkloadScheduleGrid" class="grid grid-cols-1 gap-4 items-start">
+                <div id="heroCurrentWorkloadBox" hidden class="hidden min-w-0"></div>
+                <div id="heroProposedScheduleBox" hidden class="hidden min-w-0"></div>
               </div>
             </div>
 
@@ -1024,11 +802,14 @@
               </div>
             </div>
 
+            <!-- Related Past Tasks (Profile History) -->
+            <div id="heroSimilarPastTasksBox" hidden class="hidden p-5 sm:p-6 bg-subtle/15 space-y-3"></div>
+
             <!-- Decision Brief -->
-            <div class="p-5 sm:p-6 bg-subtle/25 space-y-2.5">
+            <div class="p-5 sm:p-6 bg-subtle/30 decision-brief-panel space-y-2.5">
               <div class="flex items-center justify-between text-xs gap-2">
                 <span class="font-bold text-ink flex items-center gap-2">
-                  <i class="fa-solid fa-wand-magic-sparkles text-accent"></i>
+                  <i class="fa-regular fa-file-lines text-accent"></i>
                   <span>Decision Brief (Human-in-the-Loop Advisory)</span>
                 </span>
                 <button type="button" onclick="copyExplanation()"
@@ -1196,6 +977,34 @@
         </div>
       </div>
 
+      <!-- Collapsible Team Load Overview Grid -->
+      <div id="wfTeamLoadPanel" hidden class="hidden panel rounded-xl overflow-hidden divide-y divide-line">
+        <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-surface select-none">
+          <div class="flex items-center gap-2 flex-wrap min-w-0">
+            <i class="fa-solid fa-layer-group text-xs text-accent"></i>
+            <h3 class="text-xs font-bold text-ink uppercase tracking-wider">Team Load Overview</h3>
+            <span id="wfTeamLoadCountBadge"
+              class="px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-semibold tabular-nums">0 Teams</span>
+            <span id="wfTeamSaturatedBadge" hidden
+              class="hidden px-2 py-0.5 rounded-md bg-warning-soft text-warning-ink border border-warning/30 text-[10px] font-mono font-semibold tabular-nums"></span>
+            <button type="button" id="wfTeamActiveFilterBadge" hidden onclick="selectWorkforceTeamFilter('ALL')"
+              class="hidden px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              title="Clear team filter">
+              <span id="wfTeamActiveFilterText"></span>
+              <i class="fa-solid fa-xmark text-[9px]"></i>
+            </button>
+          </div>
+          <button type="button" id="wfTeamLoadToggleBtn" onclick="toggleWfTeamLoadPanel()"
+            class="px-2.5 py-1 rounded-lg text-ink-muted hover:text-ink hover:bg-subtle transition-colors text-xs flex items-center gap-1.5 cursor-pointer">
+            <span id="wfTeamLoadToggleText" class="text-[11px] font-medium uppercase tracking-wide">Collapse</span>
+            <i id="wfTeamLoadChevron" class="fa-solid fa-chevron-up text-[10px] transition-transform duration-200"></i>
+          </button>
+        </div>
+        <div id="wfTeamLoadBody" class="p-4 bg-subtle/25">
+          <div id="wfTeamLoadGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
+        </div>
+      </div>
+
       <!-- Unified Filter & Action Toolbar -->
       <div class="panel rounded-xl overflow-hidden divide-y divide-line">
         <!-- Top Row: Search, Dropdowns, Actions -->
@@ -1212,10 +1021,15 @@
               </button>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:flex items-center gap-2">
+            <div class="grid grid-cols-1 sm:grid-cols-3 lg:flex items-center gap-2">
               <select id="wfDeptFilter" onchange="filterWorkforceAttendance()"
                 class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full lg:w-auto">
                 <option value="ALL">All Departments</option>
+              </select>
+
+              <select id="wfTeamFilter" onchange="onWfTeamDropdownChange()"
+                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full lg:w-auto">
+                <option value="ALL">All Teams</option>
               </select>
 
               <select id="wfSortFilter" onchange="filterWorkforceAttendance()"
@@ -1253,7 +1067,7 @@
               </button>
 
               <button type="button" onclick="openAddEmployeeModal()"
-                class="px-3.5 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 title="Add New Employee">
                 <i class="fa-solid fa-user-plus text-xs"></i>
                 <span>Add Employee</span>
@@ -1342,18 +1156,18 @@
               class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold"
               id="inspectorRecordsCountBadge">-- Key Records</span>
             <button type="button" onclick="remapActiveDatabase()"
-              class="px-3 py-1.5 bg-accent-soft hover:bg-accent/15 text-accent-ink rounded-lg border border-accent/20 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+              class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5"
               title="Auto-discover tables and column mappings on connected DB">
-              <i class="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
+              <i class="fa-solid fa-compass text-[11px] text-accent"></i>
               <span>Re-Discover</span>
             </button>
             <button type="button" onclick="loadDatabaseTables()"
-              class="p-2 px-2.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors cursor-pointer"
+              class="btn-secondary p-2 px-2.5 rounded-lg text-xs cursor-pointer"
               title="Refresh Tables and Schema">
               <i class="fa-solid fa-rotate"></i>
             </button>
             <button type="button" onclick="openDatabaseModal()"
-              class="px-3.5 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               title="Connect to PostgreSQL or SQLite database">
               <i class="fa-solid fa-plug text-xs"></i>
               <span>Connect DB</span>
@@ -1565,7 +1379,7 @@
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div class="text-[11px] text-ink-muted font-mono" id="sqlExecutionStatus">Ready to execute SQL on connected database.</div>
                   <button type="button" onclick="executeCustomSql()" id="btnExecuteSql"
-                    class="px-4 py-2 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+                    class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
                     <i class="fa-solid fa-play text-xs"></i>
                     <span>Execute Query</span>
                   </button>
@@ -1592,7 +1406,7 @@
 
     <!-- ================= 5. EMPLOYEE 360 SLIDE-OVER DRAWER ================= -->
     <div id="drawerBackdrop" onclick="closeEmployee360Modal()"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 hidden transition-opacity"></div>
+      class="fixed inset-0 modal-backdrop z-50 hidden transition-opacity"></div>
     <aside id="employee360Drawer"
       class="fixed inset-y-0 right-0 w-full max-w-2xl bg-surface border-l border-line shadow-2xl z-50 transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col">
       <div class="px-5 py-4 border-b border-line flex items-center justify-between bg-subtle/50 text-ink">
@@ -1629,8 +1443,8 @@
 
     <!-- ================= 6. EDIT EMPLOYEE MODAL ================= -->
     <div id="editEmployeeModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-lg w-full p-5 sm:p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-lg w-full p-5 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
 
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-2.5">
@@ -1759,9 +1573,9 @@
             Cancel
           </button>
           <button type="button" onclick="saveEmployeeEdits()" id="btnSaveEmployee"
-            class="w-full sm:w-auto px-5 py-2 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+            class="btn-primary w-full sm:w-auto px-5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-floppy-disk text-xs"></i>
-            <span>Save Changes to Database</span>
+            <span>Save Changes</span>
           </button>
         </div>
 
@@ -1770,8 +1584,8 @@
 
     <!-- ================= 7. ADD EMPLOYEE MODAL ================= -->
     <div id="addEmployeeModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
 
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-2.5">
@@ -1950,9 +1764,9 @@
             Cancel
           </button>
           <button type="button" onclick="submitAddEmployeeForm()" id="btnAddEmployeeSubmit"
-            class="w-full sm:w-auto px-5 py-2 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+            class="btn-primary w-full sm:w-auto px-5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-plus text-xs"></i>
-            <span>Add Employee &amp; Sync Database</span>
+            <span>Add Employee</span>
           </button>
         </div>
 
@@ -1961,8 +1775,8 @@
 
     <!-- ================= 7B. EDIT TABLE ROW MODAL ================= -->
     <div id="editTableRowModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] flex flex-col">
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="w-8 h-8 rounded-lg bg-accent-solid text-white flex items-center justify-center text-xs shrink-0">
@@ -1993,8 +1807,8 @@
 
     <!-- ================= 7C. INSERT TABLE ROW MODAL ================= -->
     <div id="addTableRowModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] flex flex-col">
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="w-8 h-8 rounded-lg bg-success text-white flex items-center justify-center text-xs shrink-0">
@@ -2025,8 +1839,8 @@
 
     <!-- ================= 7D. MANUAL ASSIGN MODAL ================= -->
     <div id="manualAssignModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl max-h-[85vh] flex flex-col">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-4 max-h-[85vh] flex flex-col">
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-2.5">
             <div class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center text-xs shrink-0">
@@ -2053,8 +1867,8 @@
 
     <!-- ================= 8. DATABASE CONNECTION MODAL ================= -->
     <div id="databaseConnectionModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
 
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-3 min-w-0">
@@ -2208,20 +2022,20 @@
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-line">
           <button type="button" onclick="testDatabaseConnection()" id="btnTestDbConnection"
-            class="w-full sm:w-auto px-4 py-2 bg-subtle hover:bg-hover text-ink border border-line rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+            class="btn-secondary w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-vial-circle-check text-xs text-success"></i>
-            <span>Test Connection (اختبار الاتصال)</span>
+            <span>Test Connection</span>
           </button>
 
           <div class="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2">
             <button type="button" onclick="toggleModal('databaseConnectionModal')"
-              class="px-4 py-2 bg-subtle hover:bg-hover text-ink border border-line rounded-lg text-xs font-medium transition-colors cursor-pointer">
+              class="btn-ghost px-4 py-2 rounded-lg text-xs font-medium cursor-pointer">
               Cancel
             </button>
             <button type="button" onclick="applyDatabaseConnection()" id="btnApplyDbConnection"
-              class="px-5 py-2 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+              class="btn-primary px-5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
               <i class="fa-solid fa-plug-circle-check text-xs"></i>
-              <span>Connect &amp; Apply (اتصال وتطبيق)</span>
+              <span>Connect &amp; Apply</span>
             </button>
           </div>
         </div>
@@ -2231,8 +2045,8 @@
 
     <!-- ================= 9. SETTINGS MODAL ================= -->
     <div id="settingsModal"
-      class="fixed inset-0 bg-ink/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
+      <div class="modal-panel panel rounded-xl max-w-md w-full p-5 sm:p-6 space-y-4">
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <h3 class="text-sm font-bold text-ink flex items-center gap-2">
             <i class="fa-solid fa-sliders text-accent"></i>
@@ -2258,9 +2072,9 @@
 
         <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-line">
           <button type="button" onclick="toggleModal('settingsModal')"
-            class="px-3.5 py-1.5 bg-subtle hover:bg-hover text-ink border border-line rounded-lg text-xs font-medium cursor-pointer">Cancel</button>
+            class="btn-ghost px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer">Cancel</button>
           <button type="button" onclick="saveSettings()"
-            class="px-3.5 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold cursor-pointer">Save &amp; Reconnect</button>
+            class="btn-primary px-4 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Save &amp; Reconnect</button>
         </div>
       </div>
     </div>
@@ -2539,7 +2353,7 @@
           showToast(`Auto-fill failed: ${err.message}`, 'error');
         } finally {
           if (btn) btn.disabled = false;
-          if (icon) icon.className = 'fa-solid fa-sparkles text-[11px]';
+          if (icon) icon.className = 'fa-solid fa-bolt text-[11px] text-accent';
         }
       }
 
@@ -2761,15 +2575,15 @@
           {
             id: 'topNavForm',
             view: 'form',
-            iconBase: 'fa-solid fa-wand-magic-sparkles text-xs w-4 text-center',
+            iconBase: 'fa-solid fa-crosshairs text-xs w-4 text-center shrink-0',
             title: 'Task Allocation Studio',
-            subtitle: 'AI-assisted skill verification & deterministic sprint matching',
+            subtitle: 'Deterministic skill verification & sprint capacity matching',
             searchPlaceholder: 'Filter presets or excluded candidates...'
           },
           {
             id: 'topNavWorkforce',
             view: 'workforce',
-            iconBase: 'fa-solid fa-users text-xs w-4 text-center',
+            iconBase: 'fa-solid fa-users text-xs w-4 text-center shrink-0',
             title: 'Workforce & Capacity',
             subtitle: 'Live team schedules, monthly attendance & sprint availability',
             searchPlaceholder: 'Search employees, roles, or skills...'
@@ -2777,7 +2591,7 @@
           {
             id: 'topNavDatabase',
             view: 'database',
-            iconBase: 'fa-solid fa-database text-xs w-4 text-center',
+            iconBase: 'fa-solid fa-database text-xs w-4 text-center shrink-0',
             title: 'Database Explorer',
             subtitle: 'Inspect database schema, browse live tables & run SQL queries',
             searchPlaceholder: 'Search database tables or concepts...'
@@ -2791,9 +2605,9 @@
           const icon = btn.querySelector('i');
           const countPill = btn.querySelector('span.font-mono');
           if (isActive) {
-            btn.className = 'w-full px-3 py-2 rounded-lg bg-accent-soft text-accent-ink font-semibold transition-colors duration-150 flex items-center justify-between cursor-pointer';
+            btn.className = 'w-full px-2.5 py-2 rounded-lg bg-accent-soft text-accent-ink font-semibold transition-colors duration-150 flex items-center justify-between gap-2 cursor-pointer';
             if (icon) icon.className = `${item.iconBase} text-accent-ink`;
-            if (countPill) countPill.className = 'text-[10px] px-1.5 py-0.5 rounded bg-surface/80 text-accent-ink font-mono font-semibold';
+            if (countPill) countPill.className = 'text-[11px] px-1.5 py-0.5 rounded bg-surface/80 text-accent-ink font-mono font-semibold tabular-nums whitespace-nowrap shrink-0';
             const titleEl = document.getElementById('topPageTitle');
             const subEl = document.getElementById('topPageSubtitle');
             const omniEl = document.getElementById('odooOmniSearch');
@@ -2812,9 +2626,9 @@
               if (clrBtn) clrBtn.classList.toggle('hidden', !omniEl.value.trim());
             }
           } else {
-            btn.className = 'w-full px-3 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between cursor-pointer';
+            btn.className = 'w-full px-2.5 py-2 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink font-medium transition-colors duration-150 flex items-center justify-between gap-2 cursor-pointer';
             if (icon) icon.className = `${item.iconBase} text-ink-muted`;
-            if (countPill) countPill.className = 'text-[10px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium';
+            if (countPill) countPill.className = 'text-[11px] px-1.5 py-0.5 rounded bg-subtle text-ink-secondary font-mono font-medium tabular-nums whitespace-nowrap shrink-0';
           }
         });
 
@@ -2854,10 +2668,10 @@
               const topWf = document.getElementById('topWorkforceCount');
               const topDb = document.getElementById('topDbCount');
               if (topWf && info.stats?.employees_count !== undefined) {
-                topWf.innerText = `${info.stats.employees_count} Staff`;
+                topWf.innerText = `${info.stats.employees_count}`;
               }
               if (topDb && info.stats?.tables_count !== undefined) {
-                topDb.innerText = `${info.stats.tables_count} Tables`;
+                topDb.innerText = `${info.stats.tables_count}`;
               }
             } else if (text) {
               text.innerText = 'Connected · Ready';
@@ -2905,7 +2719,7 @@
             }
           });
           const topWf = document.getElementById('topWorkforceCount');
-          if (topWf && currentEmployees.length > 0) topWf.innerText = `${currentEmployees.length} Staff`;
+          if (topWf && currentEmployees.length > 0) topWf.innerText = `${currentEmployees.length}`;
         } catch (e) {
           console.error('fetchEmployeesCache error:', e);
         }
@@ -3030,6 +2844,74 @@
       let thinkingIsArabic = false;
       let liveSseNodes = [];
 
+      const PIPELINE_NODE_ORDER = [
+        'validate_request',
+        'load_task_context',
+        'task_analysis',
+        'workforce_research_agent',
+        'tool_execution',
+        'load_authoritative_data',
+        'build_employee_context',
+        'calculate_availability',
+        'calculate_workload',
+        'track_current_work',
+        'eligibility_filter',
+        'performance_analysis',
+        'recommendation_engine',
+        'plan_schedule',
+        'explanation_agent',
+        'final_validation',
+        'failure_node',
+        'save_recommendation'
+      ];
+
+      const PIPELINE_NODE_METADATA = {
+        validate_request: { label: 'Validate Request', labelAr: 'التحقق من الطلب', step: 0 },
+        load_task_context: { label: 'Load Task Context', labelAr: 'تحميل سياق المهمة', step: 0 },
+        task_analysis: { label: 'Analyze Task & Skills', labelAr: 'تحليل المهمة والمهارات', step: 1 },
+        workforce_research_agent: { label: 'Workforce Research Agent', labelAr: 'وكيل استكشاف الفريق', step: 2 },
+        tool_execution: { label: 'Execute Read-Only Tools', labelAr: 'تنفيذ أدوات القراءة', step: 2 },
+        load_authoritative_data: { label: 'Load Authoritative Data', labelAr: 'تحميل البيانات المعتمدة', step: 2 },
+        build_employee_context: { label: 'Build Employee Context', labelAr: 'بناء ملفات المرشحين', step: 2 },
+        calculate_availability: { label: 'Calculate Shift Availability', labelAr: 'حساب ساعات التوفر', step: 3 },
+        calculate_workload: { label: 'Calculate Sprint Workload', labelAr: 'حساب ضغط العمل', step: 3 },
+        track_current_work: { label: 'Track Active Work & Team Load', labelAr: 'تتبع المهام الجارية وحمل الفرق', step: 3 },
+        eligibility_filter: { label: 'Hard Eligibility & WIP Gate', labelAr: 'فلترة التأهل وسقف المهام', step: 3 },
+        performance_analysis: { label: 'Analyze Delivery History', labelAr: 'تحليل سجل الأداء', step: 4 },
+        recommendation_engine: { label: '7-Factor Ranking Engine', labelAr: 'محرك الترتيب السباعي', step: 4 },
+        plan_schedule: { label: 'Plan Multi-Task Time Slots', labelAr: 'جدولة الفترات الزمنية للمهام', step: 4 },
+        explanation_agent: { label: 'Grounded Decision Rationale', labelAr: 'صياغة مبررات القرار', step: 5 },
+        final_validation: { label: 'Verify Schedule & Invariants', labelAr: 'التحقق النهائي وسلامة الجدول', step: 5 },
+        failure_node: { label: 'Failure Handler', labelAr: 'معالجة التعذر', step: 5 },
+        save_recommendation: { label: 'Persist Audit & Snapshot', labelAr: 'حفظ التوصية وسجل التدقيق', step: 5 }
+      };
+
+      function getPipelineNodeLabel(nodeName, isAr = false) {
+        const meta = PIPELINE_NODE_METADATA[nodeName];
+        if (meta) return isAr ? meta.labelAr : meta.label;
+        return String(nodeName || 'node')
+          .split('_')
+          .filter(Boolean)
+          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+      }
+
+      function appendLiveTraceNodeBadge(nodeName, durationMs) {
+        const traceContainer = document.getElementById('thoughtGraphNodesBadges');
+        const traceStats = document.getElementById('thoughtGraphTraceStats');
+        if (!traceContainer) return;
+        const label = getPipelineNodeLabel(nodeName, thinkingIsArabic);
+        const item = document.createElement('span');
+        item.setAttribute('data-node', String(nodeName || ''));
+        item.title = String(nodeName || '');
+        item.className = 'px-1.5 py-0.5 rounded bg-subtle border border-line text-[10px] font-mono text-ink-secondary tabular-nums';
+        item.innerText = `${label}${durationMs !== undefined ? ` (${durationMs}ms)` : ''}`;
+        traceContainer.appendChild(item);
+        if (traceStats) {
+          traceStats.innerText = `LangGraph Trace (${liveSseNodes.length} node${liveSseNodes.length === 1 ? '' : 's'})`;
+        }
+      }
+
       function toggleThinkingDetails() {
         const body = document.getElementById('chatGptThinkingBody');
         const chevron = document.getElementById('thinkingChevron');
@@ -3136,6 +3018,7 @@
         if (ev.event !== 'node') return;
 
         liveSseNodes.push({ node: ev.node, duration_ms: ev.duration_ms });
+        appendLiveTraceNodeBadge(ev.node, ev.duration_ms);
         const d = ev.detail || {};
         const stepTimeEl = (n, ms) => {
           const el = document.getElementById(`thoughtTime${n}`);
@@ -3143,7 +3026,11 @@
         };
         const funnelBadge = document.getElementById('thinkingFunnelBadge');
 
-        if (ev.node === 'task_analysis') {
+        if (ev.node === 'validate_request' || ev.node === 'load_task_context') {
+          renderThinkingStep(0, false, thinkingIsArabic
+            ? `${getPipelineNodeLabel(ev.node, true)}...`
+            : `${getPipelineNodeLabel(ev.node, false)}...`);
+        } else if (ev.node === 'task_analysis') {
           stepTimeEl(1, ev.duration_ms);
           const skills = d.skills || [];
           const t1Details = document.getElementById('thoughtItem1Details');
@@ -3166,7 +3053,7 @@
             ).join('');
           }
           renderThinkingStep(1, true);
-        } else if (ev.node === 'load_authoritative_data' || ev.node === 'build_employee_context') {
+        } else if (ev.node === 'workforce_research_agent' || ev.node === 'tool_execution' || ev.node === 'load_authoritative_data' || ev.node === 'build_employee_context') {
           stepTimeEl(2, ev.duration_ms);
           if (d.total_employees !== undefined && funnelBadge) {
             funnelBadge.innerText = `${d.total_employees} Staff`;
@@ -3179,9 +3066,18 @@
               : `Loaded ${d.total_employees} candidate profile(s) directly from connected database.`;
           }
           renderThinkingStep(2, true);
-        } else if (ev.node === 'calculate_availability' || ev.node === 'calculate_workload' || ev.node === 'eligibility_filter') {
+        } else if (ev.node === 'calculate_availability' || ev.node === 'calculate_workload' || ev.node === 'track_current_work' || ev.node === 'eligibility_filter') {
           stepTimeEl(3, ev.duration_ms);
-          if (ev.node === 'eligibility_filter' && d.eligible !== undefined) {
+          if (ev.node === 'track_current_work') {
+            const activeCount = d.active_tasks !== undefined ? d.active_tasks : d.tracked_tasks;
+            const teamsCount = d.teams_count !== undefined ? d.teams_count : d.teams_evaluated;
+            const satCount = d.saturated_teams;
+            const summaryEn = `Track Active Work & Team Load${activeCount !== undefined ? ` · ${activeCount} in-flight task(s)` : ''}${teamsCount !== undefined ? ` across ${teamsCount} team(s)` : ''}${satCount ? ` (${satCount} saturated)` : ''}.`;
+            const summaryAr = `تتبع المهام الجارية وحمل الفرق${activeCount !== undefined ? ` · ${activeCount} مهمة نشطة` : ''}${teamsCount !== undefined ? ` عبر ${teamsCount} فرق` : ''}${satCount ? ` (${satCount} مشبعة)` : ''}.`;
+            const t3 = document.getElementById('thoughtItem3Details');
+            if (t3) t3.innerText = thinkingIsArabic ? summaryAr : summaryEn;
+            renderThinkingStep(2, true, thinkingIsArabic ? summaryAr : summaryEn);
+          } else if (ev.node === 'eligibility_filter' && d.eligible !== undefined) {
             if (funnelBadge) {
               const prevText = funnelBadge.innerText ? funnelBadge.innerText.split('→')[0].trim() : `${d.eligible + (d.excluded || 0)} Staff`;
               funnelBadge.innerText = `${prevText} → ${d.eligible} Eligible`;
@@ -3197,7 +3093,7 @@
               ? `تأهل ${d.eligible} مرشحاً — جاري حساب التوافق الموزون...`
               : `${d.eligible} eligible candidate(s) passed hard gates — computing 7-factor score...`);
           }
-        } else if (ev.node === 'performance_analysis' || ev.node === 'recommendation_engine') {
+        } else if (ev.node === 'performance_analysis' || ev.node === 'recommendation_engine' || ev.node === 'plan_schedule') {
           stepTimeEl(4, ev.duration_ms);
           if (ev.node === 'recommendation_engine') {
             const t4 = document.getElementById('thoughtItem4Details');
@@ -3206,9 +3102,17 @@
                 ? `المرشح الأول ${d.top_candidate.name} (${Number(d.top_candidate.score || 0).toFixed(1)}%) من أصل ${d.ranked_count} مؤهلين.`
                 : `Top match ${d.top_candidate.name} (${Number(d.top_candidate.score || 0).toFixed(1)}%) ranked across ${d.ranked_count} eligible candidate(s).`;
             }
-            renderThinkingStep(4, true);
+            renderThinkingStep(3, true, thinkingIsArabic
+              ? 'جدولة الفترات الزمنية للمهام وترتيب الأولويات...'
+              : 'Plan Multi-Task Time Slots — packing shift intervals & checking WIP...');
+          } else if (ev.node === 'plan_schedule') {
+            const schedCount = d.scheduled_candidates !== undefined ? d.scheduled_candidates : d.schedules_built;
+            const modeStr = d.primary_slotting_mode || d.slotting_mode;
+            const slotNoteEn = `Plan Multi-Task Time Slots${schedCount !== undefined ? ` · ${schedCount} schedule(s) packed` : ''}${modeStr ? ` (${modeStr === 'ADVISORY_PREEMPTION' ? 'Priority Preemption' : 'Free Capacity Slots'})` : ''}.`;
+            const slotNoteAr = `جدولة الفترات الزمنية للمهام${schedCount !== undefined ? ` · تم بناء ${schedCount} جدول زمني` : ''}.`;
+            renderThinkingStep(4, true, thinkingIsArabic ? slotNoteAr : slotNoteEn);
           }
-        } else if (ev.node === 'explanation_agent' || ev.node === 'final_validation') {
+        } else if (ev.node === 'explanation_agent' || ev.node === 'final_validation' || ev.node === 'save_recommendation') {
           stepTimeEl(5, ev.duration_ms);
         }
       }
@@ -3256,8 +3160,8 @@
           secondsBadge.classList.remove('hidden');
         }
         if (iconInner) {
-          iconInner.className = 'fa-solid fa-sparkles animate-spin text-accent';
-          iconInner.style.animationDuration = '2.5s';
+          iconInner.className = 'fa-solid fa-circle-notch fa-spin text-accent';
+          iconInner.style.animationDuration = '1.8s';
         }
         if (statusIcon) {
           statusIcon.className = 'w-7 h-7 rounded-lg bg-accent-soft text-accent-ink flex items-center justify-center text-xs shrink-0';
@@ -3349,7 +3253,7 @@
             stepBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25';
           }
           if (iconInner) {
-            iconInner.className = 'fa-solid fa-sparkles text-success';
+            iconInner.className = 'fa-solid fa-circle-check text-success';
             iconInner.style.animationDuration = '';
           }
           if (statusIcon) {
@@ -3457,12 +3361,21 @@
           const traceStats = document.getElementById('thoughtGraphTraceStats');
           if (traceContainer) {
             traceContainer.innerHTML = '';
-            const trace = (res.trace && res.trace.length) ? res.trace : liveSseNodes;
+            const rawTrace = (res.trace && res.trace.length) ? res.trace : liveSseNodes;
+            const trace = [...rawTrace].sort((a, b) => {
+              const ia = PIPELINE_NODE_ORDER.indexOf(a.node);
+              const ib = PIPELINE_NODE_ORDER.indexOf(b.node);
+              if (ia === -1 || ib === -1 || ia === ib) return 0;
+              return ia - ib;
+            });
             if (traceStats) traceStats.innerText = `LangGraph Trace (${trace.length} nodes · ${res.execution_time_ms || 0}ms)`;
             trace.forEach(t => {
+              const label = getPipelineNodeLabel(t.node, thinkingIsArabic);
               const item = document.createElement('span');
-              item.className = 'px-1.5 py-0.5 rounded bg-subtle border border-line text-[10px] font-mono text-ink-secondary';
-              item.innerText = `${t.node}${t.duration_ms !== undefined ? ` (${t.duration_ms}ms)` : ''}`;
+              item.setAttribute('data-node', String(t.node || ''));
+              item.title = String(t.node || '');
+              item.className = 'px-1.5 py-0.5 rounded bg-subtle border border-line text-[10px] font-mono text-ink-secondary tabular-nums';
+              item.innerText = `${label}${t.duration_ms !== undefined ? ` (${t.duration_ms}ms)` : ''}`;
               traceContainer.appendChild(item);
             });
           }
@@ -3585,13 +3498,13 @@
           if (headerLabel) headerLabel.innerText = 'Connection Error';
           const iconInner = document.getElementById('thinkingIconInner');
           if (iconInner) {
-            iconInner.className = 'fa-solid fa-triangle-exclamation text-rose-500';
+            iconInner.className = 'fa-solid fa-triangle-exclamation text-danger';
             iconInner.style.animationDuration = '';
           }
           showToast(`Agent request failed: ${fetchErr.message}`, 'error');
           btn.disabled = false;
-          if (btnIcon) btnIcon.className = 'fa-solid fa-wand-magic-sparkles text-xs';
-          if (btnText) btnText.innerText = 'Run SprintMatch AI Recommendation';
+          if (btnIcon) btnIcon.className = 'fa-solid fa-play text-[11px]';
+          if (btnText) btnText.innerText = 'Run Recommendation';
           return;
         }
 
@@ -3618,8 +3531,8 @@
           showToast(`Render error: ${err.message}`, 'error');
         } finally {
           btn.disabled = false;
-          if (btnIcon) btnIcon.className = 'fa-solid fa-wand-magic-sparkles text-xs';
-          if (btnText) btnText.innerText = 'Run SprintMatch AI Recommendation';
+          if (btnIcon) btnIcon.className = 'fa-solid fa-play text-[11px]';
+          if (btnText) btnText.innerText = 'Run Recommendation';
         }
       }
 
@@ -3644,6 +3557,587 @@
         }).join('');
       }
 
+      // ================= WORKLOAD, SCHEDULE & TEAM CAPACITY RENDER HELPERS =================
+      function _normalizeUtilizationPct(val, committedHrs, workHrs) {
+        if (val !== null && val !== undefined && Number.isFinite(Number(val))) {
+          const num = Number(val);
+          return num > 2.0 ? Math.round(num) : Math.round(num * 100);
+        }
+        if (Number(workHrs) > 0 && committedHrs !== null && committedHrs !== undefined) {
+          return Math.round((Number(committedHrs) / Number(workHrs)) * 100);
+        }
+        return null;
+      }
+
+      function formatLocalSlotDate(localDateStr, startIso) {
+        if (localDateStr && /^\d{4}-\d{2}-\d{2}$/.test(String(localDateStr))) {
+          const parts = String(localDateStr).split('-').map(Number);
+          const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0));
+          return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+        }
+        if (startIso) {
+          const dt = new Date(startIso);
+          if (!Number.isNaN(dt.getTime())) {
+            return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+          }
+        }
+        return String(localDateStr || '--');
+      }
+
+      function _formatTimeInZone(isoStr, timezone) {
+        if (!isoStr) return '--:--';
+        const dt = new Date(isoStr);
+        if (Number.isNaN(dt.getTime())) return String(isoStr).slice(11, 16) || '--:--';
+        const tz = timezone || 'Africa/Cairo';
+        try {
+          return new Intl.DateTimeFormat('en-GB', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            timeZone: tz
+          }).format(dt);
+        } catch (e) {
+          return dt.toTimeString().slice(0, 5);
+        }
+      }
+
+      function formatSlotTimeRange(slot, timezone) {
+        if (!slot) return '--';
+        const s = _formatTimeInZone(slot.start, timezone);
+        const e = _formatTimeInZone(slot.end, timezone);
+        return `${s}–${e}`;
+      }
+
+      function formatShortDateTime(isoStr, timezone) {
+        if (!isoStr) return '--';
+        const dt = new Date(isoStr);
+        if (Number.isNaN(dt.getTime())) return String(isoStr);
+        const tz = timezone || 'Africa/Cairo';
+        try {
+          const dayPart = new Intl.DateTimeFormat('en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            timeZone: tz
+          }).format(dt);
+          const timePart = _formatTimeInZone(isoStr, tz);
+          return `${dayPart}, ${timePart}`;
+        } catch (e) {
+          return `${dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}, ${dt.toTimeString().slice(0, 5)}`;
+        }
+      }
+
+      function _priorityBadgeHtml(priority) {
+        const p = String(priority || 'medium').toLowerCase();
+        if (p === 'urgent') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase bg-danger-soft text-danger-ink border border-danger/25">urgent</span>';
+        }
+        if (p === 'high') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase bg-warning-soft text-warning-ink border border-warning/25">high</span>';
+        }
+        if (p === 'low') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase bg-subtle text-ink-muted border border-line">low</span>';
+        }
+        return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase bg-subtle text-ink-secondary border border-line">medium</span>';
+      }
+
+      function buildCurrentWorkloadHtml(workloadItems, opts = {}) {
+        if (!Array.isArray(workloadItems) || workloadItems.length === 0) return '';
+        const isAr = Boolean(opts.isAr);
+        const compact = Boolean(opts.compact);
+
+        let activeCount = 0;
+        let doneCount = 0;
+        const rowsHtml = workloadItems.map(item => {
+          const rawPct = Number(item.progress_percent ?? 0);
+          const pct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, Math.round(rawPct))) : 0;
+          const tStatus = String(item.task_status || '').toLowerCase();
+          const aStatus = String(item.assignment_status || '').toUpperCase();
+          const isDone = pct >= 100 || tStatus === 'done' || aStatus === 'COMPLETED';
+          if (isDone) doneCount += 1;
+          else activeCount += 1;
+
+          const remVal = item.remaining_hours !== null && item.remaining_hours !== undefined
+            ? Number(item.remaining_hours)
+            : null;
+          const remLabel = isDone
+            ? '<span class="px-1.5 py-0.5 rounded bg-success-soft text-success-ink border border-success/25 text-[10px] font-mono font-bold tabular-nums">DONE 100%</span>'
+            : `<span class="font-mono tabular-nums text-[11px] font-semibold text-ink">${pct}%</span><span class="text-ink-muted">·</span><span class="font-mono tabular-nums text-[11px] text-ink-secondary">${remVal !== null && Number.isFinite(remVal) ? `${remVal.toFixed(1)}h left` : '--'}</span>`;
+
+          const statusBadges = [];
+          if (item.is_blocked) {
+            statusBadges.push('<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-danger-soft text-danger-ink border border-danger/25"><i class="fa-solid fa-ban text-[9px]"></i><span>Blocked</span></span>');
+          }
+          if (item.is_at_risk) {
+            statusBadges.push('<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-warning-soft text-warning-ink border border-warning/25"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i><span>At Risk</span></span>');
+          }
+          if (item.is_stale) {
+            statusBadges.push('<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-subtle text-ink-secondary border border-line-strong"><i class="fa-regular fa-clock text-[9px]"></i><span>Stale</span></span>');
+          }
+
+          const barColor = item.is_blocked
+            ? 'bg-danger'
+            : item.is_at_risk
+              ? 'bg-warning'
+              : isDone
+                ? 'bg-success'
+                : 'bg-accent-solid';
+
+          return `
+            <div class="p-2.5 rounded-lg bg-subtle/45 border border-line space-y-1.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <span class="font-mono font-semibold text-[11px] text-accent-ink">${escapeHtml(item.task_code || 'TASK')}</span>
+                  ${_priorityBadgeHtml(item.priority)}
+                  ${statusBadges.join('')}
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${remLabel}
+                </div>
+              </div>
+              <div class="text-xs text-ink font-medium truncate" title="${escapeHtml(item.title || '')}">
+                ${escapeHtml(item.title || 'Active Sprint Deliverable')}
+              </div>
+              <div class="workload-progress-track">
+                <div class="workload-progress-fill ${barColor}" style="width: ${isDone ? 100 : pct}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        const countText = activeCount > 0
+          ? `${activeCount} active${doneCount > 0 ? ` · ${doneCount} done` : ''}`
+          : `${doneCount} completed`;
+
+        return `
+          <div class="rounded-lg bg-surface border border-line ${compact ? 'p-3' : 'p-3.5'} space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                <i class="fa-solid fa-list-check text-accent text-[11px]"></i>
+                <span>${isAr ? 'المهام الجارية حالياً' : 'Current In-Flight Work'}</span>
+              </span>
+              <span class="px-2 py-0.5 rounded bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-medium tabular-nums">${escapeHtml(countText)}</span>
+            </div>
+            <div class="space-y-2">
+              ${rowsHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      function buildProposedScheduleHtml(schedule, opts = {}) {
+        if (!schedule || typeof schedule !== 'object') return '';
+        const isAr = Boolean(opts.isAr);
+        const compact = Boolean(opts.compact);
+        const tz = opts.timezone || 'Africa/Cairo';
+
+        const isPreemption = schedule.slotting_mode === 'ADVISORY_PREEMPTION';
+        const wipAfter = schedule.active_wip_after !== undefined && schedule.active_wip_after !== null ? schedule.active_wip_after : '--';
+        const maxWip = schedule.max_concurrent_tasks !== undefined && schedule.max_concurrent_tasks !== null ? schedule.max_concurrent_tasks : 3;
+        const totalNewHrs = Number(schedule.total_new_task_hours ?? 0).toFixed(1);
+        const bufferHrs = schedule.remaining_buffer_hours_after !== undefined && schedule.remaining_buffer_hours_after !== null
+          ? Number(schedule.remaining_buffer_hours_after).toFixed(1)
+          : null;
+
+        const rawSlots = Array.isArray(schedule.slots) ? [...schedule.slots] : [];
+        rawSlots.sort((a, b) => {
+          const ta = a.start ? new Date(a.start).getTime() : 0;
+          const tb = b.start ? new Date(b.start).getTime() : 0;
+          if (ta !== tb && !Number.isNaN(ta) && !Number.isNaN(tb)) return ta - tb;
+          return (a.slot_index ?? 0) - (b.slot_index ?? 0);
+        });
+
+        const modeBadge = isPreemption
+          ? `<span class="px-2 py-0.5 rounded bg-warning-soft text-warning-ink border border-warning/30 text-[10px] font-semibold">${isAr ? 'إزاحة حسب الأولوية' : 'Priority Preemption'}</span>`
+          : `<span class="px-2 py-0.5 rounded bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-semibold">${isAr ? 'فترات سعة متاحة' : 'Free Capacity Slots'}</span>`;
+
+        const slotsHtml = rawSlots.length === 0
+          ? `<div class="text-[11px] text-ink-muted py-1">${isAr ? 'لا توجد فترات مجدولة.' : 'No discrete time slots generated.'}</div>`
+          : rawSlots.map(slot => {
+            const isNew = Boolean(slot.is_new_task);
+            const rowCls = isNew ? 'schedule-slot-row schedule-slot-new' : 'schedule-slot-row schedule-slot-existing';
+            const tagHtml = isNew
+              ? `<span class="px-1.5 py-0.5 rounded bg-surface/90 text-accent-ink border border-accent-border text-[9px] font-bold uppercase tracking-wide shrink-0">${isAr ? 'مهمة جديدة' : 'New Task'}</span>`
+              : `<span class="px-1.5 py-0.5 rounded bg-surface text-ink-secondary border border-line text-[9px] font-semibold uppercase tracking-wide shrink-0">${isAr ? 'مهمة حالية' : 'Finishing'}</span>`;
+            const dateStr = formatLocalSlotDate(slot.local_date, slot.start);
+            const timeStr = formatSlotTimeRange(slot, tz);
+            const hrsStr = `${Number(slot.net_hours ?? 0).toFixed(1)}h`;
+
+            return `
+              <div class="${rowCls} px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${tagHtml}
+                  <span class="font-mono font-semibold text-[11px] ${isNew ? 'text-accent-ink' : 'text-ink-secondary'} shrink-0">${escapeHtml(slot.task_code || 'TASK')}</span>
+                  ${slot.task_title ? `<span class="text-[11px] ${isNew ? 'text-ink font-medium' : 'text-ink-secondary'} truncate" title="${escapeHtml(slot.task_title)}">${escapeHtml(slot.task_title)}</span>` : ''}
+                </div>
+                <div class="flex items-center gap-2 font-mono tabular-nums text-[11px] shrink-0">
+                  <span class="text-ink-secondary">${escapeHtml(dateStr)}</span>
+                  <span class="text-ink-muted">·</span>
+                  <span class="text-ink font-medium">${escapeHtml(timeStr)}</span>
+                  <span class="px-1.5 py-0.5 rounded ${isNew ? 'bg-surface/90 text-accent-ink border border-accent-border font-bold' : 'bg-surface text-ink-secondary border border-line font-semibold'} text-[10px]">${escapeHtml(hrsStr)}</span>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+        const deferrals = Array.isArray(schedule.deferral_suggestions) ? schedule.deferral_suggestions : [];
+        const deferralHtml = deferrals.length === 0 ? '' : `
+          <div class="deferral-advisory-callout rounded-lg p-3 space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2 flex-wrap font-bold">
+              <span class="flex items-center gap-1.5">
+                <i class="fa-solid fa-triangle-exclamation text-[11px]"></i>
+                <span>${isAr ? 'اقتراح ترحيل استشاري (بقرار المدير فقط)' : 'Advisory Deferral Suggestion'}</span>
+              </span>
+              <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface/75 border border-warning/30 font-semibold">Advisory Only</span>
+            </div>
+            <div class="space-y-1.5">
+              ${deferrals.map(def => {
+                const defHrs = Number(def.deferred_hours ?? 0).toFixed(1);
+                const newEndStr = def.suggested_new_end ? formatShortDateTime(def.suggested_new_end, tz) : null;
+                return `
+                  <div class="text-[11px] leading-relaxed">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span>Suggest deferring <strong class="font-mono font-bold tabular-nums">${escapeHtml(defHrs)}h</strong> from lower-priority task</span>
+                      <span class="font-mono font-bold">${escapeHtml(def.task_code || 'TASK')}</span>
+                      ${_priorityBadgeHtml(def.current_priority)}
+                      ${newEndStr ? `<span class="text-[10px] font-mono tabular-nums opacity-90">(new target end: ${escapeHtml(newEndStr)})</span>` : ''}
+                    </div>
+                    ${def.reason ? `<p class="text-[11px] opacity-90 mt-0.5">${escapeHtml(def.reason)}</p>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+
+        return `
+          <div class="rounded-lg bg-surface border border-line ${compact ? 'p-3' : 'p-3.5'} space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                <i class="fa-regular fa-calendar text-accent text-[11px]"></i>
+                <span>${isAr ? 'الجدول التنفيذي المقترح' : 'Proposed Execution Schedule'}</span>
+              </span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-semibold tabular-nums">WIP ${escapeHtml(wipAfter)}/${escapeHtml(maxWip)}</span>
+                ${modeBadge}
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-ink-muted flex-wrap">
+              <span>${isAr ? 'ساعات المهمة الجديدة:' : 'New task slotted:'} <strong class="text-ink">${escapeHtml(totalNewHrs)}h</strong></span>
+              ${bufferHrs !== null ? `<span>${isAr ? 'السعة الاحتياطية المتبقية:' : 'Remaining buffer:'} <strong class="text-ink">${escapeHtml(bufferHrs)}h</strong></span>` : ''}
+            </div>
+            <div class="space-y-1.5">
+              ${slotsHtml}
+            </div>
+            ${deferralHtml}
+          </div>
+        `;
+      }
+
+      function renderResultTeamCapacityStrip(teams, isAr = false) {
+        const strip = document.getElementById('resultTeamCapacityStrip');
+        const listEl = document.getElementById('resultTeamCapacityList');
+        const metaEl = document.getElementById('resultTeamCapacityMeta');
+        const headEl = document.getElementById('resultTeamCapacityHeading');
+        if (!strip || !listEl) return;
+
+        if (!Array.isArray(teams) || teams.length === 0) {
+          strip.classList.add('hidden');
+          strip.hidden = true;
+          listEl.innerHTML = '';
+          return;
+        }
+
+        const satCount = teams.filter(t => Boolean(t.is_saturated)).length;
+        if (headEl) headEl.innerText = isAr ? 'سياق سعة الفرق الهندسية' : 'Team Capacity Context';
+        if (metaEl) {
+          metaEl.innerText = satCount > 0
+            ? `${teams.length} team(s) · ${satCount} saturated`
+            : `${teams.length} relevant team(s)`;
+        }
+
+        listEl.innerHTML = teams.map(t => {
+          const utilPct = _normalizeUtilizationPct(t.utilization, t.committed_hours, t.available_work_hours);
+          const utilStr = utilPct !== null ? `${utilPct}%` : '--';
+          const memberCount = t.member_count ?? ((t.available_count || 0) + (t.partially_available_count || 0) + (t.busy_count || 0) + (t.unavailable_count || 0));
+          const busyCount = t.busy_count ?? 0;
+          const isSat = Boolean(t.is_saturated);
+          const nextFree = t.earliest_free_slot_start ? formatShortDateTime(t.earliest_free_slot_start) : 'Immediate';
+          const barColor = isSat ? 'bg-warning' : 'bg-accent-solid';
+          const borderCls = isSat ? 'border-warning/35 bg-warning-soft/35' : 'border-line bg-surface';
+
+          return `
+            <div class="rounded-lg border ${borderCls} px-3 py-2 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="w-1.5 h-1.5 rounded-full ${isSat ? 'bg-warning' : 'bg-success'} shrink-0"></span>
+                  <span class="font-bold text-xs text-ink truncate">${escapeHtml(t.team_name || 'Team')}</span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10px]">
+                  ${isSat ? '<span class="px-1.5 py-0.2 rounded bg-warning-soft text-warning-ink border border-warning/30 font-semibold">Saturated</span>' : ''}
+                  <span class="font-bold ${isSat ? 'text-warning-ink' : 'text-ink'}">${escapeHtml(utilStr)}</span>
+                </div>
+              </div>
+              <div class="workload-progress-track">
+                <div class="workload-progress-fill ${barColor}" style="width: ${utilPct !== null ? Math.min(100, Math.max(0, utilPct)) : 0}%;"></div>
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-ink-secondary">
+                <span>${busyCount}/${memberCount} busy</span>
+                <span class="truncate" title="Earliest free slot">Next free: ${escapeHtml(nextFree)}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        strip.classList.remove('hidden');
+        strip.hidden = false;
+      }
+
+      function _setHeroWorkloadAndSchedule(cand, isAr, timezone) {
+        const sectionEl = document.getElementById('heroWorkloadScheduleSection');
+        const gridEl = document.getElementById('heroWorkloadScheduleGrid');
+        const wlBox = document.getElementById('heroCurrentWorkloadBox');
+        const schBox = document.getElementById('heroProposedScheduleBox');
+        if (!sectionEl || !wlBox || !schBox) return;
+
+        if (!cand) {
+          wlBox.innerHTML = '';
+          schBox.innerHTML = '';
+          wlBox.classList.add('hidden');
+          wlBox.hidden = true;
+          schBox.classList.add('hidden');
+          schBox.hidden = true;
+          sectionEl.classList.add('hidden');
+          sectionEl.hidden = true;
+          return;
+        }
+
+        const wlHtml = buildCurrentWorkloadHtml(cand.current_workload, { isAr, timezone });
+        const schHtml = buildProposedScheduleHtml(cand.proposed_schedule, { isAr, timezone });
+        const hasWl = Boolean(wlHtml);
+        const hasSch = Boolean(schHtml);
+
+        wlBox.innerHTML = wlHtml;
+        wlBox.classList.toggle('hidden', !hasWl);
+        wlBox.hidden = !hasWl;
+
+        schBox.innerHTML = schHtml;
+        schBox.classList.toggle('hidden', !hasSch);
+        schBox.hidden = !hasSch;
+
+        if (gridEl) {
+          gridEl.className = (hasWl && hasSch)
+            ? 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-start'
+            : 'grid grid-cols-1 gap-4 items-start';
+        }
+
+        const hasAny = hasWl || hasSch;
+        sectionEl.classList.toggle('hidden', !hasAny);
+        sectionEl.hidden = !hasAny;
+      }
+
+      // ================= PAST TASKS & SIMILARITY RENDER HELPERS =================
+      function formatTaskCategoryLabel(cat) {
+        if (!cat) return '';
+        const acronyms = {
+          api: 'API',
+          erp: 'ERP',
+          ai: 'AI',
+          ml: 'ML',
+          qa: 'QA',
+          ui: 'UI',
+          ux: 'UX',
+          devops: 'DevOps',
+          sre: 'SRE',
+          db: 'DB',
+          dba: 'DBA'
+        };
+        return String(cat)
+          .trim()
+          .split(/[\s_-]+/)
+          .filter(Boolean)
+          .map(w => {
+            const lower = w.toLowerCase();
+            return acronyms[lower] || (lower.charAt(0).toUpperCase() + lower.slice(1));
+          })
+          .join(' ');
+      }
+
+      function formatCompletedDate(isoStr) {
+        if (!isoStr) return '';
+        const dt = new Date(isoStr);
+        if (Number.isNaN(dt.getTime())) return String(isoStr).slice(0, 10);
+        try {
+          return new Intl.DateTimeFormat('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric'
+          }).format(dt);
+        } catch (e) {
+          return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+      }
+
+      function _complexityChipHtml(complexity) {
+        if (!complexity) return '';
+        const c = String(complexity).toLowerCase();
+        if (c === 'critical') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase bg-danger-soft text-danger-ink border border-danger/25">critical</span>';
+        }
+        if (c === 'high') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase bg-warning-soft text-warning-ink border border-warning/25">high</span>';
+        }
+        if (c === 'low') {
+          return '<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase bg-subtle text-ink-muted border border-line">low</span>';
+        }
+        return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase bg-subtle text-ink-secondary border border-line">${escapeHtml(c)}</span>`;
+      }
+
+      function _similarityPct(rawSim) {
+        const num = Number(rawSim ?? 0);
+        if (!Number.isFinite(num)) return 0;
+        const pct = num > 1 ? Math.round(num) : Math.round(num * 100);
+        return Math.max(0, Math.min(100, pct));
+      }
+
+      function _setHeroSimilarPastTasks(cand) {
+        const box = document.getElementById('heroSimilarPastTasksBox');
+        if (!box) return;
+
+        const similarTasks = Array.isArray(cand?.similar_past_tasks) ? cand.similar_past_tasks : [];
+        if (!cand || similarTasks.length === 0) {
+          box.innerHTML = '';
+          box.classList.add('hidden');
+          box.hidden = true;
+          return;
+        }
+
+        const gridColsCls = similarTasks.length > 1
+          ? 'grid grid-cols-1 md:grid-cols-2 gap-3'
+          : 'grid grid-cols-1 gap-3';
+
+        const cardsHtml = similarTasks.map(t => {
+          const simPct = _similarityPct(t.similarity_score);
+          const matchedSkills = Array.isArray(t.matched_skills) ? t.matched_skills : [];
+          const sharedKeywords = Array.isArray(t.shared_keywords) ? t.shared_keywords.slice(0, 4) : [];
+          const catLabel = formatTaskCategoryLabel(t.task_category);
+          const completedDate = formatCompletedDate(t.completed_at);
+          const hasQuality = t.quality_score !== null && t.quality_score !== undefined && Number.isFinite(Number(t.quality_score));
+
+          const skillPills = matchedSkills.map(sk =>
+            `<span class="past-task-skill-pill"><i class="fa-solid fa-check text-[8px]"></i><span>${escapeHtml(sk)}</span></span>`
+          ).join('');
+
+          const catPill = catLabel
+            ? `<span class="past-task-keyword-pill"><i class="fa-solid fa-layer-group text-[8px] text-ink-muted"></i><span>${escapeHtml(catLabel)}</span></span>`
+            : '';
+
+          const keywordPills = sharedKeywords.map(kw =>
+            `<span class="past-task-keyword-pill font-mono">#${escapeHtml(kw)}</span>`
+          ).join('');
+
+          const hasSignals = Boolean(skillPills || catPill || keywordPills);
+
+          const qualityProof = hasQuality
+            ? `<span class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-ink tabular-nums"><i class="fa-solid fa-award text-[10px] text-accent"></i><span>${Math.round(Number(t.quality_score))}% Quality</span></span>`
+            : `<span class="inline-flex items-center gap-1 text-[11px] font-mono text-ink-secondary"><i class="fa-solid fa-check text-[10px] text-success"></i><span>Completed</span></span>`;
+
+          let onTimeProof = '';
+          if (t.on_time === true) {
+            onTimeProof = '<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-success-ink"><i class="fa-solid fa-circle-check text-[10px]"></i><span>On-Time</span></span>';
+          } else if (t.on_time === false) {
+            onTimeProof = '<span class="inline-flex items-center gap-1 text-[11px] font-medium text-warning-ink"><i class="fa-regular fa-clock text-[10px]"></i><span>Delayed</span></span>';
+          }
+
+          const projectProof = t.project_name
+            ? `<span class="inline-flex items-center gap-1 text-[11px] text-ink-secondary truncate max-w-[180px]" title="${escapeHtml(t.project_name)}"><i class="fa-regular fa-folder text-[10px] text-ink-muted shrink-0"></i><span class="truncate">${escapeHtml(t.project_name)}</span></span>`
+            : '';
+
+          return `
+            <div class="past-task-match-card p-3.5 space-y-2 flex flex-col justify-between">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <span class="font-mono font-bold text-xs text-accent-ink">${escapeHtml(t.task_code || 'TASK')}</span>
+                    ${t.complexity ? _complexityChipHtml(t.complexity) : ''}
+                  </div>
+                  <span class="px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-mono font-bold tabular-nums shrink-0">${simPct}% Match</span>
+                </div>
+                <div class="text-xs font-semibold text-ink leading-snug" title="${escapeHtml(t.title || '')}">
+                  ${escapeHtml(t.title || t.task_code || 'Completed Past Deliverable')}
+                </div>
+                ${hasSignals ? `<div class="flex items-center gap-1.5 flex-wrap pt-0.5">${skillPills}${catPill}${keywordPills}</div>` : ''}
+              </div>
+              <div class="pt-2 border-t border-line flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2.5 flex-wrap min-w-0">
+                  ${qualityProof}
+                  ${onTimeProof}
+                  ${projectProof}
+                </div>
+                ${completedDate ? `<span class="text-[10px] font-mono tabular-nums text-ink-muted shrink-0">${escapeHtml(completedDate)}</span>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        box.innerHTML = `
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="text-xs font-bold text-ink uppercase tracking-wider flex items-center gap-2">
+                <i class="fa-solid fa-clock-rotate-left text-accent"></i>
+                <span>Related Past Tasks (Profile History)</span>
+              </h4>
+              <span id="heroSimilarPastTasksCount"
+                class="px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-mono font-bold tabular-nums">${similarTasks.length} matched</span>
+            </div>
+            <button type="button" onclick="openPrimaryEmployee360()"
+              class="text-[11px] font-medium text-ink-secondary hover:text-accent transition-colors inline-flex items-center gap-1 cursor-pointer">
+              <span>Full profile history</span>
+              <i class="fa-solid fa-arrow-right text-[9px]"></i>
+            </button>
+          </div>
+          <div class="${gridColsCls}">
+            ${cardsHtml}
+          </div>
+        `;
+        box.classList.remove('hidden');
+        box.hidden = false;
+      }
+
+      function buildAlternativePastWorkStripHtml(similarTasks) {
+        if (!Array.isArray(similarTasks) || similarTasks.length === 0) return '';
+        const topTasks = similarTasks.slice(0, 2);
+        const extraCount = similarTasks.length - topTasks.length;
+
+        const chipsHtml = topTasks.map(t => {
+          const pct = _similarityPct(t.similarity_score);
+          return `
+            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-surface border border-line max-w-full min-w-0">
+              <span class="font-mono font-bold text-[10px] text-accent-ink shrink-0">${escapeHtml(t.task_code || 'TASK')}</span>
+              <span class="text-[11px] text-ink truncate max-w-[170px] sm:max-w-[230px]" title="${escapeHtml(t.title || '')}">${escapeHtml(t.title || 'Completed task')}</span>
+              <span class="px-1.5 py-0.2 rounded bg-accent-soft text-accent-ink border border-accent-border font-mono font-semibold text-[10px] tabular-nums shrink-0">${pct}% match</span>
+            </span>
+          `;
+        }).join('');
+
+        const overflowBadge = extraCount > 0
+          ? `<span class="px-1.5 py-0.5 rounded bg-subtle text-ink-muted border border-line font-mono text-[10px] font-semibold tabular-nums shrink-0">+${extraCount} more</span>`
+          : '';
+
+        return `
+          <div class="rounded-lg bg-subtle/45 border border-line px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <span class="font-bold uppercase tracking-wider text-[10px] text-ink-secondary inline-flex items-center gap-1.5 shrink-0">
+              <i class="fa-solid fa-clock-rotate-left text-accent text-[10px]"></i>
+              <span>Related Past Work</span>
+            </span>
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              ${chipsHtml}
+              ${overflowBadge}
+            </div>
+          </div>
+        `;
+      }
+
       // ================= RENDER RESULTS =================
       function renderRecommendationResults(res) {
         if (!res) return;
@@ -3652,6 +4146,9 @@
         selectedFactorKey = null;
         const evidenceDrawer = document.getElementById('factorEvidenceDetail');
         if (evidenceDrawer) evidenceDrawer.classList.add('hidden');
+
+        const isArResult = /[\u0600-\u06FF]/.test(res.explanation || '');
+        renderResultTeamCapacityStrip(res.team_workload_summary || [], isArResult);
 
         // Render Auto-Completed Strip
         const autoStrip = document.getElementById('autoCompletedStrip');
@@ -3712,8 +4209,10 @@
             reasonText.dir = isAr ? 'rtl' : 'ltr';
             reasonText.innerText = res.explanation || (isAr ? 'لم يستوفِ أي مرشح الحد الأدنى من المتطلبات.' : 'No candidate satisfied minimum requirements.');
           }
+          _setHeroWorkloadAndSchedule(null, isAr, null);
+          _setHeroSimilarPastTasks(null);
           renderFactorCards([]);
-          renderAlternatives(res.alternatives || []);
+          renderAlternatives(res.alternatives || res.candidates || []);
           renderExcluded(res.excluded_candidates || []);
           return;
         }
@@ -3810,8 +4309,10 @@
           badgeCapacity.innerHTML = `<i class="fa-regular fa-clock text-[10px]"></i><span>${Number(cand.available_hours).toFixed(1)}h Available Capacity</span>`;
         }
 
+        _setHeroWorkloadAndSchedule(cand, isAr, empRecord.timezone || 'Africa/Cairo');
+        _setHeroSimilarPastTasks(cand);
         renderFactorCards(cand.score_components || cand.component_scores || []);
-        renderAlternatives(res.alternatives || []);
+        renderAlternatives(res.alternatives || res.candidates || []);
         renderExcluded(res.excluded_candidates || []);
       }
 
@@ -4013,6 +4514,14 @@
               </button>
             </div>
           </div>
+          ${(() => {
+            const altWl = buildCurrentWorkloadHtml(alt.current_workload, { compact: true, timezone: empRecord.timezone || 'Africa/Cairo' });
+            const altSch = buildProposedScheduleHtml(alt.proposed_schedule, { compact: true, timezone: empRecord.timezone || 'Africa/Cairo' });
+            if (!altWl && !altSch) return '';
+            const gridCls = (altWl && altSch) ? 'grid grid-cols-1 lg:grid-cols-2 gap-3 items-start pt-1' : 'space-y-2.5 pt-1';
+            return `<div class="${gridCls}">${altWl}${altSch}</div>`;
+          })()}
+          ${buildAlternativePastWorkStripHtml(alt.similar_past_tasks || [])}
           ${compRows ? `<div id="altComparePanel_${idx}" class="hidden pt-2 border-t border-line">${compRows}</div>` : ''}
         `;
           list.appendChild(card);
@@ -4184,6 +4693,41 @@
 
         showToast(`Rule 7 Pre-Assignment Check: Re-validating database availability for ${employeeName}...`, 'info');
 
+        let matchedRecCandidate = null;
+        if (currentResult) {
+          const recPool = [
+            currentResult.primary_candidate,
+            ...(currentResult.alternatives || []),
+            ...(currentResult.candidates || [])
+          ].filter(Boolean);
+          matchedRecCandidate = recPool.find(c => String(c.employee_id) === String(employeeId)) || null;
+        }
+
+        const assignPayload = {
+          employee_id: employeeId,
+          task_code: taskCode,
+          title: taskTitle,
+          description: taskDescription,
+          estimated_hours: hours,
+          priority: priority,
+          complexity: complexity,
+          required_skills: reqSkills,
+        };
+
+        if (matchedRecCandidate?.proposed_schedule?.slots?.length) {
+          const newTaskSlots = matchedRecCandidate.proposed_schedule.slots
+            .filter(s => s && s.is_new_task)
+            .map((s, idx) => ({
+              slot_index: idx,
+              start: s.start,
+              end: s.end,
+              net_hours: s.net_hours
+            }));
+          if (newTaskSlots.length > 0) {
+            assignPayload.proposed_slots = newTaskSlots;
+          }
+        }
+
         try {
           const res = await fetch(`${API_BASE}/api/v1/tasks/assign`, {
             method: 'POST',
@@ -4191,16 +4735,7 @@
               'Content-Type': 'application/json',
               'X-API-Key': API_KEY,
             },
-            body: JSON.stringify({
-              employee_id: employeeId,
-              task_code: taskCode,
-              title: taskTitle,
-              description: taskDescription,
-              estimated_hours: hours,
-              priority: priority,
-              complexity: complexity,
-              required_skills: reqSkills,
-            }),
+            body: JSON.stringify(assignPayload),
           });
 
           if (!res.ok) {
@@ -4264,8 +4799,11 @@
 
       // ================= WORKFORCE & CAPACITY LOGIC =================
       let currentWorkforceAttendanceList = [];
+      let currentWorkforceTeamsLoad = [];
       let currentWorkforceViewMode = 'cards';
       let currentWfStatusFilter = 'ALL';
+      let currentWfTeamFilter = 'ALL';
+      let isWfTeamLoadCollapsed = false;
 
       function setWorkforceViewMode(mode) {
         currentWorkforceViewMode = mode;
@@ -4321,15 +4859,34 @@
 
         try {
           let list = [];
+          const asOfVal = document.getElementById('asOfInput')?.value?.trim();
+          const teamsLoadUrl = asOfVal
+            ? `${API_BASE}/api/v1/workforce/teams/load?as_of=${encodeURIComponent(asOfVal)}`
+            : `${API_BASE}/api/v1/workforce/teams/load`;
+
           try {
-            const res = await fetch(`${API_BASE}/api/v1/workforce/attendance-stats`, {
-              headers: { 'X-API-Key': API_KEY }
-            });
-            if (res.ok) {
+            const [res, teamsRes] = await Promise.all([
+              fetch(`${API_BASE}/api/v1/workforce/attendance-stats`, {
+                headers: { 'X-API-Key': API_KEY }
+              }),
+              fetch(teamsLoadUrl, {
+                headers: { 'X-API-Key': API_KEY }
+              }).catch(() => null)
+            ]);
+            if (res && res.ok) {
               list = await res.json();
+            }
+            if (teamsRes && teamsRes.ok) {
+              const teamsPayload = await teamsRes.json();
+              currentWorkforceTeamsLoad = Array.isArray(teamsPayload?.teams)
+                ? teamsPayload.teams
+                : (Array.isArray(teamsPayload) ? teamsPayload : []);
+            } else {
+              currentWorkforceTeamsLoad = [];
             }
           } catch (netErr) {
             console.warn('Backend attendance stats unavailable, falling back:', netErr);
+            currentWorkforceTeamsLoad = [];
           }
 
           if (!list || list.length === 0) {
@@ -4371,10 +4928,12 @@
           currentWorkforceAttendanceList = list;
 
           const topCount = document.getElementById('topWorkforceCount');
-          if (topCount) topCount.innerText = `${list.length} Staff`;
+          if (topCount) topCount.innerText = `${list.length}`;
 
           updateWorkforceKpiSummary(list);
           populateWorkforceDeptDropdown(list);
+          populateWorkforceTeamDropdown(list, currentWorkforceTeamsLoad);
+          renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
           filterWorkforceAttendance();
 
           if (forceRefresh) {
@@ -4437,6 +4996,168 @@
         }
       }
 
+      function populateWorkforceTeamDropdown(list, teamsLoad = []) {
+        const teamSelect = document.getElementById('wfTeamFilter');
+        if (!teamSelect) return;
+        const prev = currentWfTeamFilter || teamSelect.value || 'ALL';
+        const teamSet = new Set();
+        (list || []).forEach(e => {
+          if (e.team_name) teamSet.add(e.team_name);
+        });
+        (teamsLoad || []).forEach(t => {
+          if (t.team_name) teamSet.add(t.team_name);
+        });
+        const teams = Array.from(teamSet).sort();
+
+        teamSelect.innerHTML = '<option value="ALL">All Teams</option>';
+        teams.forEach(tName => {
+          const opt = document.createElement('option');
+          opt.value = tName;
+          opt.innerText = `Team: ${tName}`;
+          teamSelect.appendChild(opt);
+        });
+        if (teams.includes(prev)) {
+          teamSelect.value = prev;
+          currentWfTeamFilter = prev;
+        } else {
+          teamSelect.value = 'ALL';
+          currentWfTeamFilter = 'ALL';
+        }
+      }
+
+      function toggleWfTeamLoadPanel() {
+        isWfTeamLoadCollapsed = !isWfTeamLoadCollapsed;
+        const bodyEl = document.getElementById('wfTeamLoadBody');
+        const txtEl = document.getElementById('wfTeamLoadToggleText');
+        const chevEl = document.getElementById('wfTeamLoadChevron');
+        if (bodyEl) bodyEl.classList.toggle('hidden', isWfTeamLoadCollapsed);
+        if (txtEl) txtEl.innerText = isWfTeamLoadCollapsed ? 'Expand' : 'Collapse';
+        if (chevEl) chevEl.classList.toggle('rotate-180', isWfTeamLoadCollapsed);
+      }
+
+      function selectWorkforceTeamFilter(teamName) {
+        const normalized = (!teamName || teamName === 'ALL' || currentWfTeamFilter === teamName)
+          ? 'ALL'
+          : teamName;
+        currentWfTeamFilter = normalized;
+        const teamSelect = document.getElementById('wfTeamFilter');
+        if (teamSelect) {
+          teamSelect.value = Array.from(teamSelect.options).some(o => o.value === normalized) ? normalized : 'ALL';
+        }
+        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
+        filterWorkforceAttendance();
+      }
+
+      function onWfTeamDropdownChange() {
+        const val = document.getElementById('wfTeamFilter')?.value || 'ALL';
+        currentWfTeamFilter = val;
+        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
+        filterWorkforceAttendance();
+      }
+
+      function renderWorkforceTeamLoadOverview(teams) {
+        const panel = document.getElementById('wfTeamLoadPanel');
+        const grid = document.getElementById('wfTeamLoadGrid');
+        const countBadge = document.getElementById('wfTeamLoadCountBadge');
+        const satBadge = document.getElementById('wfTeamSaturatedBadge');
+        const activeFilterBtn = document.getElementById('wfTeamActiveFilterBadge');
+        const activeFilterTxt = document.getElementById('wfTeamActiveFilterText');
+        if (!panel || !grid) return;
+
+        if (!Array.isArray(teams) || teams.length === 0) {
+          panel.classList.add('hidden');
+          panel.hidden = true;
+          grid.innerHTML = '';
+          return;
+        }
+
+        panel.classList.remove('hidden');
+        panel.hidden = false;
+
+        if (countBadge) countBadge.innerText = `${teams.length} Team${teams.length === 1 ? '' : 's'}`;
+        const satCount = teams.filter(t => Boolean(t.is_saturated)).length;
+        if (satBadge) {
+          if (satCount > 0) {
+            satBadge.innerText = `${satCount} Saturated`;
+            satBadge.classList.remove('hidden');
+            satBadge.hidden = false;
+          } else {
+            satBadge.classList.add('hidden');
+            satBadge.hidden = true;
+          }
+        }
+
+        if (activeFilterBtn && activeFilterTxt) {
+          const hasActiveTeam = currentWfTeamFilter && currentWfTeamFilter !== 'ALL';
+          activeFilterTxt.innerText = hasActiveTeam ? `Filtered: ${currentWfTeamFilter}` : '';
+          activeFilterBtn.classList.toggle('hidden', !hasActiveTeam);
+          activeFilterBtn.hidden = !hasActiveTeam;
+        }
+
+        grid.innerHTML = '';
+        teams.forEach(t => {
+          const teamName = t.team_name || 'Team';
+          const deptName = t.department_name || 'Engineering';
+          const isSelected = currentWfTeamFilter !== 'ALL' && currentWfTeamFilter === teamName;
+          const isSat = Boolean(t.is_saturated);
+          const utilPct = _normalizeUtilizationPct(t.utilization, t.committed_hours, t.available_work_hours);
+          const utilStr = utilPct !== null ? `${utilPct}%` : '--';
+          const memberCount = t.member_count ?? ((t.available_count || 0) + (t.partially_available_count || 0) + (t.busy_count || 0) + (t.unavailable_count || 0));
+          const busyCount = t.busy_count ?? 0;
+          const availCount = t.available_count ?? 0;
+          const freeCap = Number(t.free_capacity_hours ?? 0).toFixed(1);
+          const commHrs = Number(t.committed_hours ?? 0).toFixed(1);
+          const workHrs = Number(t.available_work_hours ?? 0).toFixed(1);
+          const activeTasks = t.active_tasks_count ?? 0;
+          const nextFree = t.earliest_free_slot_start ? formatShortDateTime(t.earliest_free_slot_start) : 'Available now';
+
+          const barColor = (utilPct !== null && utilPct >= 95)
+            ? 'bg-danger'
+            : isSat
+              ? 'bg-warning'
+              : 'bg-accent-solid';
+
+          const cardBtn = document.createElement('button');
+          cardBtn.type = 'button';
+          cardBtn.onclick = () => selectWorkforceTeamFilter(teamName);
+          cardBtn.className = `team-load-card ${isSat ? 'team-load-card-saturated' : ''} ${isSelected ? 'team-load-card-active' : ''} rounded-lg p-3.5 text-left space-y-2.5 cursor-pointer w-full`;
+          cardBtn.title = isSelected ? `Click to clear ${teamName} filter` : `Click to filter staff by ${teamName}`;
+
+          cardBtn.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-bold text-xs text-ink truncate">${escapeHtml(teamName)}</div>
+                <div class="text-[10px] text-ink-muted truncate">${escapeHtml(deptName)}</div>
+              </div>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums shrink-0 ${isSat ? 'bg-warning-soft text-warning-ink border border-warning/30' : 'bg-success-soft text-success-ink border border-success/25'}">
+                ${isSat ? 'Saturated' : `${freeCap}h Free`}
+              </span>
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                <span class="text-ink-secondary">Utilization</span>
+                <span class="font-bold ${isSat ? 'text-warning-ink' : 'text-ink'}">${escapeHtml(utilStr)} <span class="text-[10px] font-normal text-ink-muted">(${commHrs}h/${workHrs}h)</span></span>
+              </div>
+              <div class="workload-progress-track">
+                <div class="workload-progress-fill ${barColor}" style="width: ${utilPct !== null ? Math.min(100, Math.max(0, utilPct)) : 0}%;"></div>
+              </div>
+            </div>
+
+            <div class="pt-1.5 border-t border-line flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-ink-secondary">
+              <span>${busyCount}/${memberCount} busy · ${availCount} avail</span>
+              <span>${activeTasks} task${activeTasks === 1 ? '' : 's'}</span>
+            </div>
+
+            <div class="flex items-center justify-between gap-1.5 text-[10px] font-mono tabular-nums text-ink-muted">
+              <span class="flex items-center gap-1"><i class="fa-regular fa-clock text-[9px]"></i><span>Next free:</span></span>
+              <span class="text-ink-secondary font-medium truncate">${escapeHtml(nextFree)}</span>
+            </div>
+          `;
+          grid.appendChild(cardBtn);
+        });
+      }
+
       function setWorkforceStatusFilter(status) {
         currentWfStatusFilter = status || 'ALL';
         filterWorkforceAttendance();
@@ -4490,11 +5211,13 @@
         if (clearBtn) clearBtn.classList.toggle('hidden', !q);
 
         const dept = document.getElementById('wfDeptFilter')?.value || 'ALL';
+        const team = currentWfTeamFilter || document.getElementById('wfTeamFilter')?.value || 'ALL';
         const status = currentWfStatusFilter || 'ALL';
         const sort = document.getElementById('wfSortFilter')?.value || 'code';
 
         const baseFiltered = currentWorkforceAttendanceList.filter(e => {
           if (dept !== 'ALL' && e.department_name !== dept) return false;
+          if (team !== 'ALL' && (e.team_name || '') !== team) return false;
           if (q) {
             const empSkills = (e.skills || employeeSkillsMap[e.employee_id] || []).join(' ');
             const blob = `${e.full_name} ${e.employee_code} ${e.job_title} ${e.department_name} ${e.team_name} ${e.email} ${empSkills}`.toLowerCase();
@@ -4523,10 +5246,10 @@
 
         const summaryEl = document.getElementById('wfFilterSummary');
         const resetBtn = document.getElementById('wfResetFiltersBtn');
-        const hasFilters = Boolean(q || dept !== 'ALL' || status !== 'ALL');
+        const hasFilters = Boolean(q || dept !== 'ALL' || team !== 'ALL' || status !== 'ALL');
         if (summaryEl) {
           summaryEl.innerText = hasFilters
-            ? `Showing ${filtered.length} of ${currentWorkforceAttendanceList.length} staff`
+            ? `Showing ${filtered.length} of ${currentWorkforceAttendanceList.length} staff${team !== 'ALL' ? ` (${team})` : ''}`
             : `Showing all ${currentWorkforceAttendanceList.length} staff records`;
         }
         if (resetBtn) {
@@ -4540,13 +5263,17 @@
       function resetWorkforceFilters() {
         const searchEl = document.getElementById('wfSearchInput');
         const deptEl = document.getElementById('wfDeptFilter');
+        const teamEl = document.getElementById('wfTeamFilter');
         const sortEl = document.getElementById('wfSortFilter');
         const omniEl = document.getElementById('odooOmniSearch');
         if (searchEl) searchEl.value = '';
         if (deptEl) deptEl.value = 'ALL';
+        if (teamEl) teamEl.value = 'ALL';
         if (sortEl) sortEl.value = 'code';
         if (omniEl && currentMainView === 'workforce') omniEl.value = '';
         currentWfStatusFilter = 'ALL';
+        currentWfTeamFilter = 'ALL';
+        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
         filterWorkforceAttendance();
       }
 
@@ -5108,7 +5835,7 @@
             }
 
             const topBadge = document.getElementById('topWorkforceCount');
-            if (topBadge) topBadge.innerText = `${currentWorkforceAttendanceList.length} Staff`;
+            if (topBadge) topBadge.innerText = `${currentWorkforceAttendanceList.length}`;
 
             filterWorkforceAttendance();
             updateWorkforceKpiSummary(currentWorkforceAttendanceList);
@@ -5204,6 +5931,8 @@
         const skills = data.skill_assessments || [];
         const avail = data.availability || {};
         const assignments = data.current_assignments || [];
+        const completedTasks = data.profile?.completed_tasks || [];
+        const perf = data.performance || {};
 
         document.getElementById('drawerAvatar').innerText = (emp.full_name || 'EM').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
         document.getElementById('drawerName').innerText = emp.full_name;
@@ -5280,25 +6009,341 @@
         </div>
 
         <div class="panel rounded-xl p-5 space-y-3">
-          <h4 class="text-xs font-bold text-ink uppercase tracking-wider flex items-center gap-1.5">
-            <i class="fa-solid fa-tasks text-warning"></i>
-            <span>Current Sprint Commitments (${assignments.length})</span>
-          </h4>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h4 class="text-xs font-bold text-ink uppercase tracking-wider flex items-center gap-1.5">
+              <i class="fa-solid fa-list-check text-warning"></i>
+              <span>Current Sprint Commitments (${assignments.length})</span>
+            </h4>
+            ${assignments.length > 0 ? '<span class="text-[10px] font-mono text-ink-muted">Inline progress tracking</span>' : ''}
+          </div>
           ${assignments.length === 0 ? '<p class="text-xs text-ink-muted italic">No conflicting tasks in the current window.</p>' : `
-            <div class="space-y-2">
-              ${assignments.map(a => `
-                <div class="p-3 rounded-lg bg-subtle border border-line flex items-center justify-between gap-2 text-xs">
-                  <div class="min-w-0 truncate">
-                    <span class="font-mono font-bold text-accent-ink">${escapeHtml(a.task_code || 'TASK')}</span>
-                    <span class="text-ink font-medium ml-2">${escapeHtml(a.task_title || a.title || 'Active Sprint Task')}</span>
-                  </div>
-                  <span class="font-mono text-ink-secondary font-semibold shrink-0">${Number(a.remaining_estimated_hours ?? a.allocated_hours ?? 4).toFixed(1)}h</span>
-                </div>
-              `).join('')}
+            <div class="space-y-2.5">
+              ${(() => {
+                currentDrawerAssignments = assignments;
+                return assignments.map((a, idx) => {
+                  const rawStatus = String(a.task_status || a.status || (String(a.assignment_status || '').toUpperCase() === 'COMPLETED' ? 'done' : 'in_progress')).toLowerCase();
+                  const normStatus = ['in_progress', 'in_review', 'done'].includes(rawStatus)
+                    ? rawStatus
+                    : (rawStatus === 'completed' ? 'done' : 'in_progress');
+                  const isDone = normStatus === 'done' || String(a.assignment_status || '').toUpperCase() === 'COMPLETED' || Number(a.progress_percent ?? 0) >= 100;
+                  const rawPct = a.progress_percent ?? a.task_progress_percent;
+                  const pct = (isDone && (rawPct === null || rawPct === undefined))
+                    ? 100
+                    : Math.max(0, Math.min(100, Math.round(Number(rawPct ?? 0))));
+                  const priority = a.task_priority || a.priority || null;
+                  const isBlocked = Boolean(a.is_blocked);
+                  const remHrs = isDone
+                    ? 0
+                    : Number(a.remaining_estimated_hours ?? a.remaining_hours ?? a.allocated_hours ?? 4);
+                  const statusLabel = normStatus === 'done' ? 'DONE' : (normStatus === 'in_review' ? 'IN REVIEW' : 'IN PROGRESS');
+                  const statusBadgeCls = normStatus === 'done'
+                    ? 'bg-success-soft text-success-ink border-success/25'
+                    : (normStatus === 'in_review' ? 'bg-accent-soft text-accent-ink border-accent-border' : 'bg-surface text-ink-secondary border-line');
+                  const barCls = isBlocked ? 'bg-danger' : (isDone ? 'bg-success' : 'bg-accent-solid');
+
+                  return `
+                    <div class="p-3 rounded-lg bg-subtle/60 border border-line space-y-2 text-xs">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span class="font-mono font-bold text-accent-ink">${escapeHtml(a.task_code || 'TASK')}</span>
+                          <span class="px-1.5 py-0.5 rounded border ${statusBadgeCls} text-[9px] font-mono font-semibold uppercase">${statusLabel}</span>
+                          ${priority ? _priorityBadgeHtml(priority) : ''}
+                          ${isBlocked ? '<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-danger-soft text-danger-ink border border-danger/25 text-[10px] font-semibold"><i class="fa-solid fa-ban text-[9px]"></i><span>Blocked</span></span>' : ''}
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                          ${isDone
+                            ? '<span class="px-1.5 py-0.5 rounded bg-success-soft text-success-ink border border-success/25 text-[10px] font-mono font-bold tabular-nums">DONE 100%</span>'
+                            : `<span class="font-mono tabular-nums text-[11px] text-ink-secondary font-semibold">${pct}% · ${remHrs.toFixed(1)}h left</span>`
+                          }
+                          <button type="button" onclick="toggleDrawerTaskProgress(${idx})"
+                            class="px-2 py-1 rounded-md bg-surface hover:bg-hover text-ink border border-line text-[11px] font-medium transition-colors inline-flex items-center gap-1 cursor-pointer">
+                            <i class="fa-solid fa-sliders text-[10px] text-accent"></i>
+                            <span>Update Progress</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="text-xs text-ink font-medium truncate" title="${escapeHtml(a.task_title || a.title || '')}">
+                        ${escapeHtml(a.task_title || a.title || 'Active Sprint Task')}
+                      </div>
+
+                      <div class="workload-progress-track">
+                        <div class="workload-progress-fill ${barCls}" style="width: ${isDone ? 100 : pct}%;"></div>
+                      </div>
+
+                      <!-- Inline Task Progress Updater Popover -->
+                      <div id="drawerTaskProgressPanel_${idx}" hidden class="hidden pt-2.5 mt-1 border-t border-line space-y-2.5">
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                          <div class="sm:col-span-7 space-y-1">
+                            <label class="text-[10px] font-semibold text-ink-secondary uppercase tracking-wider block">Completion (%)</label>
+                            <div class="flex items-center gap-2">
+                              <input type="range" id="drawerProgRange_${idx}" min="0" max="100" step="5" value="${pct}"
+                                oninput="syncDrawerProgressInputs(${idx}, 'range')"
+                                class="progress-range-slider flex-1">
+                              <div class="relative w-16 shrink-0">
+                                <input type="number" id="drawerProgNum_${idx}" min="0" max="100" step="1" value="${pct}"
+                                  oninput="syncDrawerProgressInputs(${idx}, 'num')"
+                                  class="ui-field w-full rounded-md px-2 py-1 pr-5 text-xs font-mono font-semibold tabular-nums">
+                                <span class="absolute right-1.5 top-1 text-[10px] font-mono text-ink-muted pointer-events-none">%</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="sm:col-span-5 space-y-1">
+                            <label class="text-[10px] font-semibold text-ink-secondary uppercase tracking-wider block">Task Status</label>
+                            <select id="drawerProgStatus_${idx}" onchange="syncDrawerProgressInputs(${idx}, 'status')"
+                              class="ui-field w-full rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer">
+                              <option value="in_progress" ${normStatus === 'in_progress' ? 'selected' : ''}>in_progress</option>
+                              <option value="in_review" ${normStatus === 'in_review' ? 'selected' : ''}>in_review</option>
+                              <option value="done" ${normStatus === 'done' ? 'selected' : ''}>done</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface border border-line text-[11px] font-medium text-ink cursor-pointer shrink-0">
+                            <input type="checkbox" id="drawerProgBlocked_${idx}" ${isBlocked ? 'checked' : ''} class="rounded">
+                            <span>Blocked</span>
+                          </label>
+                          <input type="text" id="drawerProgNote_${idx}" maxlength="500"
+                            placeholder="Optional progress or blocker note..."
+                            class="ui-field flex-1 rounded-md px-2.5 py-1.5 text-xs">
+                        </div>
+
+                        <div class="flex items-center justify-end gap-2 pt-0.5">
+                          <button type="button" onclick="toggleDrawerTaskProgress(${idx}, false)"
+                            class="btn-ghost px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer">
+                            Cancel
+                          </button>
+                          <button type="button" id="drawerProgSaveBtn_${idx}" onclick="submitDrawerTaskProgress(${idx})"
+                            class="btn-primary px-3 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                            <i class="fa-solid fa-check text-[10px]"></i>
+                            <span>Save</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('');
+              })()}
             </div>
           `}
         </div>
+
+        <div id="drawerCompletedPastTasksSection" class="panel rounded-xl p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="text-xs font-bold text-ink uppercase tracking-wider flex items-center gap-1.5">
+                <i class="fa-solid fa-clock-rotate-left text-accent"></i>
+                <span>Completed Past Tasks</span>
+              </h4>
+              <span class="px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-bold tabular-nums">${completedTasks.length} completed</span>
+            </div>
+            ${(() => {
+              const perfPills = [];
+              if (perf.raw_quality_mean !== null && perf.raw_quality_mean !== undefined && Number.isFinite(Number(perf.raw_quality_mean))) {
+                perfPills.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-mono font-semibold tabular-nums"><i class="fa-solid fa-award text-[9px]"></i><span>Avg Quality ${Math.round(Number(perf.raw_quality_mean))}%</span></span>`);
+              }
+              if (perf.on_time_rate !== null && perf.on_time_rate !== undefined && Number.isFinite(Number(perf.on_time_rate))) {
+                const rawOt = Number(perf.on_time_rate);
+                const otPct = Math.max(0, Math.min(100, Math.round(rawOt <= 1 ? rawOt * 100 : rawOt)));
+                perfPills.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 text-[10px] font-mono font-semibold tabular-nums"><i class="fa-solid fa-circle-check text-[9px]"></i><span>${otPct}% On-Time</span></span>`);
+              }
+              return perfPills.length > 0 ? `<div class="flex items-center gap-1.5 flex-wrap">${perfPills.join('')}</div>` : '';
+            })()}
+          </div>
+          ${completedTasks.length === 0
+            ? '<p class="text-xs text-ink-muted italic">No completed past tasks recorded on this employee profile yet.</p>'
+            : `<div class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                ${completedTasks.map(t => {
+                  const reqSkills = Array.isArray(t.required_skills) ? t.required_skills : [];
+                  const catLabel = formatTaskCategoryLabel(t.task_category);
+                  const completedDate = formatCompletedDate(t.completed_at);
+                  const hasQuality = t.quality_score !== null && t.quality_score !== undefined && Number.isFinite(Number(t.quality_score));
+                  const estHrs = t.estimated_hours !== null && t.estimated_hours !== undefined && Number.isFinite(Number(t.estimated_hours))
+                    ? `${Number(t.estimated_hours).toFixed(1).replace(/\.0$/, '')}h`
+                    : '';
+
+                  const qualityBadge = hasQuality
+                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-mono font-semibold tabular-nums"><i class="fa-solid fa-award text-[9px]"></i><span>${Math.round(Number(t.quality_score))}% Quality</span></span>`
+                    : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-semibold"><i class="fa-solid fa-check text-[9px] text-success"></i><span>Completed</span></span>';
+
+                  let onTimeBadge = '';
+                  if (t.on_time === true) {
+                    onTimeBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success-soft text-success-ink border border-success/25 text-[10px] font-semibold"><i class="fa-solid fa-circle-check text-[9px]"></i><span>On-Time</span></span>';
+                  } else if (t.on_time === false) {
+                    onTimeBadge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning-ink border border-warning/25 text-[10px] font-semibold"><i class="fa-regular fa-clock text-[9px]"></i><span>Delayed</span></span>';
+                  }
+
+                  const metaParts = [];
+                  if (t.project_name) {
+                    metaParts.push(`<span class="inline-flex items-center gap-1 text-ink-secondary"><i class="fa-regular fa-folder text-[10px] text-ink-muted"></i><span>${escapeHtml(t.project_name)}</span></span>`);
+                  }
+                  if (catLabel) {
+                    metaParts.push(`<span class="text-ink-secondary">${escapeHtml(catLabel)}</span>`);
+                  }
+                  if (completedDate) {
+                    metaParts.push(`<span class="font-mono tabular-nums text-[10px] text-ink-muted">${escapeHtml(completedDate)}</span>`);
+                  }
+
+                  const skillChips = reqSkills.map(sk =>
+                    `<span class="past-task-skill-pill">${escapeHtml(sk)}</span>`
+                  ).join('');
+
+                  return `
+                    <div class="past-task-history-row p-3 space-y-2 text-xs">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span class="font-mono font-bold text-accent-ink">${escapeHtml(t.task_code || 'TASK')}</span>
+                          ${t.complexity ? _complexityChipHtml(t.complexity) : ''}
+                          ${estHrs ? `<span class="px-1.5 py-0.5 rounded bg-surface text-ink-muted border border-line text-[10px] font-mono tabular-nums">${escapeHtml(estHrs)}</span>` : ''}
+                        </div>
+                        <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                          ${qualityBadge}
+                          ${onTimeBadge}
+                        </div>
+                      </div>
+                      <div class="text-xs font-semibold text-ink leading-snug">
+                        ${escapeHtml(t.title || t.task_code || 'Completed Deliverable')}
+                      </div>
+                      ${metaParts.length > 0 ? `<div class="flex items-center gap-2 flex-wrap text-[11px]">${metaParts.join('<span class="text-ink-muted">·</span>')}</div>` : ''}
+                      ${skillChips ? `<div class="flex items-center gap-1.5 flex-wrap pt-0.5">${skillChips}</div>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>`
+          }
+        </div>
       `;
+      }
+
+      let currentDrawerAssignments = [];
+
+      function toggleDrawerTaskProgress(idx, forceOpen) {
+        const panel = document.getElementById(`drawerTaskProgressPanel_${idx}`);
+        if (!panel) return;
+        const shouldShow = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !shouldShow);
+        panel.hidden = !shouldShow;
+      }
+
+      function syncDrawerProgressInputs(idx, source) {
+        const rangeEl = document.getElementById(`drawerProgRange_${idx}`);
+        const numEl = document.getElementById(`drawerProgNum_${idx}`);
+        const statusEl = document.getElementById(`drawerProgStatus_${idx}`);
+        if (!rangeEl || !numEl || !statusEl) return;
+
+        if (source === 'range') {
+          const val = Math.max(0, Math.min(100, parseInt(rangeEl.value, 10) || 0));
+          numEl.value = val;
+          if (val === 100) statusEl.value = 'done';
+          else if (statusEl.value === 'done' && val < 100) statusEl.value = 'in_progress';
+        } else if (source === 'num') {
+          const raw = parseInt(numEl.value, 10);
+          const val = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
+          rangeEl.value = val;
+          if (val === 100) statusEl.value = 'done';
+          else if (statusEl.value === 'done' && val < 100) statusEl.value = 'in_progress';
+        } else if (source === 'status') {
+          if (statusEl.value === 'done') {
+            rangeEl.value = 100;
+            numEl.value = 100;
+          } else if (parseInt(numEl.value, 10) >= 100) {
+            rangeEl.value = 90;
+            numEl.value = 90;
+          }
+        }
+      }
+
+      async function refreshEmployee360DrawerSilent(employeeId) {
+        if (!employeeId) return;
+        try {
+          const asOfVal = document.getElementById('asOfInput')?.value?.trim();
+          const asOf = (asOfVal && asOfVal !== '2026-11-03T10:00:00+02:00') ? asOfVal : new Date().toISOString();
+          const url = `${API_BASE}/api/v1/employees/${employeeId}/360?as_of=${encodeURIComponent(asOf || '2026-11-03T10:00:00+02:00')}`;
+          const res = await fetch(url, { headers: { 'X-API-Key': API_KEY } });
+          if (res.ok) {
+            const result = await res.json();
+            renderEmployee360Details(result.data);
+          }
+        } catch (err) {
+          console.warn('Silent 360 drawer refresh failed:', err);
+        }
+      }
+
+      async function submitDrawerTaskProgress(idx) {
+        const assignment = currentDrawerAssignments[idx];
+        if (!assignment) return;
+
+        const taskRef = assignment.task_id || assignment.task_code;
+        if (!taskRef) {
+          showToast('Task identifier unavailable for progress update.', 'error');
+          return;
+        }
+
+        const numEl = document.getElementById(`drawerProgNum_${idx}`);
+        const statusEl = document.getElementById(`drawerProgStatus_${idx}`);
+        const blockedEl = document.getElementById(`drawerProgBlocked_${idx}`);
+        const noteEl = document.getElementById(`drawerProgNote_${idx}`);
+        const saveBtn = document.getElementById(`drawerProgSaveBtn_${idx}`);
+
+        const rawPct = parseInt(numEl?.value, 10);
+        const pctVal = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 0;
+        const statusVal = statusEl?.value || (pctVal >= 100 ? 'done' : 'in_progress');
+        const isBlockedVal = Boolean(blockedEl?.checked);
+        const noteVal = noteEl?.value?.trim() || '';
+
+        const payload = {
+          progress_percent: statusVal === 'done' ? 100 : pctVal,
+          status: statusVal,
+          is_blocked: isBlockedVal,
+          note: noteVal || null
+        };
+
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-[10px]"></i><span>Saving...</span>';
+        }
+
+        try {
+          const res = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskRef)}/progress`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-API-Key': API_KEY
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (res.status === 403 || res.status === 501) {
+            showToast('External database is read-only in Adaptive Mode — progress updates require Native DB.', 'warn');
+            return;
+          }
+
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            const msg = errData?.error?.message || errData?.detail || `HTTP ${res.status}`;
+            throw new Error(msg);
+          }
+
+          await res.json().catch(() => ({}));
+          const labelCode = assignment.task_code || 'Task';
+          showToast(`Updated ${labelCode} progress to ${payload.progress_percent}% (${statusVal}).`, 'success');
+
+          await Promise.all([
+            refreshEmployee360DrawerSilent(currentDrawerEmployeeId),
+            loadWorkforceAttendanceData(false),
+            fetchEmployeesCache(),
+            fetchTasks()
+          ]);
+        } catch (err) {
+          showToast(`Progress update failed: ${err.message}`, 'error');
+        } finally {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = '<i class="fa-solid fa-check text-[10px]"></i><span>Save</span>';
+          }
+        }
       }
 
       function copyExplanation() {
@@ -5453,7 +6498,7 @@
             const badgeCount = document.getElementById('inspectorTablesCountBadge');
             if (badgeCount) badgeCount.innerText = `${allDatabaseTables.length} Tables`;
             const topDb = document.getElementById('topDbCount');
-            if (topDb) topDb.innerText = `${allDatabaseTables.length} Tables`;
+            if (topDb) topDb.innerText = `${allDatabaseTables.length}`;
 
             filterInspectorTables();
 

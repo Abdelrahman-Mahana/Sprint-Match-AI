@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -149,6 +149,9 @@ def test_deterministic_pipeline_nodes_one_by_one(rt: Runtime[AgentContext], ctx:
     s = apply(s, nodes.calculate_workload(s, rt))
     assert any(w.startswith("MISSING_WORKLOAD_ESTIMATES") for w in s["agent_warnings"])
 
+    s = apply(s, nodes.track_current_work(s, rt))
+    assert s["active_work_snapshots"] and s["team_workloads"]
+
     s = apply(s, nodes.eligibility_filter(s, rt))
     eligible = [k for k, v in s["eligibility_results"].items() if v["eligible"]]
     assert eligible and routing.after_eligibility(s) == routing.PERFORMANCE
@@ -158,6 +161,9 @@ def test_deterministic_pipeline_nodes_one_by_one(rt: Runtime[AgentContext], ctx:
 
     s = apply(s, nodes.recommendation_engine(s, rt))
     assert s["ranked_candidates"][0]["employee_code"] == "EMP-001"
+
+    s = apply(s, nodes.plan_schedule(s, rt))
+    assert "proposed_schedules" in s
 
     s = apply(s, nodes.explanation_agent(s, rt))
     assert s["final_explanation"]["source"] == "deterministic"
@@ -275,9 +281,11 @@ def test_graph_compiles_with_tool_node_and_conditional_routing() -> None:
         "build_employee_context",
         "calculate_availability",
         "calculate_workload",
+        "track_current_work",
         "eligibility_filter",
         "performance_analysis",
         "recommendation_engine",
+        "plan_schedule",
         "explanation_agent",
         "final_validation",
         "failure_node",
@@ -291,6 +299,10 @@ def test_graph_compiles_with_tool_node_and_conditional_routing() -> None:
         "workforce_research_agent",
         False,
     ) in edges  # results always return to the agent
+    assert ("calculate_workload", "track_current_work", True) in edges
+    assert ("track_current_work", "eligibility_filter", True) in edges
+    assert ("recommendation_engine", "plan_schedule", True) in edges
+    assert ("plan_schedule", "explanation_agent", True) in edges
     assert ("failure_node", "save_recommendation", False) in edges
     assert "tool_execution" in mermaid()
 
@@ -663,7 +675,7 @@ def test_no_automatic_assignment_and_persistence(
             )
             .where(RecommendationCandidateModel.recommendation_id == r.recommendation_id)
         ).scalar_one()
-    assert n_cand == 30 - 1  # all active employees evaluated (the inactive one is not a candidate)
+    assert n_cand == 34 - 1  # all active employees evaluated (the inactive one is not a candidate)
     assert n_comp == n_cand * 7
     stored = svc.get(ctx, r.recommendation_id)
     assert stored.primary_candidate.employee_code == "EMP-001" and stored.persisted
@@ -919,3 +931,150 @@ def test_revalidation_detects_changed_availability(
     assert reasons(by_code(second)["EMP-001"]) == {ExclusionReason.ON_LEAVE_DURING_WINDOW.value}
     unchanged = svc.revalidate(ctx, first.recommendation_id, as_of=AS_OF)
     assert unchanged.revalidation.still_valid
+
+
+def test_workload_enabled_busy_mobile_team_and_grounded_explanations(
+    test_settings: Settings, pg_engine: Engine, ctx: RequestContext
+) -> None:
+    def responder(messages: list[dict[str, Any]], schema_name: str | None) -> str:
+        ev = json.loads(messages[-1].content.split("Evidence:\n", 1)[1])
+        rec = ev["recommended"]
+        cw = rec.get("current_workload", [])
+        ps = rec.get("proposed_schedule", {})
+        slots = [s for s in ps.get("slots", []) if s.get("is_new_task")]
+        slot_txt = (
+            f"Scheduled {slots[0]['net_hours']}h on {slots[0]['local_date']}"
+            if slots
+            else f"{rec['available_capacity_hours']}h free"
+        )
+        cw_txt = (
+            f"Active task {cw[0]['task_code']} at {cw[0]['progress_percent']}% ({cw[0]['remaining_hours']}h left)."
+            if cw
+            else ""
+        )
+        return (
+            f"{rec['name']} ({rec['employee_code']}) scores {rec['suitability_score']}/100. "
+            f"{cw_txt} {slot_txt}."
+        )
+
+    llm = MockLLMProvider(responses=[responder])
+    settings = test_settings.model_copy(
+        update={
+            "workload_tracking_enabled": True,
+            "explanation_mode": "llm",
+            "agent_tool_mode": "disabled",
+        }
+    )
+    svc = RecommendationService(make_container(settings, pg_engine, llm))
+    r = svc.create(ctx, RecommendationRequest(task_code="TASK-SCN-09", as_of=AS_OF))
+    assert r.status == RecommendationStatus.SUCCESS
+    assert r.algorithm_version == "sprintmatch-scoring-1.2.0"
+    assert r.primary_candidate is not None
+    assert r.primary_candidate.employee_code in ("EMP-010", "EMP-019")
+    assert r.primary_candidate.current_workload
+    assert r.primary_candidate.proposed_schedule is not None
+    assert r.primary_candidate.proposed_schedule.feasible
+    assert r.team_workload_summary and any(t.team_name == "Mobile Apps" for t in r.team_workload_summary)
+    assert r.explanation_source == "llm"
+    assert [t.node for t in r.trace] == [
+        "validate_request",
+        "load_task_context",
+        "task_analysis",
+        "workforce_research_agent",
+        "load_authoritative_data",
+        "build_employee_context",
+        "calculate_availability",
+        "calculate_workload",
+        "track_current_work",
+        "eligibility_filter",
+        "performance_analysis",
+        "recommendation_engine",
+        "plan_schedule",
+        "explanation_agent",
+        "final_validation",
+    ]
+    assert [log.node_name for log in svc.node_logs(ctx, r.recommendation_id)][-1] == "save_recommendation"
+
+    # Arabic deterministic explanation with workload + schedule
+    ar_req = RecommendationRequest(
+        task=TaskSpecification(
+            title="إصلاح عطل الدفع في تطبيق الموبايل",
+            estimated_hours=8,
+            complexity="high",
+            priority="high",
+            required_skills=[{"skill_name": "Flutter", "minimum_level": 70, "mandatory": True}],
+        ),
+        as_of=AS_OF,
+    )
+    ar_det = RecommendationService(
+        make_container(settings.model_copy(update={"explanation_mode": "deterministic"}), pg_engine, None)
+    ).create(ctx, ar_req)
+    assert ar_det.status == RecommendationStatus.SUCCESS
+    assert ar_det.explanation is not None and "حمل العمل الحالي" in ar_det.explanation
+    assert "الجدول الزمني المقترح للتنفيذ" in ar_det.explanation
+
+
+def test_final_validation_rejects_overlapping_schedule_slots(
+    test_settings: Settings, pg_engine: Engine, ctx: RequestContext
+) -> None:
+    from app.domain import ProposedSlot
+
+    settings = test_settings.model_copy(update={"workload_tracking_enabled": True})
+    c_enabled = make_container(settings, pg_engine, None)
+    rt_enabled = Runtime(
+        context=AgentContext(container=c_enabled, request=ctx, agent_mode=AgentMode.DISABLED)
+    )
+    s = base_state(ctx, task_code="TASK-SCN-09")
+    for node in (
+        nodes.load_task_context,
+        nodes.task_analysis,
+        nodes.workforce_research_agent,
+        nodes.load_authoritative_data,
+        nodes.build_employee_context,
+        nodes.calculate_availability,
+        nodes.calculate_workload,
+        nodes.track_current_work,
+        nodes.eligibility_filter,
+        nodes.performance_analysis,
+        nodes.recommendation_engine,
+        nodes.plan_schedule,
+        nodes.explanation_agent,
+    ):
+        s = apply(s, node(s, rt_enabled))
+
+    # Corrupt the primary's proposed schedule with overlapping new & existing slots
+    eng = nodes.engine_result(s)
+    assert eng is not None and eng.primary is not None and eng.primary.proposed_schedule is not None
+    win = nodes.window(s)
+    bad_slots = (
+        ProposedSlot(
+            slot_index=0,
+            task_code="A-MOB-01",
+            task_title="Existing",
+            is_new_task=False,
+            start=win.start,
+            end=win.start + timedelta(hours=4),
+            local_date=date(2026, 11, 4),
+            net_hours=4.0,
+        ),
+        ProposedSlot(
+            slot_index=1,
+            task_code="TASK-SCN-09",
+            task_title="New",
+            is_new_task=True,
+            start=win.start + timedelta(hours=2),
+            end=win.start + timedelta(hours=10),
+            local_date=date(2026, 11, 4),
+            net_hours=8.0,
+        ),
+    )
+    bad_sched = eng.primary.proposed_schedule.model_copy(update={"slots": bad_slots})
+    bad_primary = eng.primary.model_copy(update={"proposed_schedule": bad_sched})
+    bad_eng = eng.model_copy(update={"ranked": (bad_primary, *eng.ranked[1:])})
+    s["engine_result"] = bad_eng.model_dump(mode="json")
+    s["proposed_schedules"] = {str(bad_primary.employee_id): bad_sched.model_dump(mode="json")}
+
+    val_out = nodes.final_validation(s, rt_enabled)
+    assert val_out["execution_status"] == "FAILED"
+    assert val_out["validation"]["checks"]["schedule_no_overlap"] is False
+    assert val_out["errors"][0]["code"] == "FINAL_VALIDATION_FAILED"

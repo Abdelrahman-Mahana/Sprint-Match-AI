@@ -172,6 +172,10 @@ def test_arbitrary_foreign_sqlite_schema_end_to_end(tmp_path) -> None:  # type: 
     assert resp.status == RecommendationStatus.SUCCESS
     assert resp.primary_candidate is not None
     assert resp.primary_candidate.name == "Sara Nabil"
+    # Sara's completed foreign work item ('WI-2: Finished API cleanup') is matched by text/hinted skills
+    assert resp.primary_candidate.similar_past_tasks
+    assert resp.primary_candidate.similar_past_tasks[0].task_code == "WI-2"
+    assert resp.primary_candidate.similar_past_tasks[0].similarity_score >= 0.5
     karim = next(c for c in resp.excluded_candidates if c.name == "Karim Adel")
     assert karim.availability_status in (AvailabilityStatus.BUSY, AvailabilityStatus.PARTIALLY_AVAILABLE)
     engine.dispose()
@@ -355,6 +359,7 @@ REQUIRED_TOOLS = {
     "get_employee_skills",
     "get_employee_experience",
     "get_employee_performance",
+    "get_employee_past_tasks",
     "get_employee_attendance",
     "get_employee_leave",
     "get_employee_schedule",
@@ -362,9 +367,12 @@ REQUIRED_TOOLS = {
     "calculate_employee_workload",
     "calculate_employee_capacity",
     "get_employee_availability",
+    "get_team_workload",
+    "get_employee_active_tasks",
     "get_task_details",
     "get_task_required_skills",
     "search_similar_tasks",
+    "get_task_progress_history",
     "evaluate_employee_eligibility",
     "get_candidate_score",
     "rank_task_candidates",
@@ -515,6 +523,14 @@ def test_sqlite_fastapi_agent_end_to_end_none_vs_llm(tmp_path) -> None:  # type:
         run_id = det_body["recommendation_id"]
         assert det_client.get(f"/api/v1/agent/runs/{run_id}", headers=headers).status_code == 200
         assert len(det_client.get(f"/api/v1/agent/runs/{run_id}/logs", headers=headers).json()) >= 10
+        teams_res = det_client.get(
+            "/api/v1/workforce/teams/load", params={"as_of": AS_OF.isoformat()}, headers=headers
+        )
+        assert teams_res.status_code == 200 and teams_res.json()["total_teams"] >= 1
+        ro_res = det_client.patch(
+            "/api/v1/tasks/WI-1/progress", json={"progress_percent": 50}, headers=headers
+        )
+        assert ro_res.status_code == 403 and ro_res.json()["error"]["code"] == "READ_ONLY_SOURCE"
 
     # 2. LLM-connected mode (TaskAnalyzer + ToolNode research loop + Grounded LLM explanation)
     analysis_json = json.dumps(

@@ -1,4 +1,4 @@
-"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 20 LangGraph @tool definitions."""
+"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 24 LangGraph @tool definitions."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from app.core import (
 )
 from app.domain import (
     ALGORITHM_VERSION,
+    ActiveTaskSummary,
     AgentMode,
     AvailabilityResult,
     CandidateEvaluation,
@@ -78,24 +79,32 @@ from app.engine import (
     RecommendationPipeline,
     RequestContext,
     Services,
+    SlotScheduler,
     assess_skill,
+    match_past_task,
+    merge_past_tasks,
+    rank_similar_past_tasks,
     summarize_performance,
     task_similarity,
 )
 from app.llm import MALFORMED_ARGUMENTS_KEY
 from app.schemas import (
+    ActiveTaskToolOut,
     AssignmentOut,
     AssignmentsOut,
     AttendanceOut,
     AttendanceRecordOut,
     CandidateScoreOut,
     CapacityOut,
+    CompletedTaskToolOut,
     CredentialOut,
     CriterionOut,
     DependencyOut,
     EligibilityOut,
+    EmployeeActiveTasksOut,
     EmployeeAvailabilityOut,
     EmployeeExperienceOut,
+    EmployeePastTasksOut,
     EmployeePerformanceOut,
     EmployeeProfileOut,
     EmployeeSkillsOut,
@@ -104,8 +113,10 @@ from app.schemas import (
     ExclusionExplanationOut,
     ExclusionOut,
     ExperienceEntryOut,
+    FreeBlockOut,
     LeaveOut,
     LeavesOut,
+    MatchedPastTaskToolOut,
     OutcomeOut,
     ProjectRoleOut,
     RankedCandidateOut,
@@ -120,7 +131,13 @@ from app.schemas import (
     SkillOut,
     SprintOut,
     TaskDetailsOut,
+    TaskProgressHistoryItemOut,
+    TaskProgressHistoryOut,
     TaskSkillsOut,
+    TeamMemberLoadOut,
+    TeamMemberTaskOut,
+    TeamWorkloadItemOut,
+    TeamWorkloadOut,
     ToolAvailabilityOut,
     ToolPerformanceOut,
     WorkloadItemOut,
@@ -538,15 +555,63 @@ class AgentQueryService:
         window = self.current_window or self.window(self.as_of, self.as_of + timedelta(days=7))
         wf, availability = self._workforce(e, window)
         outcomes = self.uow.performance.get_outcomes(self.company.id, [e.id]).get(e.id, [])
+        merged_past = merge_past_tasks(outcomes, profile.completed_tasks)
+        similar = (
+            rank_similar_past_tasks(
+                self.current_requirements,
+                outcomes,
+                profile.completed_tasks,
+                threshold=self.config.performance.similarity_threshold,
+            )
+            if self.current_requirements is not None
+            else []
+        )
         return EmployeeProfileOut(
             employee=_summary(e),
             hire_date=e.hire_date,
             skills=self._skills(profile),
             certifications=[self._credential(c) for c in profile.credentials],
             projects=self._projects(profile),
-            performance=_performance(summarize_performance(e.id, outcomes, self.config.performance)),
+            performance=_performance(
+                summarize_performance(e.id, outcomes, self.config.performance, self.current_requirements)
+            ),
             availability_in_window=_availability(availability),
             current_assignments=len(wf.assignments),
+            completed_tasks=[CompletedTaskToolOut.from_domain(ct) for ct in merged_past[:15]],
+            similar_past_tasks=[MatchedPastTaskToolOut.from_domain(m) for m in similar[:5]],
+        )
+
+    def employee_past_tasks(
+        self,
+        ref: str,
+        *,
+        task_category: TaskCategory | None = None,
+        limit: int = 15,
+    ) -> EmployeePastTasksOut:
+        profile = self.profile(ref)
+        e = profile.employee
+        outcomes = self.uow.performance.get_outcomes(self.company.id, [e.id]).get(e.id, [])
+        merged_past = merge_past_tasks(outcomes, profile.completed_tasks)
+        if task_category is not None:
+            filtered = [ct for ct in merged_past if ct.task_category == task_category]
+        else:
+            filtered = merged_past
+        similar = (
+            rank_similar_past_tasks(
+                self.current_requirements,
+                outcomes,
+                profile.completed_tasks,
+                threshold=self.config.performance.similarity_threshold,
+            )
+            if self.current_requirements is not None
+            else []
+        )
+        return EmployeePastTasksOut(
+            employee_code=e.employee_code,
+            name=e.full_name,
+            total_completed_tasks=len(merged_past),
+            completed_tasks=[CompletedTaskToolOut.from_domain(ct) for ct in filtered[:limit]],
+            similar_to_current_task=[MatchedPastTaskToolOut.from_domain(m) for m in similar[:5]],
         )
 
     def employee_skills(self, ref: str) -> EmployeeSkillsOut:
@@ -699,7 +764,14 @@ class AgentQueryService:
 
     def assignments(self, ref: str, window: ExecutionWindow) -> AssignmentsOut:
         e = self.employee(ref)
-        wf, _ = self._workforce(e, window)
+        wf, avail = self._workforce(e, window)
+        holidays = self.s.workforce.holidays(
+            self.company, window.start.date(), window.end.date() + timedelta(days=1)
+        )
+        snap = SlotScheduler(self.config.workload, self.config.eligibility).build_snapshot(
+            wf, avail, as_of=self.as_of, company=self.company, holidays=holidays
+        )
+        by_assign = {t.assignment_id: t for t in (*snap.active_tasks, *snap.completed_tasks_in_window)}
         return AssignmentsOut(
             employee_code=e.employee_code,
             window_start=window.start,
@@ -715,8 +787,180 @@ class AgentQueryService:
                     remaining_estimated_hours=a.remaining_estimated_hours,
                     active_assignees=a.active_assignee_count,
                     logged_hours=a.logged_hours,
+                    task_status=a.task_status.value if a.task_status else None,
+                    task_priority=a.task_priority.value if a.task_priority else None,
+                    progress_percent=snap_t.progress_percent
+                    if (snap_t := by_assign.get(a.id)) is not None
+                    else a.progress_percent,
+                    deadline=a.deadline,
+                    is_blocked=a.is_blocked,
+                    is_stale=snap_t.is_stale if snap_t is not None else False,
+                    is_at_risk=snap_t.is_at_risk if snap_t is not None else False,
                 )
                 for a in sorted(wf.assignments, key=lambda a: a.task_code)
+            ],
+        )
+
+    @staticmethod
+    def _active_task_out(t: ActiveTaskSummary) -> ActiveTaskToolOut:
+        return ActiveTaskToolOut(
+            task_code=t.task_code,
+            title=t.title,
+            task_status=t.task_status.value,
+            assignment_status=t.assignment_status.value,
+            priority=t.priority.value,
+            progress_percent=t.progress_percent,
+            progress_source=t.progress_source,
+            allocated_hours=t.allocated_hours,
+            logged_hours=t.logged_hours,
+            remaining_hours=t.remaining_hours,
+            deadline=t.deadline,
+            is_blocked=t.is_blocked,
+            is_stale=t.is_stale,
+            is_at_risk=t.is_at_risk,
+        )
+
+    def _default_window(self) -> ExecutionWindow:
+        if self.current_window is not None:
+            return self.current_window
+        resolved, _ = self.s.workforce.resolve_window(self.company, self.as_of, None)
+        return resolved
+
+    def team_workload(self, team: str | None = None, department: str | None = None) -> TeamWorkloadOut:
+        window = self._default_window()
+        summaries, snapshots, avail, profiles = self.s.workforce.team_workloads(
+            self.company,
+            window,
+            self.as_of,
+            team_filter=team,
+            department_filter=department,
+            min_slot_hours=self.config.workload.min_slot_hours,
+            workload_policy=self.config.workload,
+        )
+        items: list[TeamWorkloadItemOut] = []
+        for s in summaries:
+            members: list[TeamMemberLoadOut] = []
+            for eid in sorted(s.member_ids, key=lambda u: profiles[u].employee.employee_code if u in profiles else str(u)):
+                prof = profiles.get(eid)
+                av = avail.get(eid)
+                snap = snapshots.get(eid)
+                if prof is None or av is None:
+                    continue
+                members.append(
+                    TeamMemberLoadOut(
+                        employee_code=prof.employee.employee_code,
+                        name=prof.employee.full_name,
+                        availability_status=av.status.value,
+                        available_capacity_hours=av.available_capacity_hours,
+                        committed_hours=round(av.committed_work_hours + av.other_commitment_hours, 2),
+                        active_wip_count=snap.active_wip_count if snap else 0,
+                        active_tasks=[
+                            TeamMemberTaskOut(
+                                task_code=t.task_code,
+                                title=t.title,
+                                priority=t.priority.value,
+                                progress_percent=t.progress_percent,
+                                remaining_hours=t.remaining_hours,
+                                is_blocked=t.is_blocked,
+                                is_stale=t.is_stale,
+                                is_at_risk=t.is_at_risk,
+                            )
+                            for t in (snap.active_tasks if snap else ())
+                        ],
+                    )
+                )
+            items.append(
+                TeamWorkloadItemOut(
+                    team_id=str(s.team_id) if s.team_id else None,
+                    team_name=s.team_name,
+                    department_name=s.department_name,
+                    member_count=s.member_count,
+                    available_count=s.available_count,
+                    partially_available_count=s.partially_available_count,
+                    busy_count=s.busy_count,
+                    unavailable_count=s.unavailable_count,
+                    utilization=s.utilization,
+                    is_saturated=s.is_saturated,
+                    free_capacity_hours=s.free_capacity_hours,
+                    earliest_free_slot_start=s.earliest_free_slot_start,
+                    active_tasks_count=s.active_tasks_count,
+                    members=members,
+                )
+            )
+        return TeamWorkloadOut(
+            window_start=window.start,
+            window_end=window.end,
+            total_teams=len(items),
+            teams=items,
+        )
+
+    def employee_active_tasks(
+        self, ref: str, *, include_completed_in_window: bool = True
+    ) -> EmployeeActiveTasksOut:
+        profile = self.profile(ref)
+        e = profile.employee
+        window = self._default_window()
+        wf, avail = self._workforce(e, window)
+        holidays = self.s.workforce.holidays(
+            self.company, window.start.date(), window.end.date() + timedelta(days=1)
+        )
+        snap = SlotScheduler(self.config.workload, self.config.eligibility).build_snapshot(
+            wf, avail, as_of=self.as_of, company=self.company, profile=profile, holidays=holidays
+        )
+        return EmployeeActiveTasksOut(
+            employee_code=e.employee_code,
+            name=e.full_name,
+            team=e.team_name,
+            window_start=window.start,
+            window_end=window.end,
+            active_wip_count=snap.active_wip_count,
+            free_slot_hours=snap.free_slot_hours,
+            active_tasks=[self._active_task_out(t) for t in snap.active_tasks],
+            completed_tasks_in_window=[
+                self._active_task_out(t) for t in snap.completed_tasks_in_window
+            ]
+            if include_completed_in_window
+            else [],
+            free_blocks=[
+                FreeBlockOut(
+                    start=b.start,
+                    end=b.end,
+                    local_date=b.local_date,
+                    net_hours=b.net_hours,
+                )
+                for b in snap.free_blocks
+            ],
+        )
+
+    def task_progress_history(
+        self, task_ref: str | None = None, *, limit: int = 10
+    ) -> TaskProgressHistoryOut:
+        ref = task_ref.strip() if task_ref else self.current_task_code
+        if not ref:
+            raise IncompleteDataError("Provide task_id or run inside a task recommendation context")
+        record, entries = self.uow.tasks.get_progress_history(self.company.id, ref, limit=limit)
+        return TaskProgressHistoryOut(
+            task_code=record.task_code,
+            title=record.title,
+            status=record.status.value,
+            progress_percent=record.progress_percent,
+            is_blocked=record.is_blocked,
+            blocker_reason=record.blocker_reason,
+            last_progress_at=record.last_progress_at,
+            history=[
+                TaskProgressHistoryItemOut(
+                    recorded_at=h.recorded_at,
+                    recorded_by=h.recorded_by,
+                    previous_status=h.previous_status,
+                    new_status=h.new_status,
+                    previous_progress_percent=h.previous_progress_percent,
+                    new_progress_percent=h.new_progress_percent,
+                    remaining_estimated_hours=h.remaining_estimated_hours,
+                    logged_hours_delta=h.logged_hours_delta,
+                    is_blocked=h.is_blocked,
+                    note=h.note,
+                )
+                for h in entries
             ],
         )
 
@@ -845,6 +1089,7 @@ class AgentQueryService:
         task_category: TaskCategory | None,
         complexity: TaskComplexity | None,
         limit: int,
+        query: str | None = None,
     ) -> SimilarTasksOut:
         catalog = {s.name.lower(): s for s in self.uow.tasks.get_skill_catalog(self.company.id)}
         unknown = [s for s in skills if s.lower() not in catalog]
@@ -852,10 +1097,12 @@ class AgentQueryService:
             raise InputValidationError(
                 f"Unknown skill(s): {', '.join(unknown)}", details={"unknown": unknown}
             )
-        if not skills and task_category is None:
-            raise InputValidationError("Provide at least one skill or a task_category")
+        clean_query = (query or "").strip()
+        if not skills and task_category is None and not clean_query:
+            raise InputValidationError("Provide at least one skill, a task_category, or a search query")
         probe = TaskRequirements(
-            title="similarity probe",
+            title=clean_query if clean_query else "similarity probe",
+            description=clean_query or None,
             task_category=task_category or TaskCategory.OTHER,
             required_skills=tuple(
                 RequiredSkill(
@@ -874,23 +1121,30 @@ class AgentQueryService:
             priority=TaskPriority.MEDIUM,
         )
         ids = self.uow.employees.list_employee_ids(self.company.id)
-        code_of = {
-            p.employee.id: p.employee.employee_code
-            for p in self.uow.employees.get_profiles(self.company.id, ids).values()
-        }
+        profiles_map = self.uow.employees.get_profiles(self.company.id, ids)
+        code_of = {p.employee.id: p.employee.employee_code for p in profiles_map.values()}
+        outcomes_map = self.uow.performance.get_outcomes(self.company.id, ids)
         by_task: dict[str, list[tuple[str, float | None, float]]] = defaultdict(list)
-        meta: dict[str, tuple[str | None, str | None]] = {}
-        for eid, outcomes in self.uow.performance.get_outcomes(self.company.id, ids).items():
-            for o in outcomes:
-                if complexity is not None and o.complexity != complexity:
+        meta: dict[str, tuple[str, str | None, str | None, list[str]]] = {}
+        for eid, prof in profiles_map.items():
+            merged = merge_past_tasks(outcomes_map.get(eid, []), prof.completed_tasks)
+            for ct in merged:
+                if complexity is not None and ct.complexity != complexity:
                     continue
-                sim = task_similarity(o, probe)
+                if not clean_query:
+                    # Legacy structural similarity when no free-text query is provided.
+                    past_for_sim = ct.model_copy(update={"title": "", "description": None})
+                    sim = task_similarity(past_for_sim, probe)
+                else:
+                    sim = match_past_task(ct, probe).similarity_score
                 if sim <= 0:
                     continue
-                by_task[o.task_code].append((code_of.get(eid, "?"), o.quality_score, sim))
-                meta[o.task_code] = (
-                    o.task_category.value if o.task_category else None,
-                    o.complexity.value if o.complexity else None,
+                by_task[ct.task_code].append((code_of.get(eid, "?"), ct.quality_score, sim))
+                meta[ct.task_code] = (
+                    ct.title,
+                    ct.task_category.value if ct.task_category else None,
+                    ct.complexity.value if ct.complexity else None,
+                    list(ct.required_skills),
                 )
         results = []
         for code, rows in by_task.items():
@@ -898,8 +1152,10 @@ class AgentQueryService:
             results.append(
                 SimilarTaskOut(
                     task_code=code,
-                    task_category=meta[code][0],
-                    complexity=meta[code][1],
+                    title=meta[code][0],
+                    task_category=meta[code][1],
+                    complexity=meta[code][2],
+                    skills=meta[code][3],
                     similarity=round(max(s for _, _, s in rows), 3),
                     completed_by=sorted({c for c, _, _ in rows}),
                     average_quality=round(sum(qualities) / len(qualities), 1) if qualities else None,
@@ -911,6 +1167,7 @@ class AgentQueryService:
                 "skills": [catalog[s.lower()].name for s in skills],
                 "task_category": task_category.value if task_category else None,
                 "complexity": complexity.value if complexity else None,
+                "query": clean_query or None,
                 "status": TaskStatus.DONE.value,
             },
             results=results[:limit],
@@ -1538,12 +1795,33 @@ def get_employee_performance(
     )
 
 
+@tool("get_employee_past_tasks")
+def get_employee_past_tasks(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    task_category: CategoryName | None = None,
+    limit: Annotated[int, Field(ge=1, le=30)] = 15,
+) -> str:
+    """Retrieve the completed past tasks stored on an employee's profile (task code, title, project, skills,
+    quality score, on-time delivery, completion timestamp) along with the top tasks most related/similar to
+    the task currently being researched."""
+    return run_query(
+        runtime,
+        lambda q: q.employee_past_tasks(
+            employee_id,
+            task_category=TaskCategory(task_category) if task_category else None,
+            limit=limit,
+        ),
+    )
+
+
 EMPLOYEE_TOOLS = [
     search_employees,
     get_employee_profile,
     get_employee_skills,
     get_employee_experience,
     get_employee_performance,
+    get_employee_past_tasks,
 ]
 
 # ===========================================================================
@@ -1578,22 +1856,38 @@ def search_similar_tasks(
     skills: Annotated[list[str], Field(description="Skill names of the new task", max_length=10)] = [],  # noqa: B006
     task_category: CategoryName | None = None,
     complexity: Literal["low", "medium", "high", "critical"] | None = None,
+    query: Annotated[
+        str | None,
+        Field(description="Optional task title or topic keywords to match semantically", max_length=300),
+    ] = None,
     limit: Annotated[int, Field(ge=1, le=25)] = 10,
 ) -> str:
-    """Find previously completed, reviewed tasks similar to the given skills/category/complexity, with who
-    completed them and their average reviewed quality."""
+    """Find previously completed tasks across employee profiles similar by skills, category, complexity, or
+    title/description topic keywords, with who completed them and their average reviewed quality."""
     return run_query(
         runtime,
         lambda q: q.similar_tasks(
             skills=list(skills),
             task_category=TaskCategory(task_category) if task_category else None,
             complexity=TaskComplexity(complexity) if complexity else None,
+            query=query,
             limit=limit,
         ),
     )
 
 
-TASK_TOOLS = [get_task_details, get_task_required_skills, search_similar_tasks]
+@tool("get_task_progress_history")
+def get_task_progress_history(
+    runtime: AgentRuntimeArg,
+    task_id: TaskId = None,
+    limit: Annotated[int, Field(ge=1, le=25)] = 10,
+) -> str:
+    """Retrieve a task's current progress percentage, status, blocker flags, and recent progress history
+    events ordered from newest to oldest."""
+    return run_query(runtime, lambda q: q.task_progress_history(task_id, limit=limit))
+
+
+TASK_TOOLS = [get_task_details, get_task_required_skills, search_similar_tasks, get_task_progress_history]
 
 # ===========================================================================
 # Workforce Capacity Tools
@@ -1683,6 +1977,35 @@ def get_employee_availability(
     return run_query(runtime, lambda q: q.availability(employee_id, q.window(window_start, window_end)))
 
 
+@tool("get_team_workload")
+def get_team_workload(
+    runtime: AgentRuntimeArg,
+    team: Annotated[str | None, Field(description="Team name or team UUID; omit for all teams", max_length=120)] = None,
+    department: Annotated[str | None, Field(description="Optional exact department name filter", max_length=120)] = None,
+) -> str:
+    """Retrieve team-level workload summaries, saturation status, earliest free slot, and each member's
+    in-flight tasks with progress percentages without consuming per-employee profile expansion budget."""
+    return run_query(runtime, lambda q: q.team_workload(team=team, department=department))
+
+
+@tool("get_employee_active_tasks")
+def get_employee_active_tasks(
+    employee_id: EmployeeId,
+    runtime: AgentRuntimeArg,
+    include_completed_in_window: Annotated[
+        bool, Field(description="Include tasks completed inside the current execution window")
+    ] = True,
+) -> str:
+    """Retrieve an employee's active and recently completed tasks with progress percentages, priority,
+    at-risk/stale flags, and discrete free shift blocks in the execution window."""
+    return run_query(
+        runtime,
+        lambda q: q.employee_active_tasks(
+            employee_id, include_completed_in_window=include_completed_in_window
+        ),
+    )
+
+
 WORKFORCE_TOOLS = [
     get_employee_attendance,
     get_employee_leave,
@@ -1691,6 +2014,8 @@ WORKFORCE_TOOLS = [
     calculate_employee_workload,
     calculate_employee_capacity,
     get_employee_availability,
+    get_team_workload,
+    get_employee_active_tasks,
 ]
 
 # ===========================================================================

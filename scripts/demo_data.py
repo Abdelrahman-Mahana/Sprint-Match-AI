@@ -50,6 +50,9 @@ SKILLS: list[tuple[str, str, tuple[str, ...]]] = [
     ("API Security", "security", ("owasp",)),
     ("Odoo Development", "backend_framework", ("odoo", "odoo erp", "odoo 17")),
     ("ERP Implementation", "engineering", ("erp", "erp implementation")),
+    ("Odoo OWL", "frontend_framework", ("owl", "owl.js", "odoo frontend")),
+    ("QWeb", "frontend_framework", ("qweb reports", "qweb xml")),
+    ("Odoo Accounting & Inventory", "engineering", ("odoo accounting", "odoo inventory", "erp workflows")),
 ]
 
 
@@ -72,6 +75,12 @@ PROJECTS: list[tuple[str, str, str, str]] = [
     ("CLD", "Cloud Migration", "Migration of on-prem services to Kubernetes on AWS", "EMP-013"),
     ("HRP", "HR Self-Service Portal", "Internal portal for HR processes", "EMP-018"),
     ("AIS", "AI Support Assistant", "LLM-based assistant for customer support agents", "EMP-023"),
+    (
+        "ODOO",
+        "Odoo ERP Core & Custom Modules",
+        "Custom Odoo 17 modules for sales commissions, inventory, and accounting",
+        "EMP-031",
+    ),
 ]
 
 
@@ -130,6 +139,24 @@ TASK_KINDS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
         ("Test Automation", "Playwright"),
         "qa_testing",
         ("Automate {} regression suite", "Add {} e2e tests"),
+    ),
+    "odoo_module": (
+        ("Odoo Development", "Python", "PostgreSQL", "ERP Implementation"),
+        "backend_development",
+        (
+            "Build Odoo {} module",
+            "Customize Odoo {} workflow",
+            "Optimize Odoo {} ORM queries",
+        ),
+    ),
+    "odoo_ui": (
+        ("Odoo Development", "Odoo OWL", "QWeb", "JavaScript"),
+        "frontend_development",
+        (
+            "Build Odoo OWL {} widget",
+            "Design QWeb {} PDF report",
+            "Customize Odoo {} portal view",
+        ),
     ),
 }
 
@@ -454,6 +481,146 @@ SCENARIO_EMPLOYEES: list[EmpSpec] = [
         projects=("CLD",),
         flags=frozenset({"leave_window"}),
     ),
+    EmpSpec(
+        "EMP-031",
+        "Rami El-Shazly",
+        "Senior Odoo Technical Lead",
+        "Odoo Implementation",
+        "Odoo ERP Implementation",
+        8,
+        46,
+        (
+            ("Odoo Development", 94, V, 2),
+            ("Python", 90, V, 2),
+            ("PostgreSQL", 78, V, 3),
+            ("ERP Implementation", 92, V, 2),
+            ("Odoo Accounting & Inventory", 90, V, 2),
+            ("QWeb", 85, V, 3),
+            ("Docker", 68, SD, 8),
+        ),
+        history=hist(
+            "odoo_module",
+            "ODOO",
+            [93, 95, 91, 94, 92, 96],
+            ["high", "critical", "high", "medium", "high", "high"],
+        ),
+        experiences=(
+            Exp(
+                "Regional ERP Partner (fictional)",
+                "Senior Odoo Technical Consultant",
+                4,
+                ("Odoo Development", "Python", "ERP Implementation"),
+                46,
+            ),
+        ),
+        credentials=(
+            ("Odoo 17 Functional & Technical Certification", "Odoo S.A.", "CERTIFICATION", "Odoo Development"),
+        ),
+        projects=("ODOO",),
+    ),
+    EmpSpec(
+        "EMP-032",
+        "Tamer Hegazy",
+        "Odoo Backend Developer",
+        "Odoo Implementation",
+        "Odoo ERP Implementation",
+        5,
+        32,
+        (
+            ("Odoo Development", 88, V, 3),
+            ("Python", 86, V, 3),
+            ("PostgreSQL", 76, V, 4),
+            ("ERP Implementation", 84, V, 3),
+            ("Odoo Accounting & Inventory", 82, V, 4),
+            ("QWeb", 78, V, 4),
+            ("CI/CD", 60, SD, 9),
+        ),
+        history=hist(
+            "odoo_module",
+            "ODOO",
+            [88, 90, 86, 89, 91],
+            ["medium", "high", "medium", "high", "high"],
+        ),
+        experiences=(
+            Exp(
+                "Retail ERP Integrator (fictional)",
+                "Odoo Python Developer",
+                2.5,
+                ("Odoo Development", "Python", "PostgreSQL"),
+                32,
+            ),
+        ),
+        projects=("ODOO",),
+    ),
+    EmpSpec(
+        "EMP-033",
+        "Mona El-Gamal",
+        "Odoo Frontend & OWL Developer",
+        "Odoo Implementation",
+        "Odoo ERP Implementation",
+        4,
+        26,
+        (
+            ("Odoo Development", 82, V, 3),
+            ("Odoo OWL", 88, V, 2),
+            ("QWeb", 90, V, 2),
+            ("JavaScript", 84, V, 3),
+            ("Python", 74, V, 5),
+            ("ERP Implementation", 76, V, 4),
+        ),
+        history=hist(
+            "odoo_ui",
+            "ODOO",
+            [87, 89, 85, 88, 90],
+            ["medium", "high", "medium", "medium", "high"],
+        ),
+        experiences=(
+            Exp(
+                "Digital Commerce ERP (fictional)",
+                "Odoo Web & QWeb Developer",
+                2,
+                ("Odoo Development", "Odoo OWL", "JavaScript"),
+                26,
+            ),
+        ),
+        projects=("ODOO",),
+    ),
+    EmpSpec(
+        "EMP-034",
+        "Hazem Nassar",
+        "Odoo ERP Functional & Integration Consultant",
+        "Odoo Implementation",
+        "Odoo ERP Implementation",
+        6,
+        38,
+        (
+            ("ERP Implementation", 90, V, 2),
+            ("Odoo Accounting & Inventory", 92, V, 2),
+            ("Odoo Development", 78, V, 4),
+            ("Python", 75, V, 5),
+            ("PostgreSQL", 72, V, 5),
+            ("QWeb", 80, V, 4),
+        ),
+        history=hist(
+            "odoo_module",
+            "ODOO",
+            [85, 88, 84, 87],
+            ["medium", "high", "medium", "medium"],
+        ),
+        experiences=(
+            Exp(
+                "Manufacturing ERP Solutions (fictional)",
+                "ERP Functional Consultant",
+                3,
+                ("ERP Implementation", "Odoo Accounting & Inventory"),
+                38,
+            ),
+        ),
+        credentials=(
+            ("Odoo 17 Accounting Specialist", "Odoo S.A.", "CERTIFICATION", "ERP Implementation"),
+        ),
+        projects=("ODOO",),
+    ),
 ]
 
 
@@ -699,6 +866,10 @@ SCENARIO_ACTIVE: dict[str, list[tuple[str, str, float, int, int]]] = {
     "EMP-008": [("PAY", "backend_api", 2, 0, 1)],
     "EMP-009": [("HRP", "django", 6, -2, 2)],
     "EMP-010": [("MOB", "mobile", 10, -3, 4)],
+    "EMP-031": [("ODOO", "odoo_module", 22, -3, 3), ("ODOO", "odoo_module", 10, 1, 4)],
+    "EMP-032": [("ODOO", "odoo_module", 2, -2, 0)],
+    "EMP-033": [("ODOO", "odoo_ui", 16, -2, 3)],
+    "EMP-034": [("ODOO", "odoo_module", 17, -1, 3)],
 }
 
 
@@ -840,6 +1011,38 @@ SCENARIO_TASKS: list[ScenarioTask] = [
         ("PCAP - Python Associate",),
     ),
     ScenarioTask(
+        "TASK-SCN-09",
+        "MOB",
+        "Fix biometric checkout crash on merchant Flutter app",
+        "Resolve biometric authentication crash during merchant checkout on iOS and Android Flutter builds.",
+        (("Flutter", 70, True),),
+        "high",
+        "high",
+        8,
+        1,
+        3,
+        "mobile_development",
+    ),
+    ScenarioTask(
+        "TASK-SCN-10",
+        "ODOO",
+        "Build Odoo 17 e-invoicing and sales commission workflow",
+        "Develop a custom Odoo 17 module for tiered sales commission calculation, automated e-invoicing "
+        "journal entries, PostgreSQL query optimization, and QWeb PDF statements.",
+        (
+            ("Odoo Development", 75, True),
+            ("Python", 70, True),
+            ("ERP Implementation", 70, False),
+            ("PostgreSQL", 65, False),
+        ),
+        "high",
+        "high",
+        10,
+        1,
+        3,
+        "backend_development",
+    ),
+    ScenarioTask(
         "TASK-BL-01",
         "PAY",
         "Add Playwright smoke tests for checkout",
@@ -938,7 +1141,9 @@ TABLE_ORDER = [
     "attendance_records",
     "leave_records",
     "task_assignments",
+    "task_schedule_slots",
     "timesheet_entries",
+    "task_progress_history",
     "employee_commitments",
     "task_outcomes",
     "task_dependencies",
@@ -1170,6 +1375,12 @@ class DemoDataGenerator:
         skills: tuple[tuple[str, int, bool], ...] | None = None,
         category: str | None = None,
         certifications: tuple[str, ...] = (),
+        progress_percent: int = 0,
+        started_at: datetime | None = None,
+        completed_at: datetime | None = None,
+        last_progress_at: datetime | None = None,
+        is_blocked: bool = False,
+        blocker_reason: str | None = None,
     ) -> uuid.UUID:
         tid = self.uid("task", code)
         if kind is not None:
@@ -1198,6 +1409,12 @@ class DemoDataGenerator:
             restricted_to_team_id=None,
             requires_project_membership=False,
             required_certifications=list(certifications),
+            progress_percent=progress_percent,
+            started_at=started_at,
+            completed_at=completed_at,
+            last_progress_at=last_progress_at,
+            is_blocked=is_blocked,
+            blocker_reason=blocker_reason,
         )
         for name, level, mandatory in skills or ():
             self.add(
@@ -1284,11 +1501,16 @@ class DemoDataGenerator:
     def _history(self, company_id: uuid.UUID, spec: EmpSpec) -> None:
         outcomes = spec.history or (self._filler_history(spec) if spec.kinds else ())
         r = self.rng("history-dates", spec.code)
+        project_names = {p[0]: p[1] for p in PROJECTS}
         n = len(outcomes)
         for i, o in enumerate(outcomes):
             code = self.next_code(f"H-{o.project}")
-            _, _, titles = TASK_KINDS[o.kind]
+            kind_skills, kind_cat, titles = TASK_KINDS[o.kind]
             title = r.choice(titles).format(r.choice(SUBJECTS))
+            desc = (
+                f"{title} for {project_names.get(o.project, o.project)} "
+                f"({kind_cat.replace('_', ' ')}) using {', '.join(kind_skills)}."
+            )
             est = float(r.choice([6, 8, 10, 12, 16, 20]))
             finish_day = self.d0 - timedelta(days=16 + (n - 1 - i) * 11 + r.randint(0, 3))
             duration = r.randint(3, 6)
@@ -1296,20 +1518,27 @@ class DemoDataGenerator:
             deadline_day = finish_day + timedelta(days=1) if o.on_time else finish_day - timedelta(days=2)
             start_day = deadline_day - timedelta(days=duration)
             past_sprint = self.d0 - timedelta(days=28) <= finish_day <= self.d0 - timedelta(days=15)
+            started_dt = self.at(start_day, 9)
+            completed_dt = self.at(finish_day, 17)
             tid = self._task(
                 company_id,
                 code=code,
                 project=o.project,
                 kind=o.kind,
                 title=title,
+                description=desc,
                 status="DONE",
                 complexity=o.complexity,
                 priority=r.choice(["low", "medium", "high"]),
                 est=est,
                 remaining=0,
-                start=self.at(start_day, 9),
+                start=started_dt,
                 deadline=self.at(deadline_day, 17),
                 sprint=1 if past_sprint else None,
+                progress_percent=100,
+                started_at=started_dt,
+                completed_at=completed_dt,
+                last_progress_at=completed_dt,
             )
             self.add(
                 "task_assignments",
@@ -1317,11 +1546,15 @@ class DemoDataGenerator:
                 task_id=tid,
                 employee_id=self.emp_ids[spec.code],
                 assignment_status="COMPLETED",
-                planned_start=self.at(start_day, 9),
+                planned_start=started_dt,
                 planned_end=self.at(deadline_day, 17),
                 allocated_hours=est,
                 remaining_estimated_hours=0,
                 assigned_at=self.at(start_day, 8),
+                progress_percent=100,
+                started_at=started_dt,
+                completed_at=completed_dt,
+                last_progress_at=completed_dt,
             )
             actual = round(est * r.uniform(0.85, 1.25) * 2) / 2
             self._timesheets(tid, spec.code, start_day, finish_day, actual, f"{code}:{spec.code}")
@@ -1362,6 +1595,11 @@ class DemoDataGenerator:
         start_day, end_day = self.wd(s), self.wd(e)
         logged = float(r.randint(2, 10)) if s < 0 else 0.0
         allocated = remaining + logged
+        pct = min(99, max(0, round((logged / allocated) * 100))) if allocated > 0 else 0
+        started_dt = self.at(start_day, 9) if s <= 0 else None
+        last_prog_dt = (
+            self.at(self.wd(-1), 16) if s < 0 else (self.at(start_day, 9) if s == 0 else None)
+        )
         _, _, titles = TASK_KINDS[kind]
         tid = self._task(
             company_id,
@@ -1377,10 +1615,14 @@ class DemoDataGenerator:
             start=self.at(start_day, 9),
             deadline=self.at(end_day, 17),
             sprint=2,
+            progress_percent=pct,
+            started_at=started_dt,
+            last_progress_at=last_prog_dt,
         )
+        assign_id = self.uid("assign", code, emp)
         self.add(
             "task_assignments",
-            id=self.uid("assign", code, emp),
+            id=assign_id,
             task_id=tid,
             employee_id=self.emp_ids[emp],
             assignment_status="ACTIVE",
@@ -1389,7 +1631,30 @@ class DemoDataGenerator:
             allocated_hours=allocated,
             remaining_estimated_hours=remaining,
             assigned_at=self.at(start_day, 8),
+            progress_percent=pct,
+            started_at=started_dt,
+            completed_at=None,
+            last_progress_at=last_prog_dt,
         )
+        if s <= 0:
+            self.add(
+                "task_progress_history",
+                id=self.uid("tph", code, emp, 0),
+                company_id=company_id,
+                task_id=tid,
+                assignment_id=assign_id,
+                employee_id=self.emp_ids[emp],
+                recorded_by=emp,
+                previous_status="TODO",
+                new_status="IN_PROGRESS",
+                previous_progress_percent=0,
+                new_progress_percent=pct,
+                remaining_estimated_hours=remaining,
+                logged_hours_delta=logged,
+                is_blocked=False,
+                note="Initial sprint progress checkpoint",
+                recorded_at=last_prog_dt or self.at(start_day, 9),
+            )
         if logged:
             self._timesheets(tid, emp, start_day, self.wd(-1), logged, f"{code}:{emp}")
         self.member(emp, project)
@@ -1437,6 +1702,9 @@ class DemoDataGenerator:
             start=self.at(start, 9),
             deadline=self.at(end, 17),
             sprint=2,
+            progress_percent=25,
+            started_at=self.at(start, 9),
+            last_progress_at=self.at(self.wd(-1), 16),
         )
         for emp in ("EMP-014", "EMP-015"):
             self.add(
@@ -1450,6 +1718,10 @@ class DemoDataGenerator:
                 allocated_hours=None,
                 remaining_estimated_hours=None,
                 assigned_at=self.at(start, 8),
+                progress_percent=None,
+                started_at=self.at(start, 9),
+                completed_at=None,
+                last_progress_at=None,
             )
             self._timesheets(tid, emp, start, self.wd(-1), 5, f"{code}:{emp}")
         # Remaining effort unknown, but allocation known: estimated as allocated - logged (ESTIMATED).
@@ -1469,6 +1741,9 @@ class DemoDataGenerator:
             start=self.at(start, 9),
             deadline=self.at(end, 17),
             sprint=2,
+            progress_percent=0,
+            started_at=self.at(start, 9),
+            last_progress_at=None,
         )
         self.add(
             "task_assignments",
@@ -1481,6 +1756,10 @@ class DemoDataGenerator:
             allocated_hours=16,
             remaining_estimated_hours=None,
             assigned_at=self.at(start, 8),
+            progress_percent=None,
+            started_at=self.at(start, 9),
+            completed_at=None,
+            last_progress_at=None,
         )
         self._timesheets(tid, "EMP-016", start, self.wd(-1), 6, f"{code}:EMP-016")
 
@@ -1898,6 +2177,12 @@ class DemoDataGenerator:
             restricted_to_team_id=None,
             requires_project_membership=False,
             required_certifications=[],
+            progress_percent=0,
+            started_at=None,
+            completed_at=None,
+            last_progress_at=None,
+            is_blocked=False,
+            blocker_reason=None,
         )
         for skill in ("Python", "FastAPI"):
             self.add(

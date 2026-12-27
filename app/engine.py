@@ -8,28 +8,39 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
-from app.analyzer import ANALYZER_VERSION, TaskAnalyzer, explanation_messages
+from app.analyzer import (
+    ANALYZER_VERSION,
+    TaskAnalyzer,
+    explanation_messages,
+    hinted_skill_names,
+    normalize,
+    task_text_similarity,
+    text_mentions,
+)
 from app.core import InputValidationError, NotFoundError, Settings
 from app.discovery import SchemaMapping
 from app.domain import (
-    ALGORITHM_VERSION,
+    ActiveTaskSummary,
     Assignment,
+    AssignmentStatus,
     AttendanceStatus,
     AvailabilityPolicy,
     AvailabilityResult,
     AvailabilityStatus,
     CandidateEvaluation,
     Company,
+    CompletedTaskRecord,
     ConfidenceLevel,
     Criterion,
     CriterionScore,
     DataQuality,
+    DeferralSuggestion,
     DomainModel,
     EligibilityPolicy,
     EligibilityResult,
@@ -39,17 +50,21 @@ from app.domain import (
     EmployeeProfile,
     EmployeeSkill,
     EmployeeWorkforceData,
+    EmployeeWorkloadSnapshot,
     EmploymentStatus,
     EngineResult,
     ExclusionDetail,
     ExclusionReason,
     ExecutionWindow,
     LeaveStatus,
+    MatchedPastTask,
     NewTask,
     Page,
     PerformancePolicy,
     PerformanceSummary,
     PresenceStatus,
+    ProposedSchedule,
+    ProposedSlot,
     RecommendationStatus,
     RemainingEffortBasis,
     RequiredSkill,
@@ -66,14 +81,18 @@ from app.domain import (
     TaskComplexity,
     TaskInput,
     TaskOutcomeRecord,
+    TaskPriority,
     TaskRecord,
     TaskRequirements,
     TaskStatus,
+    TeamLoadSummary,
+    TimeSlot,
     UnitOfWork,
     UnitOfWorkFactory,
     WindowPreset,
     WorkloadCertainty,
     WorkloadItem,
+    WorkloadPolicy,
 )
 from app.llm import LLMError, LLMProvider
 from app.schemas import ExecutionWindowRequest
@@ -116,19 +135,196 @@ def assess_skill(skill: EmployeeSkill, as_of: datetime, policy: SkillPolicy) -> 
 # Performance Metrics & Bayesian Shrinkage
 # ===========================================================================
 
-def task_similarity(outcome: TaskOutcomeRecord, requirements: TaskRequirements) -> float:
-    """0..1: weighted share of the new task's required skills that the past task also required (80%),
-    plus category match (20%)."""
-    reqs = [s for s in requirements.required_skills if s.skill_id is not None]
-    category_match = (
-        1.0 if outcome.task_category and outcome.task_category == requirements.task_category else 0.0
+def match_past_task(
+    past_task: CompletedTaskRecord | TaskOutcomeRecord,
+    requirements: TaskRequirements,
+) -> MatchedPastTask:
+    """Multi-signal relatedness between a candidate's past task and a new task's requirements.
+
+    Combines explicit & text-inferred skill overlap, category match, and bilingual title/description
+    semantic topic overlap while staying strictly backward-compatible with legacy structural scores
+    whenever ``base_structural == 1.0`` or ``past_task.title == ""``.
+    """
+    past_skill_ids = set(past_task.required_skill_ids)
+    raw_names = (
+        past_task.required_skills
+        if isinstance(past_task, CompletedTaskRecord)
+        else past_task.required_skill_names
     )
-    if not reqs:
-        return category_match
-    past = set(outcome.required_skill_ids)
-    total = sum(s.weight for s in reqs)
-    shared = sum(s.weight for s in reqs if s.skill_id in past)
-    return round(0.8 * (shared / total) + 0.2 * category_match, 4)
+    past_skill_names_norm = {normalize(n) for n in raw_names if n}
+    past_title = past_task.title or ""
+    past_desc = past_task.description
+    past_corpus = "\n".join(p for p in (past_title, past_desc or "") if p)
+    hinted_in_past = {normalize(n) for n in hinted_skill_names(past_corpus)} if past_corpus else set()
+
+    all_reqs = list(requirements.required_skills)
+    id_reqs = [s for s in all_reqs if s.skill_id is not None]
+    category_match = (
+        1.0
+        if past_task.task_category is not None
+        and past_task.task_category == requirements.task_category
+        else 0.0
+    )
+
+    if not id_reqs:
+        explicit_skill_overlap = 0.0
+        base_structural = category_match
+    else:
+        id_total = sum(s.weight for s in id_reqs)
+        id_shared = sum(s.weight for s in id_reqs if s.skill_id in past_skill_ids)
+        explicit_skill_overlap = (id_shared / id_total) if id_total > 0 else 0.0
+        base_structural = round(0.8 * explicit_skill_overlap + 0.2 * category_match, 4)
+
+    matched_skills: list[str] = []
+    seen_skills: set[str] = set()
+    effective_weighted = 0.0
+    total_weight = sum(s.weight for s in all_reqs)
+
+    for req_s in all_reqs:
+        req_norm = normalize(req_s.skill_name)
+        exact_hit = (req_s.skill_id is not None and req_s.skill_id in past_skill_ids) or (
+            bool(req_norm) and req_norm in past_skill_names_norm
+        )
+        if exact_hit:
+            effective_weighted += req_s.weight
+            if req_s.skill_name not in seen_skills:
+                matched_skills.append(req_s.skill_name)
+                seen_skills.add(req_s.skill_name)
+            continue
+        if past_corpus and (req_norm in hinted_in_past or text_mentions(req_s.skill_name, past_corpus)):
+            effective_weighted += 0.85 * req_s.weight
+            if req_s.skill_name not in seen_skills:
+                matched_skills.append(req_s.skill_name)
+                seen_skills.add(req_s.skill_name)
+
+    effective_skill_overlap = (effective_weighted / total_weight) if total_weight > 0 else 0.0
+
+    has_past_text = bool(past_title.strip() or (past_desc or "").strip())
+    if has_past_text:
+        text_sim, shared_kw = task_text_similarity(
+            requirements.title,
+            requirements.description,
+            past_title,
+            past_desc,
+        )
+        if all_reqs:
+            semantic_blend = (
+                0.50 * effective_skill_overlap + 0.15 * category_match + 0.35 * text_sim
+            )
+        else:
+            semantic_blend = 0.35 * category_match + 0.65 * text_sim
+        similarity = min(
+            1.0,
+            round(
+                max(base_structural, semantic_blend) + 0.15 * text_sim * (1.0 - base_structural),
+                4,
+            ),
+        )
+    else:
+        text_sim, shared_kw = 0.0, ()
+        similarity = round(base_structural, 4)
+
+    reasons: list[str] = []
+    if matched_skills or explicit_skill_overlap > 0:
+        reasons.append("skills")
+    if category_match > 0:
+        reasons.append("category")
+    if text_sim > 0 and shared_kw:
+        reasons.append("title_semantics")
+
+    completed_at = (
+        past_task.completed_at
+        if past_task.completed_at is not None
+        else (past_task.reviewed_at if isinstance(past_task, TaskOutcomeRecord) else None)
+    )
+    return MatchedPastTask(
+        task_id=past_task.task_id,
+        task_code=past_task.task_code,
+        title=past_title or past_task.task_code,
+        project_name=past_task.project_name,
+        task_category=past_task.task_category,
+        complexity=past_task.complexity,
+        similarity_score=similarity,
+        matched_skills=tuple(matched_skills),
+        shared_keywords=shared_kw,
+        match_reasons=tuple(reasons),
+        quality_score=past_task.quality_score,
+        on_time=past_task.on_time,
+        completed_at=completed_at,
+    )
+
+
+def merge_past_tasks(
+    outcomes: Sequence[TaskOutcomeRecord],
+    completed_tasks: Sequence[CompletedTaskRecord] = (),
+) -> list[CompletedTaskRecord]:
+    """Combine ``outcomes`` and ``profile.completed_tasks``, deduplicating profile-only records by ``task_id``."""
+    out: list[CompletedTaskRecord] = []
+    profile_by_id = {ct.task_id: ct for ct in completed_tasks}
+    outcome_task_ids: set[UUID] = set()
+
+    for o in outcomes:
+        outcome_task_ids.add(o.task_id)
+        prof_ct = profile_by_id.get(o.task_id)
+        out.append(
+            CompletedTaskRecord(
+                task_id=o.task_id,
+                task_code=o.task_code,
+                title=(prof_ct.title if prof_ct and prof_ct.title else o.title),
+                description=(prof_ct.description if prof_ct and prof_ct.description else o.description),
+                project_id=o.project_id or (prof_ct.project_id if prof_ct else None),
+                project_name=o.project_name or (prof_ct.project_name if prof_ct else None),
+                task_category=o.task_category or (prof_ct.task_category if prof_ct else None),
+                complexity=o.complexity or (prof_ct.complexity if prof_ct else None),
+                estimated_hours=prof_ct.estimated_hours if prof_ct else None,
+                required_skill_ids=o.required_skill_ids or (prof_ct.required_skill_ids if prof_ct else ()),
+                required_skills=o.required_skill_names or (prof_ct.required_skills if prof_ct else ()),
+                completed_at=(
+                    (prof_ct.completed_at if prof_ct else None) or o.completed_at or o.reviewed_at
+                ),
+                quality_score=o.quality_score
+                if o.quality_score is not None
+                else (prof_ct.quality_score if prof_ct else None),
+                accepted=o.accepted if o.accepted is not None else (prof_ct.accepted if prof_ct else True),
+                rework_count=o.rework_count
+                if o.rework_count
+                else (prof_ct.rework_count if prof_ct else 0),
+                on_time=o.on_time if o.on_time is not None else (prof_ct.on_time if prof_ct else None),
+            )
+        )
+
+    for ct in completed_tasks:
+        if ct.task_id not in outcome_task_ids:
+            out.append(ct)
+    return out
+
+
+def rank_similar_past_tasks(
+    requirements: TaskRequirements,
+    outcomes: Sequence[TaskOutcomeRecord],
+    completed_tasks: Sequence[CompletedTaskRecord] = (),
+    *,
+    threshold: float = 0.5,
+) -> list[MatchedPastTask]:
+    """Match and sort all related past tasks at or above ``threshold``."""
+    merged = merge_past_tasks(outcomes, completed_tasks)
+    matches = [match_past_task(item, requirements) for item in merged]
+    qualified = [m for m in matches if m.similarity_score >= threshold]
+    qualified.sort(
+        key=lambda m: (
+            -m.similarity_score,
+            -(m.quality_score if m.quality_score is not None else -1.0),
+            m.task_code,
+        )
+    )
+    return qualified
+
+
+def task_similarity(
+    outcome: TaskOutcomeRecord | CompletedTaskRecord, requirements: TaskRequirements
+) -> float:
+    """0..1 multi-signal relatedness score between a past task and ``requirements``."""
+    return match_past_task(outcome, requirements).similarity_score
 
 
 def outcome_quality(outcome: TaskOutcomeRecord, policy: PerformancePolicy) -> float | None:
@@ -271,6 +467,62 @@ def merge_intervals(intervals: Iterable[Interval]) -> list[Interval]:
     return merged
 
 
+def subtract_intervals(blocks: Sequence[WorkBlock], busy: Iterable[Interval]) -> list[WorkBlock]:
+    """Subtract UTC intervals (approved leaves, occupied slots) from concrete WorkBlocks."""
+    if not blocks:
+        return []
+    merged = merge_intervals(busy)
+    if not merged:
+        return list(blocks)
+    out: list[WorkBlock] = []
+    for block in blocks:
+        segments: list[Interval] = [(block.start, block.end)]
+        for bs, be in merged:
+            if be <= block.start or bs >= block.end:
+                continue
+            next_segments: list[Interval] = []
+            for s, e in segments:
+                if be <= s or bs >= e:
+                    next_segments.append((s, e))
+                else:
+                    if bs > s:
+                        next_segments.append((s, bs))
+                    if be < e:
+                        next_segments.append((be, e))
+            segments = next_segments
+            if not segments:
+                break
+        for s, e in segments:
+            if hours_between(s, e) * block.net_factor > 1e-6:
+                out.append(WorkBlock(s, e, block.net_factor, block.local_date, block.holiday))
+    return out
+
+
+def working_days_between(
+    earlier: datetime,
+    later: datetime,
+    working_weekdays: Iterable[int],
+    holidays: set[date] | frozenset[date] = frozenset(),
+    timezone: str = "UTC",
+) -> int:
+    """Count scheduled working days strictly after ``earlier``'s local date up to ``later``'s local date."""
+    tz = ZoneInfo(timezone)
+    d_start = earlier.astimezone(tz).date()
+    d_end = later.astimezone(tz).date()
+    if d_end <= d_start:
+        return 0
+    weekdays = set(working_weekdays)
+    if not weekdays:
+        return 0
+    count = 0
+    day = d_start + timedelta(days=1)
+    while day <= d_end:
+        if is_working_day(day, weekdays, holidays):
+            count += 1
+        day += timedelta(days=1)
+    return count
+
+
 def overlap_fraction(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> float:
     total = hours_between(start, end)
     if total <= 0:
@@ -371,33 +623,412 @@ def _r(value: float) -> float:
     return round(value + 0.0, 2)
 
 
-def resolve_remaining_effort(a: Assignment) -> tuple[float | None, RemainingEffortBasis, WorkloadCertainty]:
-    """Documented precedence for the remaining effort of one employee-level assignment."""
+def is_stale(
+    a: Assignment,
+    *,
+    as_of: datetime,
+    working_weekdays: Iterable[int] = (0, 1, 2, 3, 4),
+    holidays: set[date] | frozenset[date] = frozenset(),
+    stale_working_days: int = 3,
+    timezone: str = "UTC",
+) -> bool:
+    """True when an active assignment has had no progress or timesheet activity for ``stale_working_days``."""
+    if not a.assignment_status.consumes_capacity or a.task_status in (
+        TaskStatus.DONE,
+        TaskStatus.CANCELLED,
+    ):
+        return False
+    if a.progress_percent == 100 or a.task_progress_percent == 100:
+        return False
+    if (
+        a.planned_start is not None
+        and a.planned_start > as_of
+        and a.started_at is None
+        and a.last_progress_at is None
+        and a.logged_hours <= 0
+    ):
+        return False
+    activity_points = [
+        ts
+        for ts in (a.last_progress_at, a.latest_timesheet_at, a.started_at, a.assigned_at)
+        if ts is not None
+    ]
+    if not activity_points:
+        return False
+    last_activity = max(activity_points, key=lambda dt: dt.astimezone(UTC))
+    return (
+        working_days_between(last_activity, as_of, working_weekdays, holidays, timezone)
+        >= stale_working_days
+    )
+
+
+def is_at_risk(
+    a: Assignment,
+    remaining_hours: float | None,
+    *,
+    as_of: datetime,
+    effective_hours_fn: HoursFn | None = None,
+) -> tuple[bool, float]:
+    """Return ``(at_risk, risk_deficit_hours)`` for an active assignment relative to its due timestamp."""
+    if not a.assignment_status.consumes_capacity or a.task_status in (
+        TaskStatus.DONE,
+        TaskStatus.CANCELLED,
+    ):
+        return False, 0.0
+    rem = max(0.0, remaining_hours or 0.0)
+    if rem <= _EPS and not a.is_blocked:
+        return False, 0.0
+    due_candidates = [dt for dt in (a.deadline, a.planned_end) if dt is not None]
+    due_at = min(due_candidates, key=lambda dt: dt.astimezone(UTC)) if due_candidates else None
+    deficit = 0.0
+    overdue = False
+    if due_at is not None:
+        if due_at <= as_of:
+            overdue = True
+            deficit = _r(rem)
+        elif effective_hours_fn is not None:
+            avail_to_due = max(0.0, effective_hours_fn(as_of, due_at))
+            deficit = _r(max(0.0, rem - avail_to_due))
+    return bool(a.is_blocked or overdue or deficit > _EPS), deficit
+
+
+@dataclass(frozen=True, slots=True)
+class RemainingEffortResolution:
+    remaining_hours: float | None
+    basis: RemainingEffortBasis
+    certainty: WorkloadCertainty
+    progress_percent: int
+    progress_source: Literal["EXPLICIT", "INFERRED"]
+    warnings: tuple[str, ...] = ()
+
+
+def resolve_remaining_effort_details(
+    a: Assignment,
+    *,
+    as_of: datetime | None = None,
+    working_weekdays: Iterable[int] = (0, 1, 2, 3, 4),
+    holidays: set[date] | frozenset[date] = frozenset(),
+    stale_working_days: int = 3,
+    timezone: str = "UTC",
+) -> RemainingEffortResolution:
+    """Full remaining-effort & progress resolution with completion short-circuit and divergence checks."""
+    if (
+        a.task_status in (TaskStatus.DONE, TaskStatus.CANCELLED)
+        or a.assignment_status in (AssignmentStatus.COMPLETED, AssignmentStatus.CANCELLED)
+        or a.progress_percent == 100
+        or a.task_progress_percent == 100
+    ):
+        return RemainingEffortResolution(
+            0.0,
+            RemainingEffortBasis.TASK_COMPLETED,
+            WorkloadCertainty.CERTAIN,
+            100,
+            "EXPLICIT",
+        )
+
+    explicit_pct: int | None = None
+    if a.progress_percent is not None:
+        explicit_pct = a.progress_percent
+    elif (
+        a.active_assignee_count == 1
+        and a.task_progress_percent is not None
+        and (a.task_progress_percent > 0 or a.last_progress_at is not None)
+    ):
+        explicit_pct = a.task_progress_percent
+
+    base_hours: float | None = None
+    if a.allocated_hours is not None and a.allocated_hours > 0:
+        base_hours = a.allocated_hours
+    elif a.active_assignee_count == 1 and a.task_estimated_hours is not None and a.task_estimated_hours > 0:
+        base_hours = a.task_estimated_hours
+
     if a.remaining_estimated_hours is not None:
-        return (
-            a.remaining_estimated_hours,
+        rem = a.remaining_estimated_hours
+        warns: list[str] = []
+        if explicit_pct is not None and base_hours is not None:
+            e_pct = max(0.0, base_hours * (1.0 - explicit_pct / 100.0))
+            if abs(rem - e_pct) > max(2.0, 0.25 * base_hours):
+                warns.append(f"PROGRESS_ESTIMATE_DIVERGENCE:{a.task_code}")
+                if a.last_progress_at is not None and (
+                    a.assigned_at is None or a.last_progress_at > a.assigned_at
+                ):
+                    rem = e_pct
+                else:
+                    rem = max(rem, e_pct)
+            pct_val = explicit_pct
+            pct_src: Literal["EXPLICIT", "INFERRED"] = "EXPLICIT"
+        elif explicit_pct is not None:
+            pct_val = explicit_pct
+            pct_src = "EXPLICIT"
+        else:
+            pct_val = (
+                min(99, max(0, round((1.0 - min(rem / base_hours, 1.0)) * 100)))
+                if base_hours is not None
+                else 0
+            )
+            pct_src = "INFERRED"
+        return RemainingEffortResolution(
+            rem,
             RemainingEffortBasis.ASSIGNMENT_REMAINING_ESTIMATE,
             WorkloadCertainty.CERTAIN,
+            pct_val,
+            pct_src,
+            tuple(warns),
         )
+
     if a.active_assignee_count == 1 and a.task_remaining_estimated_hours is not None:
-        return (
-            a.task_remaining_estimated_hours,
+        rem = a.task_remaining_estimated_hours
+        warns = []
+        if explicit_pct is not None and base_hours is not None:
+            e_pct = max(0.0, base_hours * (1.0 - explicit_pct / 100.0))
+            if abs(rem - e_pct) > max(2.0, 0.25 * base_hours):
+                warns.append(f"PROGRESS_ESTIMATE_DIVERGENCE:{a.task_code}")
+                if a.last_progress_at is not None and (
+                    a.assigned_at is None or a.last_progress_at > a.assigned_at
+                ):
+                    rem = e_pct
+                else:
+                    rem = max(rem, e_pct)
+        pct_val = (
+            explicit_pct
+            if explicit_pct is not None
+            else (
+                min(99, max(0, round((1.0 - min(rem / base_hours, 1.0)) * 100)))
+                if base_hours is not None
+                else 0
+            )
+        )
+        pct_src = "EXPLICIT" if explicit_pct is not None else "INFERRED"
+        return RemainingEffortResolution(
+            rem,
             RemainingEffortBasis.TASK_REMAINING_SOLE_ASSIGNEE,
             WorkloadCertainty.CERTAIN,
+            pct_val,
+            pct_src,
+            tuple(warns),
         )
+
+    if explicit_pct is not None and base_hours is not None:
+        rem = max(0.0, base_hours * (1.0 - explicit_pct / 100.0))
+        stale_flag = (
+            is_stale(
+                a,
+                as_of=as_of,
+                working_weekdays=working_weekdays,
+                holidays=holidays,
+                stale_working_days=stale_working_days,
+                timezone=timezone,
+            )
+            if as_of is not None
+            else False
+        )
+        cert = WorkloadCertainty.ESTIMATED if stale_flag else WorkloadCertainty.CERTAIN
+        return RemainingEffortResolution(
+            rem,
+            RemainingEffortBasis.PROGRESS_PERCENT,
+            cert,
+            explicit_pct,
+            "EXPLICIT",
+        )
+
     if a.allocated_hours is not None:
-        return (
-            max(a.allocated_hours - a.logged_hours, 0.0),
+        rem = max(a.allocated_hours - a.logged_hours, 0.0)
+        inferred_pct = (
+            min(95, max(0, round((a.logged_hours / a.allocated_hours) * 100)))
+            if a.allocated_hours > 0
+            else 0
+        )
+        return RemainingEffortResolution(
+            rem,
             RemainingEffortBasis.ALLOCATION_MINUS_LOGGED,
             WorkloadCertainty.ESTIMATED,
+            inferred_pct,
+            "INFERRED",
         )
+
     # Multi-assignee task without employee-level split, or no estimate at all: never guess.
-    return None, RemainingEffortBasis.UNKNOWN, WorkloadCertainty.UNCERTAIN
+    return RemainingEffortResolution(
+        None,
+        RemainingEffortBasis.UNKNOWN,
+        WorkloadCertainty.UNCERTAIN,
+        explicit_pct or 0,
+        "EXPLICIT" if explicit_pct is not None else "INFERRED",
+    )
+
+
+def resolve_remaining_effort(
+    a: Assignment,
+    *,
+    as_of: datetime | None = None,
+    working_weekdays: Iterable[int] = (0, 1, 2, 3, 4),
+    holidays: set[date] | frozenset[date] = frozenset(),
+    stale_working_days: int = 3,
+    timezone: str = "UTC",
+) -> tuple[float | None, RemainingEffortBasis, WorkloadCertainty]:
+    """Documented precedence for the remaining effort of one employee-level assignment."""
+    res = resolve_remaining_effort_details(
+        a,
+        as_of=as_of,
+        working_weekdays=working_weekdays,
+        holidays=holidays,
+        stale_working_days=stale_working_days,
+        timezone=timezone,
+    )
+    return res.remaining_hours, res.basis, res.certainty
+
+
+def _carve_hours_from_blocks(
+    blocks: Sequence[WorkBlock],
+    needed_hours: float,
+    *,
+    range_start: datetime | None = None,
+    range_end: datetime | None = None,
+) -> tuple[list[WorkBlock], list[WorkBlock], float]:
+    """Carve up to ``needed_hours`` net hours from ``blocks`` inside ``[range_start, range_end)``.
+
+    Returns ``(carved_blocks, remaining_blocks, unfulfilled_hours)`` with strictly disjoint UTC intervals.
+    """
+    if needed_hours <= _EPS or not blocks:
+        return [], list(blocks), max(0.0, needed_hours)
+
+    rs_utc = range_start.astimezone(UTC) if range_start is not None else None
+    re_utc = range_end.astimezone(UTC) if range_end is not None else None
+    remaining_need = needed_hours
+    carved: list[WorkBlock] = []
+    leftover: list[WorkBlock] = []
+
+    for b in blocks:
+        if remaining_need <= _EPS or b.net_factor <= 0:
+            leftover.append(b)
+            continue
+        cs = max(b.start, rs_utc) if rs_utc is not None else b.start
+        ce = min(b.end, re_utc) if re_utc is not None else b.end
+        if ce <= cs:
+            leftover.append(b)
+            continue
+        avail_net = hours_between(cs, ce) * b.net_factor
+        if avail_net <= _EPS:
+            leftover.append(b)
+            continue
+        if b.start < cs and hours_between(b.start, cs) * b.net_factor > _EPS:
+            leftover.append(WorkBlock(b.start, cs, b.net_factor, b.local_date, b.holiday))
+        if avail_net <= remaining_need + _EPS:
+            carved.append(WorkBlock(cs, ce, b.net_factor, b.local_date, b.holiday))
+            remaining_need = max(0.0, remaining_need - avail_net)
+        else:
+            gross_needed = remaining_need / b.net_factor
+            split_dt = min(ce, cs + timedelta(seconds=max(1, round(gross_needed * 3600))))
+            carved.append(WorkBlock(cs, split_dt, b.net_factor, b.local_date, b.holiday))
+            if split_dt < ce and hours_between(split_dt, ce) * b.net_factor > _EPS:
+                leftover.append(WorkBlock(split_dt, ce, b.net_factor, b.local_date, b.holiday))
+            remaining_need = 0.0
+        if ce < b.end and hours_between(ce, b.end) * b.net_factor > _EPS:
+            leftover.append(WorkBlock(ce, b.end, b.net_factor, b.local_date, b.holiday))
+
+    return carved, leftover, remaining_need
+
+
+@dataclass(frozen=True, slots=True)
+class _OccupiedSlice:
+    assignment: Assignment
+    item: WorkloadItem
+    block: WorkBlock
+
+
+def _layout_shift_timeline(
+    data: EmployeeWorkforceData,
+    window: ExecutionWindow,
+    items: Sequence[WorkloadItem],
+    approved_leaves: Sequence[Interval],
+    holidays: set[date] | frozenset[date],
+) -> tuple[list[WorkBlock], list[_OccupiedSlice]]:
+    """Place leaves, non-task commitments, and active assignments onto concrete shift blocks."""
+    raw_blocks = [
+        b
+        for b in build_work_blocks(data.schedule, data.timezone, window.start, window.end, holidays)
+        if not b.holiday
+    ]
+    net_blocks = subtract_intervals(raw_blocks, approved_leaves)
+    if not net_blocks:
+        return [], []
+
+    for c in sorted(data.commitments, key=lambda cm: (cm.start_at.astimezone(UTC), str(cm.id))):
+        c_hours = c.hours * overlap_fraction(c.start_at, c.end_at, window.start, window.end)
+        if c_hours <= _EPS:
+            continue
+        _, net_blocks, rem_c = _carve_hours_from_blocks(
+            net_blocks,
+            c_hours,
+            range_start=max(window.start, c.start_at),
+            range_end=min(window.end, c.end_at),
+        )
+        if rem_c > _EPS:
+            _, net_blocks, _ = _carve_hours_from_blocks(net_blocks, rem_c)
+
+    item_by_id = {i.assignment_id: i for i in items}
+    active_pairs = [
+        (a, item_by_id[a.id])
+        for a in data.assignments
+        if a.id in item_by_id and item_by_id[a.id].committed_hours_in_window > _EPS
+    ]
+
+    def _sort_key(pair: tuple[Assignment, WorkloadItem]) -> tuple[int, datetime, str]:
+        a, _ = pair
+        prio = (a.task_priority or TaskPriority.MEDIUM).rank
+        due_candidates = [dt for dt in (a.deadline, a.planned_end) if dt is not None]
+        due = min(due_candidates, key=lambda d: d.astimezone(UTC)) if due_candidates else window.end
+        return (-prio, due.astimezone(UTC), a.task_code)
+
+    active_pairs.sort(key=_sort_key)
+    occupied: list[_OccupiedSlice] = []
+
+    for a, item in active_pairs:
+        if not net_blocks:
+            break
+        explicit_slots = [
+            sl
+            for sl in a.scheduled_slots
+            if sl.slot_status != "DEFERRED" and sl.slot_end > window.start and sl.slot_start < window.end
+        ]
+        if explicit_slots:
+            for sl in sorted(explicit_slots, key=lambda s: (s.slot_start.astimezone(UTC), s.slot_index)):
+                carved, net_blocks, _ = _carve_hours_from_blocks(
+                    net_blocks,
+                    sl.net_hours,
+                    range_start=max(window.start, sl.slot_start),
+                    range_end=min(window.end, sl.slot_end),
+                )
+                for cb in carved:
+                    occupied.append(_OccupiedSlice(assignment=a, item=item, block=cb))
+            continue
+
+        needed = item.committed_hours_in_window
+        p_start = (
+            max(window.start, a.planned_start)
+            if a.planned_start is not None and a.planned_start < window.end
+            else window.start
+        )
+        p_end = (
+            min(window.end, a.planned_end)
+            if a.planned_end is not None and a.planned_end > p_start
+            else window.end
+        )
+        carved, net_blocks, rem = _carve_hours_from_blocks(
+            net_blocks, needed, range_start=p_start, range_end=p_end
+        )
+        if rem > _EPS and net_blocks:
+            extra_carved, net_blocks, _ = _carve_hours_from_blocks(net_blocks, rem)
+            carved.extend(extra_carved)
+        for cb in carved:
+            occupied.append(_OccupiedSlice(assignment=a, item=item, block=cb))
+
+    return net_blocks, occupied
 
 
 class WorkforceCalculator:
-    def __init__(self, policy: AvailabilityPolicy | None = None) -> None:
+    def __init__(self, policy: AvailabilityPolicy | None = None, stale_working_days: int = 3) -> None:
         self.policy = policy or AvailabilityPolicy()
+        self.stale_working_days = stale_working_days
 
     def calculate(
         self,
@@ -431,6 +1062,7 @@ class WorkforceCalculator:
         available_working = max(scheduled - holiday_hours - leave_hours, 0.0)
         non_holiday = scheduled - holiday_hours
         fully_on_leave = non_holiday > _EPS and leave_hours >= non_holiday - _EPS
+        sched_weekdays = tuple({d.weekday for d in data.schedule}) or (0, 1, 2, 3, 4)
 
         def effective_hours(start: datetime, end: datetime) -> float:
             """Employee working time in [start, end) excluding holidays and approved leave."""
@@ -443,8 +1075,18 @@ class WorkforceCalculator:
         for assignment in data.assignments:
             if not assignment.assignment_status.consumes_capacity:
                 continue
-            item = self._workload_item(assignment, window, as_of, effective_hours, has_schedule)
+            item, item_warnings = self._workload_item(
+                assignment,
+                window,
+                as_of,
+                effective_hours,
+                has_schedule,
+                working_weekdays=sched_weekdays,
+                holidays=holidays,
+                timezone=data.timezone,
+            )
             items.append(item)
+            warnings.extend(item_warnings)
             if item.basis == RemainingEffortBasis.UNKNOWN:
                 warnings.append(f"REMAINING_EFFORT_UNKNOWN:{assignment.task_code}")
             elif item.basis == RemainingEffortBasis.ALLOCATION_MINUS_LOGGED:
@@ -479,6 +1121,20 @@ class WorkforceCalculator:
         ):
             warnings.append("NOT_CHECKED_IN_TODAY")
 
+        free_work_blocks, _ = (
+            _layout_shift_timeline(data, window, items, approved, holidays) if has_schedule else ([], [])
+        )
+        free_slots = tuple(
+            TimeSlot(
+                start=fb.start.astimezone(tz),
+                end=fb.end.astimezone(tz),
+                local_date=fb.local_date,
+                net_hours=_r(fb.net_hours),
+            )
+            for fb in free_work_blocks
+            if _r(fb.net_hours) > 0
+        )
+
         status = self.classify(
             employment_status=data.employment_status,
             has_schedule=has_schedule,
@@ -505,7 +1161,8 @@ class WorkforceCalculator:
             fully_on_leave=fully_on_leave,
             has_schedule=has_schedule,
             items=tuple(items),
-            warnings=tuple(warnings),
+            warnings=tuple(dict.fromkeys(warnings)),
+            free_blocks=free_slots,
         )
 
     def _workload_item(
@@ -515,22 +1172,61 @@ class WorkforceCalculator:
         as_of: datetime,
         effective_hours: HoursFn,
         has_schedule: bool,
-    ) -> WorkloadItem:
-        remaining, basis, certainty = resolve_remaining_effort(a)
+        *,
+        working_weekdays: Iterable[int] = (0, 1, 2, 3, 4),
+        holidays: set[date] | frozenset[date] = frozenset(),
+        timezone: str = "UTC",
+    ) -> tuple[WorkloadItem, tuple[str, ...]]:
+        res = resolve_remaining_effort_details(
+            a,
+            as_of=as_of,
+            working_weekdays=working_weekdays,
+            holidays=holidays,
+            stale_working_days=self.stale_working_days,
+            timezone=timezone,
+        )
+        remaining, basis, certainty = res.remaining_hours, res.basis, res.certainty
         notes: list[str] = []
         committed = 0.0
         if remaining is not None and remaining > 0:
             committed, notes = self._prorate(remaining, a, window, as_of, effective_hours, has_schedule)
             if notes and certainty == WorkloadCertainty.CERTAIN and "NO_PLANNED_END_FULLY_ALLOCATED" in notes:
                 certainty = WorkloadCertainty.ESTIMATED
-        return WorkloadItem(
-            assignment_id=a.id,
-            task_code=a.task_code,
-            remaining_hours=_r(remaining) if remaining is not None else None,
-            basis=basis,
-            committed_hours_in_window=_r(committed),
-            certainty=certainty,
-            notes=tuple(notes),
+        stale_flag = (
+            is_stale(
+                a,
+                as_of=as_of,
+                working_weekdays=working_weekdays,
+                holidays=holidays,
+                stale_working_days=self.stale_working_days,
+                timezone=timezone,
+            )
+            if (remaining is None or remaining > _EPS)
+            else False
+        )
+        at_risk_flag, deficit = is_at_risk(
+            a,
+            remaining,
+            as_of=as_of,
+            effective_hours_fn=effective_hours if has_schedule else None,
+        )
+        return (
+            WorkloadItem(
+                assignment_id=a.id,
+                task_code=a.task_code,
+                remaining_hours=_r(remaining) if remaining is not None else None,
+                basis=basis,
+                committed_hours_in_window=_r(committed),
+                certainty=certainty,
+                notes=tuple(notes),
+                progress_percent=res.progress_percent,
+                progress_source=res.progress_source,
+                is_blocked=a.is_blocked,
+                is_stale=stale_flag,
+                is_at_risk=at_risk_flag,
+                risk_deficit_hours=deficit,
+            ),
+            res.warnings,
         )
 
     @staticmethod
@@ -620,6 +1316,671 @@ class WorkforceCalculator:
 
 
 # ===========================================================================
+# Team Workload & Multi-Task Priority Slot Scheduler
+# ===========================================================================
+
+def summarize_team_load(
+    team_id: UUID | None,
+    team_name: str,
+    members_availability: Sequence[AvailabilityResult],
+    active_snapshots: Mapping[UUID, EmployeeWorkloadSnapshot] | Sequence[EmployeeWorkloadSnapshot] = (),
+    *,
+    department_name: str | None = None,
+    min_slot_hours: float = 1.0,
+) -> TeamLoadSummary:
+    """Pure team-level capacity, saturation, and earliest-free-slot aggregator."""
+    snap_by_emp: dict[UUID, EmployeeWorkloadSnapshot]
+    if isinstance(active_snapshots, Mapping):
+        snap_by_emp = dict(active_snapshots)
+    else:
+        snap_by_emp = {s.employee_id: s for s in active_snapshots}
+
+    available_count = sum(1 for a in members_availability if a.status == AvailabilityStatus.AVAILABLE)
+    partial_count = sum(
+        1 for a in members_availability if a.status == AvailabilityStatus.PARTIALLY_AVAILABLE
+    )
+    busy_count = sum(1 for a in members_availability if a.status == AvailabilityStatus.BUSY)
+    unavailable_count = sum(
+        1
+        for a in members_availability
+        if a.status in (AvailabilityStatus.UNAVAILABLE, AvailabilityStatus.UNKNOWN)
+    )
+    work_h = sum(a.available_working_hours for a in members_availability)
+    comm_h = sum(a.committed_work_hours + a.other_commitment_hours for a in members_availability)
+    free_h = sum(a.available_capacity_hours for a in members_availability)
+    util = round(comm_h / work_h, 4) if work_h > _EPS else None
+    is_saturated = bool(
+        members_availability and ((available_count == 0) or (util is not None and util >= 0.85))
+    )
+
+    earliest: datetime | None = None
+    for a in members_availability:
+        if a.status in (AvailabilityStatus.UNAVAILABLE, AvailabilityStatus.UNKNOWN) or a.fully_on_leave:
+            continue
+        for fb in a.free_blocks:
+            if fb.net_hours + _EPS >= min_slot_hours and (
+                earliest is None or fb.start.astimezone(UTC) < earliest.astimezone(UTC)
+            ):
+                earliest = fb.start
+
+    active_tasks_count = 0
+    for a in members_availability:
+        snap = snap_by_emp.get(a.employee_id)
+        if snap is not None:
+            active_tasks_count += snap.active_wip_count
+        else:
+            active_tasks_count += sum(
+                1
+                for i in a.items
+                if (i.remaining_hours is None or i.remaining_hours > _EPS)
+            )
+
+    return TeamLoadSummary(
+        team_id=team_id,
+        team_name=team_name,
+        department_name=department_name,
+        member_count=len(members_availability),
+        available_count=available_count,
+        partially_available_count=partial_count,
+        busy_count=busy_count,
+        unavailable_count=unavailable_count,
+        available_work_hours=_r(work_h),
+        committed_hours=_r(comm_h),
+        free_capacity_hours=_r(free_h),
+        utilization=util,
+        is_saturated=is_saturated,
+        earliest_free_slot_start=earliest,
+        active_tasks_count=active_tasks_count,
+        member_ids=tuple(a.employee_id for a in members_availability),
+    )
+
+
+class SlotScheduler:
+    """Deterministic priority-aware time-slot packer supporting 1..3 tasks and advisory deferrals."""
+
+    def __init__(
+        self,
+        workload_policy: WorkloadPolicy | None = None,
+        eligibility_policy: EligibilityPolicy | None = None,
+    ) -> None:
+        self.policy = workload_policy or WorkloadPolicy()
+        self.eligibility_policy = eligibility_policy or EligibilityPolicy()
+
+    def build_snapshot(
+        self,
+        data: EmployeeWorkforceData,
+        availability: AvailabilityResult,
+        *,
+        as_of: datetime,
+        company: Company | None = None,
+        profile: EmployeeProfile | None = None,
+        holidays: set[date] | frozenset[date] = frozenset(),
+    ) -> EmployeeWorkloadSnapshot:
+        item_by_id = {i.assignment_id: i for i in availability.items}
+        weekdays = (
+            company.working_weekdays
+            if company is not None
+            else (tuple({d.weekday for d in data.schedule}) or (0, 1, 2, 3, 4))
+        )
+        approved = merge_intervals(
+            (lv.start_at, lv.end_at) for lv in data.leaves if lv.status == LeaveStatus.APPROVED
+        )
+
+        def effective_hours(start: datetime, end: datetime) -> float:
+            if end <= start or not data.schedule:
+                return 0.0
+            bs = build_work_blocks(data.schedule, data.timezone, start, end, holidays)
+            return sum(b.net_hours - b.net_hours_covered_by(approved) for b in bs if not b.holiday)
+
+        active_tasks: list[ActiveTaskSummary] = []
+        completed_tasks: list[ActiveTaskSummary] = []
+        warnings: list[str] = []
+
+        for a in data.assignments:
+            item = item_by_id.get(a.id)
+            if item is not None:
+                rem = item.remaining_hours
+                pct = item.progress_percent if item.progress_percent is not None else 0
+                src = item.progress_source
+                stale_flag = item.is_stale
+                at_risk_flag = item.is_at_risk
+                deficit = item.risk_deficit_hours
+                comm_win = item.committed_hours_in_window
+            else:
+                res = resolve_remaining_effort_details(
+                    a,
+                    as_of=as_of,
+                    working_weekdays=weekdays,
+                    holidays=holidays,
+                    stale_working_days=self.policy.stale_progress_working_days,
+                    timezone=data.timezone,
+                )
+                rem = _r(res.remaining_hours) if res.remaining_hours is not None else None
+                pct = res.progress_percent
+                src = res.progress_source
+                warnings.extend(res.warnings)
+                stale_flag = False
+                at_risk_flag, deficit = is_at_risk(
+                    a,
+                    rem,
+                    as_of=as_of,
+                    effective_hours_fn=effective_hours if data.schedule else None,
+                )
+                comm_win = 0.0
+
+            t_status = a.task_status or (
+                TaskStatus.DONE
+                if (a.assignment_status == AssignmentStatus.COMPLETED or pct == 100)
+                else TaskStatus.IN_PROGRESS
+            )
+            prio = a.task_priority or TaskPriority.MEDIUM
+            summary = ActiveTaskSummary(
+                assignment_id=a.id,
+                task_id=a.task_id,
+                task_code=a.task_code,
+                title=a.task_title,
+                task_status=t_status,
+                assignment_status=a.assignment_status,
+                priority=prio,
+                progress_percent=pct,
+                progress_source=src,
+                estimated_hours=a.task_estimated_hours,
+                allocated_hours=a.allocated_hours,
+                logged_hours=_r(a.logged_hours),
+                remaining_hours=rem,
+                committed_hours_in_window=comm_win,
+                planned_start=a.planned_start,
+                planned_end=a.planned_end,
+                deadline=a.deadline,
+                is_blocked=a.is_blocked,
+                blocker_reason=a.blocker_reason,
+                is_stale=stale_flag,
+                is_at_risk=at_risk_flag,
+                risk_deficit_hours=deficit,
+            )
+            is_completed = (
+                t_status == TaskStatus.DONE
+                or a.assignment_status == AssignmentStatus.COMPLETED
+                or (rem is not None and rem <= _EPS and pct == 100)
+            )
+            if t_status == TaskStatus.CANCELLED or a.assignment_status == AssignmentStatus.CANCELLED:
+                continue
+            if is_completed:
+                completed_tasks.append(summary)
+            elif rem is None or rem > _EPS:
+                active_tasks.append(summary)
+
+        for w in availability.warnings:
+            if w.startswith("PROGRESS_ESTIMATE_DIVERGENCE:"):
+                warnings.append(w)
+
+        emp = profile.employee if profile is not None else None
+        active_in_window = [
+            t for t in active_tasks if t.committed_hours_in_window > _EPS or t.remaining_hours is None
+        ]
+        return EmployeeWorkloadSnapshot(
+            employee_id=data.employee_id,
+            employee_code=emp.employee_code if emp is not None else "",
+            full_name=emp.full_name if emp is not None else "",
+            team_id=emp.team_id if emp is not None else None,
+            team_name=emp.team_name if emp is not None else None,
+            active_tasks=tuple(active_tasks),
+            completed_tasks_in_window=tuple(completed_tasks),
+            active_wip_count=len(active_in_window) if active_in_window else len(active_tasks),
+            at_risk_count=sum(1 for t in active_tasks if t.is_at_risk),
+            stale_count=sum(1 for t in active_tasks if t.is_stale),
+            blocked_count=sum(1 for t in active_tasks if t.is_blocked),
+            free_blocks=availability.free_blocks,
+            free_slot_hours=_r(sum(b.net_hours for b in availability.free_blocks)),
+            warnings=tuple(dict.fromkeys(warnings)),
+        )
+
+    def _next_available_finish(
+        self,
+        data: EmployeeWorkforceData,
+        start_after: datetime,
+        deferred_hours: float,
+        approved_leaves: Sequence[Interval],
+        holidays: set[date] | frozenset[date],
+    ) -> datetime | None:
+        if deferred_hours <= _EPS or not data.schedule:
+            return None
+        tz = ZoneInfo(data.timezone)
+        horizon_end = start_after + timedelta(days=35)
+        future_blocks = [
+            b
+            for b in build_work_blocks(data.schedule, data.timezone, start_after, horizon_end, holidays)
+            if not b.holiday
+        ]
+        future_free = subtract_intervals(future_blocks, approved_leaves)
+        carved, _, rem = _carve_hours_from_blocks(future_free, deferred_hours)
+        if not carved or rem > _EPS:
+            return None
+        return carved[-1].end.astimezone(tz)
+
+    @staticmethod
+    def _merge_adjacent_slots(raw_slots: list[ProposedSlot]) -> tuple[ProposedSlot, ...]:
+        if not raw_slots:
+            return ()
+        ordered = sorted(
+            raw_slots,
+            key=lambda s: (s.start.astimezone(UTC), s.end.astimezone(UTC), not s.is_new_task, s.task_code),
+        )
+        merged: list[ProposedSlot] = []
+        for slot in ordered:
+            if (
+                merged
+                and merged[-1].task_code == slot.task_code
+                and merged[-1].is_new_task == slot.is_new_task
+                and merged[-1].local_date == slot.local_date
+                and abs((slot.start.astimezone(UTC) - merged[-1].end.astimezone(UTC)).total_seconds()) <= 60
+            ):
+                prev = merged[-1]
+                merged[-1] = ProposedSlot(
+                    slot_index=prev.slot_index,
+                    task_code=prev.task_code,
+                    task_title=prev.task_title,
+                    is_new_task=prev.is_new_task,
+                    start=prev.start,
+                    end=slot.end,
+                    local_date=prev.local_date,
+                    net_hours=_r(prev.net_hours + slot.net_hours),
+                )
+            else:
+                merged.append(slot)
+        return tuple(
+            s.model_copy(update={"slot_index": idx}) for idx, s in enumerate(merged)
+        )
+
+    def plan(
+        self,
+        requirements: TaskRequirements,
+        data: EmployeeWorkforceData,
+        availability: AvailabilityResult,
+        *,
+        as_of: datetime,
+        company: Company | None = None,
+        holidays: set[date] | frozenset[date] = frozenset(),
+    ) -> ProposedSchedule:
+        max_wip = self.policy.max_concurrent_tasks
+        if (
+            data.employment_status != EmploymentStatus.ACTIVE
+            or not availability.has_schedule
+            or availability.fully_on_leave
+            or availability.available_working_hours <= _EPS
+            or availability.workload_certainty == WorkloadCertainty.UNCERTAIN
+        ):
+            return ProposedSchedule(
+                feasible=False,
+                slotting_mode="INFEASIBLE",
+                max_concurrent_tasks=max_wip,
+                infeasibility_reason="UNAVAILABLE_OR_UNCERTAIN",
+            )
+
+        approved = merge_intervals(
+            (lv.start_at, lv.end_at) for lv in data.leaves if lv.status == LeaveStatus.APPROVED
+        )
+        free_blocks, occupied = _layout_shift_timeline(
+            data, availability.window, availability.items, approved, holidays
+        )
+
+        active_items = [
+            i
+            for i in availability.items
+            if (i.committed_hours_in_window > _EPS) or ((i.remaining_hours or 0.0) > _EPS)
+        ]
+        active_wip_before = len(active_items)
+        window_tasks_after = active_wip_before + 1
+
+        if (
+            active_wip_before >= max_wip
+            or window_tasks_after > self.policy.max_tasks_per_window
+        ):
+            return ProposedSchedule(
+                feasible=False,
+                wip_exceeded=True,
+                slotting_mode="INFEASIBLE",
+                active_wip_before=active_wip_before,
+                active_wip_after=window_tasks_after,
+                parallel_wip_after=window_tasks_after,
+                max_concurrent_tasks=max_wip,
+                infeasibility_reason="MAX_CONCURRENT_TASKS_REACHED",
+            )
+
+        tz = ZoneInfo(data.timezone)
+        new_code = "NEW-TASK"
+        if requirements.task_id is not None:
+            new_code = f"TASK-{str(requirements.task_id)[:8].upper()}"
+        new_title = requirements.title
+        est_hours = requirements.estimated_hours
+        required_hours = est_hours * self.eligibility_policy.capacity_buffer
+        min_block = min(self.policy.min_slot_hours, est_hours)
+        usable_free = [b for b in free_blocks if b.net_hours + _EPS >= min_block]
+        free_total = sum(b.net_hours for b in usable_free)
+
+        # 1. FREE_SLOTS mode (zero deferral)
+        if free_total + _EPS >= required_hours:
+            carved_new, _, _ = _carve_hours_from_blocks(usable_free, est_hours)
+            raw_slots: list[ProposedSlot] = [
+                ProposedSlot(
+                    slot_index=0,
+                    task_code=occ.assignment.task_code,
+                    task_title=occ.assignment.task_title,
+                    is_new_task=False,
+                    start=occ.block.start.astimezone(tz),
+                    end=occ.block.end.astimezone(tz),
+                    local_date=occ.block.local_date,
+                    net_hours=max(0.01, _r(occ.block.net_hours)),
+                )
+                for occ in occupied
+                if _r(occ.block.net_hours) > 0
+            ]
+            for nb in carved_new:
+                if _r(nb.net_hours) > 0:
+                    raw_slots.append(
+                        ProposedSlot(
+                            slot_index=0,
+                            task_code=new_code,
+                            task_title=new_title,
+                            is_new_task=True,
+                            start=nb.start.astimezone(tz),
+                            end=nb.end.astimezone(tz),
+                            local_date=nb.local_date,
+                            net_hours=max(0.01, _r(nb.net_hours)),
+                        )
+                    )
+            merged_slots = self._merge_adjacent_slots(raw_slots)
+            new_start = min(
+                (s.start.astimezone(UTC) for s in merged_slots if s.is_new_task),
+                default=availability.window.start.astimezone(UTC),
+            )
+            existing_end = max(
+                (s.end.astimezone(UTC) for s in merged_slots if not s.is_new_task),
+                default=availability.window.start.astimezone(UTC),
+            )
+            parallel_wip = 1 if (not occupied or new_start >= existing_end) else window_tasks_after
+            return ProposedSchedule(
+                feasible=True,
+                wip_exceeded=False,
+                slotting_mode="FREE_SLOTS",
+                active_wip_before=active_wip_before,
+                active_wip_after=window_tasks_after,
+                parallel_wip_after=parallel_wip,
+                max_concurrent_tasks=max_wip,
+                total_new_task_hours=_r(sum(s.net_hours for s in merged_slots if s.is_new_task)),
+                free_slot_hours_used=_r(est_hours),
+                preempted_hours=0.0,
+                preemptable_hours_available=0.0,
+                remaining_buffer_hours_after=_r(max(0.0, free_total - est_hours)),
+                slots=merged_slots,
+                deferral_suggestions=(),
+            )
+
+        # 2. ADVISORY_PREEMPTION mode
+        can_preempt_globally = (
+            self.policy.allow_advisory_preemption
+            and requirements.priority.rank >= self.policy.min_priority_for_preemption.rank
+        )
+        preemptable_by_assign: dict[UUID, list[_OccupiedSlice]] = {}
+        non_preemptable: list[_OccupiedSlice] = []
+        for occ in occupied:
+            a = occ.assignment
+            a_prio = a.task_priority or TaskPriority.MEDIUM
+            gap_ok = (requirements.priority.rank - a_prio.rank) >= self.policy.min_priority_gap
+            health_ok = (not a.is_blocked) and (
+                (not occ.item.is_at_risk)
+                or (requirements.priority == TaskPriority.URGENT and self.policy.urgent_can_preempt_at_risk)
+            )
+            if can_preempt_globally and gap_ok and health_ok:
+                preemptable_by_assign.setdefault(a.id, []).append(occ)
+            else:
+                non_preemptable.append(occ)
+
+        preemptable_total = sum(
+            s.block.net_hours for group in preemptable_by_assign.values() for s in group
+        )
+        if not can_preempt_globally or (free_total + preemptable_total + _EPS < required_hours):
+            return ProposedSchedule(
+                feasible=False,
+                wip_exceeded=False,
+                slotting_mode="INFEASIBLE",
+                active_wip_before=active_wip_before,
+                active_wip_after=window_tasks_after,
+                parallel_wip_after=window_tasks_after,
+                max_concurrent_tasks=max_wip,
+                preemptable_hours_available=_r(preemptable_total),
+                infeasibility_reason="INSUFFICIENT_SLOTTABLE_CAPACITY",
+            )
+
+        # Fill all usable free blocks first, then preempt only the remaining deficit from lowest-priority tasks.
+        carved_free, _, rem_after_free = _carve_hours_from_blocks(usable_free, est_hours)
+        used_free = est_hours - rem_after_free
+        deficit = max(0.0, rem_after_free)
+
+        def _preempt_order(aid: UUID) -> tuple[int, float, str]:
+            sample = preemptable_by_assign[aid][0].assignment
+            p_rank = (sample.task_priority or TaskPriority.MEDIUM).rank
+            due_candidates = [dt for dt in (sample.deadline, sample.planned_end) if dt is not None]
+            due_ts = (
+                min(due_candidates, key=lambda d: d.astimezone(UTC)).timestamp()
+                if due_candidates
+                else availability.window.end.astimezone(UTC).timestamp() + 1e9
+            )
+            return (p_rank, -due_ts, sample.task_code)
+
+        kept_existing: list[_OccupiedSlice] = list(non_preemptable)
+        preempted_new_blocks: list[WorkBlock] = []
+        deferrals: list[DeferralSuggestion] = []
+
+        for aid in sorted(preemptable_by_assign, key=_preempt_order):
+            group = sorted(
+                preemptable_by_assign[aid], key=lambda s: s.block.start.astimezone(UTC), reverse=True
+            )
+            if deficit <= _EPS:
+                kept_existing.extend(group)
+                continue
+            sample_a = group[0].assignment
+            group_blocks = [g.block for g in group]
+            taken, untouched, next_deficit = _carve_hours_from_blocks(group_blocks, deficit)
+            deferred_h = _r(deficit - next_deficit)
+            deficit = next_deficit
+            preempted_new_blocks.extend(taken)
+            for ub in untouched:
+                kept_existing.append(_OccupiedSlice(assignment=sample_a, item=group[0].item, block=ub))
+            if deferred_h > 0:
+                a_prio = sample_a.task_priority or TaskPriority.MEDIUM
+                resume_from = max(
+                    [availability.window.end, *( [sample_a.planned_end] if sample_a.planned_end else [] )],
+                    key=lambda d: d.astimezone(UTC),
+                )
+                new_end = self._next_available_finish(data, resume_from, deferred_h, approved, holidays)
+                deferrals.append(
+                    DeferralSuggestion(
+                        task_id=sample_a.task_id,
+                        task_code=sample_a.task_code,
+                        task_title=sample_a.task_title,
+                        current_priority=a_prio,
+                        deferred_hours=deferred_h,
+                        current_planned_end=sample_a.planned_end or sample_a.deadline,
+                        suggested_new_end=new_end,
+                        reason=(
+                            f"Advisory deferral of {deferred_h:.1f}h on {a_prio.value}-priority task "
+                            f"{sample_a.task_code} to accommodate {requirements.priority.value}-priority work."
+                        ),
+                        advisory_only=True,
+                    )
+                )
+
+        raw_slots = [
+            ProposedSlot(
+                slot_index=0,
+                task_code=occ.assignment.task_code,
+                task_title=occ.assignment.task_title,
+                is_new_task=False,
+                start=occ.block.start.astimezone(tz),
+                end=occ.block.end.astimezone(tz),
+                local_date=occ.block.local_date,
+                net_hours=max(0.01, _r(occ.block.net_hours)),
+            )
+            for occ in kept_existing
+            if _r(occ.block.net_hours) > 0
+        ]
+        for nb in [*carved_free, *preempted_new_blocks]:
+            if _r(nb.net_hours) > 0:
+                raw_slots.append(
+                    ProposedSlot(
+                        slot_index=0,
+                        task_code=new_code,
+                        task_title=new_title,
+                        is_new_task=True,
+                        start=nb.start.astimezone(tz),
+                        end=nb.end.astimezone(tz),
+                        local_date=nb.local_date,
+                        net_hours=max(0.01, _r(nb.net_hours)),
+                    )
+                )
+        merged_slots = self._merge_adjacent_slots(raw_slots)
+        total_preempted = _r(sum(d.deferred_hours for d in deferrals))
+        return ProposedSchedule(
+            feasible=True,
+            wip_exceeded=False,
+            slotting_mode="ADVISORY_PREEMPTION",
+            active_wip_before=active_wip_before,
+            active_wip_after=window_tasks_after,
+            parallel_wip_after=window_tasks_after,
+            max_concurrent_tasks=max_wip,
+            total_new_task_hours=_r(sum(s.net_hours for s in merged_slots if s.is_new_task)),
+            free_slot_hours_used=_r(used_free),
+            preempted_hours=total_preempted,
+            preemptable_hours_available=_r(preemptable_total),
+            remaining_buffer_hours_after=_r(
+                max(0.0, free_total + preemptable_total - est_hours)
+            ),
+            slots=merged_slots,
+            deferral_suggestions=tuple(deferrals),
+        )
+
+    def check_feasibility(
+        self,
+        requirements: TaskRequirements,
+        data: EmployeeWorkforceData,
+        availability: AvailabilityResult,
+        *,
+        as_of: datetime,
+        company: Company | None = None,
+        holidays: set[date] | frozenset[date] = frozenset(),
+    ) -> ProposedSchedule:
+        return self.plan(
+            requirements,
+            data,
+            availability,
+            as_of=as_of,
+            company=company,
+            holidays=holidays,
+        )
+
+    def plan_from_availability(
+        self, requirements: TaskRequirements, availability: AvailabilityResult
+    ) -> ProposedSchedule:
+        """Fallback slot packing when only ``AvailabilityResult`` (no ``EmployeeWorkforceData``) is given."""
+        max_wip = self.policy.max_concurrent_tasks
+        if (
+            not availability.has_schedule
+            or availability.fully_on_leave
+            or availability.available_working_hours <= _EPS
+            or availability.workload_certainty == WorkloadCertainty.UNCERTAIN
+            or availability.status == AvailabilityStatus.UNAVAILABLE
+        ):
+            return ProposedSchedule(
+                feasible=False,
+                slotting_mode="INFEASIBLE",
+                max_concurrent_tasks=max_wip,
+                infeasibility_reason="UNAVAILABLE_OR_UNCERTAIN",
+            )
+        active_wip_before = sum(
+            1
+            for i in availability.items
+            if i.committed_hours_in_window > _EPS or (i.remaining_hours or 0.0) > _EPS
+        )
+        window_tasks_after = active_wip_before + 1
+        if active_wip_before >= max_wip or window_tasks_after > self.policy.max_tasks_per_window:
+            return ProposedSchedule(
+                feasible=False,
+                wip_exceeded=True,
+                slotting_mode="INFEASIBLE",
+                active_wip_before=active_wip_before,
+                active_wip_after=window_tasks_after,
+                parallel_wip_after=window_tasks_after,
+                max_concurrent_tasks=max_wip,
+                infeasibility_reason="MAX_CONCURRENT_TASKS_REACHED",
+            )
+        est_hours = requirements.estimated_hours
+        required_hours = est_hours * self.eligibility_policy.capacity_buffer
+        min_block = min(self.policy.min_slot_hours, est_hours)
+        blocks = [
+            WorkBlock(
+                fb.start.astimezone(UTC),
+                fb.end.astimezone(UTC),
+                fb.net_hours / max(hours_between(fb.start, fb.end), 1e-6),
+                fb.local_date,
+                False,
+            )
+            for fb in availability.free_blocks
+            if fb.net_hours + _EPS >= min_block and hours_between(fb.start, fb.end) > _EPS
+        ]
+        free_total = (
+            sum(b.net_hours for b in blocks)
+            if availability.free_blocks
+            else availability.available_capacity_hours
+        )
+        if free_total + _EPS < required_hours:
+            return ProposedSchedule(
+                feasible=False,
+                slotting_mode="INFEASIBLE",
+                active_wip_before=active_wip_before,
+                active_wip_after=window_tasks_after,
+                parallel_wip_after=window_tasks_after,
+                max_concurrent_tasks=max_wip,
+                infeasibility_reason="INSUFFICIENT_SLOTTABLE_CAPACITY",
+            )
+        new_code = (
+            f"TASK-{str(requirements.task_id)[:8].upper()}"
+            if requirements.task_id is not None
+            else "NEW-TASK"
+        )
+        carved, _, _ = _carve_hours_from_blocks(blocks, est_hours)
+        tz = availability.window.start.tzinfo or UTC
+        slots = self._merge_adjacent_slots(
+            [
+                ProposedSlot(
+                    slot_index=idx,
+                    task_code=new_code,
+                    task_title=requirements.title,
+                    is_new_task=True,
+                    start=cb.start.astimezone(tz),
+                    end=cb.end.astimezone(tz),
+                    local_date=cb.local_date,
+                    net_hours=max(0.01, _r(cb.net_hours)),
+                )
+                for idx, cb in enumerate(carved)
+                if _r(cb.net_hours) > 0
+            ]
+        )
+        return ProposedSchedule(
+            feasible=True,
+            slotting_mode="FREE_SLOTS",
+            active_wip_before=active_wip_before,
+            active_wip_after=window_tasks_after,
+            parallel_wip_after=window_tasks_after,
+            max_concurrent_tasks=max_wip,
+            total_new_task_hours=_r(est_hours),
+            free_slot_hours_used=_r(est_hours),
+            remaining_buffer_hours_after=_r(max(0.0, free_total - est_hours)),
+            slots=slots,
+        )
+
+
+# ===========================================================================
 # Hard Eligibility Gates
 # ===========================================================================
 
@@ -630,6 +1991,9 @@ def evaluate_eligibility(
     assessments: dict[UUID, SkillAssessment],
     policy: EligibilityPolicy,
     as_of: date | None = None,
+    *,
+    workload_policy: WorkloadPolicy | None = None,
+    slot_plan: ProposedSchedule | None = None,
 ) -> EligibilityResult:
     reasons: list[ExclusionDetail] = []
     warnings: list[str] = []
@@ -734,6 +2098,7 @@ def evaluate_eligibility(
 
     # Availability / capacity
     required_hours = requirements.estimated_hours * policy.capacity_buffer
+    workload_enabled = bool(workload_policy is not None and workload_policy.enabled)
     if employee.employment_status == EmploymentStatus.ACTIVE:
         if availability.fully_on_leave:
             reasons.append(
@@ -750,6 +2115,60 @@ def evaluate_eligibility(
                     message="No working time available in the execution window",
                 )
             )
+        elif availability.status == AvailabilityStatus.UNKNOWN and policy.exclude_unknown_availability:
+            reasons.append(
+                ExclusionDetail(
+                    code=ExclusionReason.AVAILABILITY_UNKNOWN,
+                    message="Capacity cannot be determined from the available data (data gap, not a rejection)",
+                    details={
+                        "has_schedule": availability.has_schedule,
+                        "workload_certainty": availability.workload_certainty.value,
+                    },
+                )
+            )
+        elif workload_enabled and workload_policy is not None:
+            effective_plan = slot_plan or SlotScheduler(workload_policy, policy).plan_from_availability(
+                requirements, availability
+            )
+            if effective_plan.wip_exceeded:
+                reasons.append(
+                    ExclusionDetail(
+                        code=ExclusionReason.INSUFFICIENT_AVAILABLE_CAPACITY,
+                        message=(
+                            f"Employee already holds {effective_plan.active_wip_before} active task(s), "
+                            f"reaching max_concurrent_tasks={workload_policy.max_concurrent_tasks}"
+                        ),
+                        details={
+                            "reason": "MAX_CONCURRENT_TASKS_REACHED",
+                            "active_tasks": effective_plan.active_wip_before,
+                            "max_concurrent_tasks": workload_policy.max_concurrent_tasks,
+                            "available_capacity_hours": availability.available_capacity_hours,
+                            "required_hours": round(required_hours, 2),
+                        },
+                    )
+                )
+            elif effective_plan.feasible:
+                if effective_plan.slotting_mode == "ADVISORY_PREEMPTION":
+                    warnings.append("ADVISORY_PREEMPTION_REQUIRED")
+            else:
+                reasons.append(
+                    ExclusionDetail(
+                        code=ExclusionReason.INSUFFICIENT_AVAILABLE_CAPACITY,
+                        message=(
+                            f"Available slottable capacity ({availability.available_capacity_hours:.1f}h free, "
+                            f"{effective_plan.preemptable_hours_available:.1f}h preemptable) is below "
+                            f"the required {required_hours:.1f}h"
+                        ),
+                        details={
+                            "reason": effective_plan.infeasibility_reason or "INSUFFICIENT_SLOTTABLE_CAPACITY",
+                            "available_capacity_hours": availability.available_capacity_hours,
+                            "preemptable_hours_available": effective_plan.preemptable_hours_available,
+                            "required_hours": round(required_hours, 2),
+                            "committed_work_hours": availability.committed_work_hours,
+                            "leave_hours": availability.leave_hours,
+                        },
+                    )
+                )
         elif availability.status == AvailabilityStatus.BUSY:
             reasons.append(
                 ExclusionDetail(
@@ -763,17 +2182,6 @@ def evaluate_eligibility(
                         "required_hours": round(required_hours, 2),
                         "committed_work_hours": availability.committed_work_hours
                         + availability.other_commitment_hours,
-                    },
-                )
-            )
-        elif availability.status == AvailabilityStatus.UNKNOWN and policy.exclude_unknown_availability:
-            reasons.append(
-                ExclusionDetail(
-                    code=ExclusionReason.AVAILABILITY_UNKNOWN,
-                    message="Capacity cannot be determined from the available data (data gap, not a rejection)",
-                    details={
-                        "has_schedule": availability.has_schedule,
-                        "workload_certainty": availability.workload_certainty.value,
                     },
                 )
             )
@@ -906,10 +2314,13 @@ def score_experience(
     outcomes: Sequence[TaskOutcomeRecord],
     as_of: datetime,
     config: ScoringConfig,
+    *,
+    matched_similar: Sequence[MatchedPastTask] | None = None,
 ) -> CriterionScore:
     p = config.experience
     skill_ids = {s.skill_id for s in requirements.required_skills if s.skill_id}
-    has_history = bool(outcomes)
+    merged_history = merge_past_tasks(outcomes, profile.completed_tasks)
+    has_history = bool(merged_history)
     has_records = bool(profile.experiences)
     if not has_history and not has_records:
         return _score(
@@ -918,11 +2329,22 @@ def score_experience(
             p.neutral_prior,
             evidence=["No task history or experience records available"],
         )
-    similar = [
-        o for o in outcomes if task_similarity(o, requirements) >= config.performance.similarity_threshold
-    ]
+    similar = (
+        list(matched_similar)
+        if matched_similar is not None
+        else rank_similar_past_tasks(
+            requirements,
+            outcomes,
+            profile.completed_tasks,
+            threshold=config.performance.similarity_threshold,
+        )
+    )
     years = _relevant_years(profile, skill_ids, as_of.date()) if has_records else None
-    sim_component = min(len(similar) / p.similar_tasks_for_full_score, 1.0) * 100 if has_history else None
+    sim_component = (
+        min(sum(m.similarity_score for m in similar) / p.similar_tasks_for_full_score, 1.0) * 100
+        if has_history
+        else None
+    )
     years_component = min(years / p.relevant_years_for_full_score, 1.0) * 100 if years is not None else None
     raw: float | None
     if sim_component is not None and years_component is not None:
@@ -931,7 +2353,7 @@ def score_experience(
         raw = sim_component if sim_component is not None else years_component
     evidence = []
     if has_history:
-        evidence.append(f"{len(similar)} completed similar task(s) out of {len(outcomes)} reviewed")
+        evidence.append(f"{len(similar)} completed similar task(s) out of {len(merged_history)} reviewed")
     if years is not None:
         evidence.append(f"{years:.1f} year(s) of experience with the required technologies")
     return _score(
@@ -941,7 +2363,8 @@ def score_experience(
         evidence=evidence,
         details={
             "similar_task_count": len(similar),
-            "similar_task_codes": [o.task_code for o in similar][:10],
+            "similar_task_codes": [m.task_code for m in similar][:10],
+            "similar_task_similarity_sum": round(sum(m.similarity_score for m in similar), 4),
             "relevant_years": round(years, 2) if years is not None else None,
         },
     )
@@ -1018,30 +2441,119 @@ def score_reliability(summary: PerformanceSummary, config: ScoringConfig) -> Cri
 
 # 5. Available capacity
 def score_capacity(
-    requirements: TaskRequirements, availability: AvailabilityResult, config: ScoringConfig
+    requirements: TaskRequirements,
+    availability: AvailabilityResult,
+    config: ScoringConfig,
+    *,
+    snapshot: EmployeeWorkloadSnapshot | None = None,
+    slot_plan: ProposedSchedule | None = None,
 ) -> CriterionScore:
     required = requirements.estimated_hours
     capacity = availability.available_capacity_hours
-    ratio = capacity / required
-    if ratio >= 1.0:
-        raw = 50 + 50 * min((ratio - 1.0) / (config.capacity_full_score_ratio - 1.0), 1.0)
+    if not config.workload.enabled:
+        ratio = capacity / required
+        if ratio >= 1.0:
+            raw = 50 + 50 * min((ratio - 1.0) / (config.capacity_full_score_ratio - 1.0), 1.0)
+        else:
+            raw = 50 * ratio
+        evidence = [
+            f"{capacity:.1f}h free of {availability.available_working_hours:.1f}h working time in window "
+            f"for a {required:g}h task",
+        ]
+        if availability.workload_certainty.value != "CERTAIN":
+            evidence.append(f"Workload estimate is {availability.workload_certainty.value.lower()}")
+        return _score(
+            Criterion.CAPACITY,
+            raw if availability.has_schedule else None,
+            50.0,
+            evidence=evidence,
+            details={
+                "capacity_ratio": round(ratio, 3),
+                "available_capacity_hours": capacity,
+                "required_hours": required,
+                "workload_certainty": availability.workload_certainty.value,
+            },
+        )
+
+    wp = config.workload
+    h_free = (
+        sum(b.net_hours for b in availability.free_blocks)
+        if availability.free_blocks
+        else capacity
+    )
+    h_preempted = slot_plan.preempted_hours if (slot_plan is not None and slot_plan.feasible) else 0.0
+    effective_ratio = (h_free + 0.5 * h_preempted) / required
+    if effective_ratio >= 1.0:
+        s_base = 50.0 + 50.0 * min((effective_ratio - 1.0) / (config.capacity_full_score_ratio - 1.0), 1.0)
     else:
-        raw = 50 * ratio
+        s_base = 50.0 * effective_ratio
+
+    n_active = (
+        snapshot.active_wip_count
+        if snapshot is not None
+        else (
+            slot_plan.active_wip_before
+            if slot_plan is not None
+            else sum(
+                1
+                for i in availability.items
+                if i.committed_hours_in_window > _EPS or (i.remaining_hours or 0.0) > _EPS
+            )
+        )
+    )
+    p_switch = max(0, n_active) * wp.context_switch_penalty_per_task
+    p_defer = (
+        wp.preemption_base_penalty + wp.preemption_ratio_penalty * (h_preempted / required)
+        if h_preempted > _EPS
+        else 0.0
+    )
+    n_at_risk = (
+        snapshot.at_risk_count
+        if snapshot is not None
+        else sum(1 for i in availability.items if i.is_at_risk)
+    )
+    n_stale = (
+        snapshot.stale_count
+        if snapshot is not None
+        else sum(1 for i in availability.items if i.is_stale)
+    )
+    p_health = (n_at_risk * wp.at_risk_in_flight_penalty) + (n_stale * wp.stale_in_flight_penalty)
+    raw = _clamp(s_base - p_switch - p_defer - p_health, 0.0, 100.0)
+
     evidence = [
-        f"{capacity:.1f}h free of {availability.available_working_hours:.1f}h working time in window "
+        f"{_r(h_free):.1f}h free of {availability.available_working_hours:.1f}h working time in window "
         f"for a {required:g}h task",
     ]
+    if n_active > 0:
+        evidence.append(f"{n_active} active in-flight task(s) in window (-{p_switch:.1f} context-switch penalty)")
+    if h_preempted > _EPS:
+        evidence.append(
+            f"Requires {h_preempted:.1f}h advisory deferral of lower-priority work (-{p_defer:.1f} preemption penalty)"
+        )
+    if p_health > _EPS:
+        evidence.append(
+            f"In-flight workload risk adjustment (-{p_health:.1f} for {n_at_risk} at-risk / {n_stale} stale task(s))"
+        )
     if availability.workload_certainty.value != "CERTAIN":
         evidence.append(f"Workload estimate is {availability.workload_certainty.value.lower()}")
+
     return _score(
         Criterion.CAPACITY,
         raw if availability.has_schedule else None,
         50.0,
         evidence=evidence,
         details={
-            "capacity_ratio": round(ratio, 3),
+            "capacity_ratio": round(effective_ratio, 3),
             "available_capacity_hours": capacity,
+            "free_slot_hours": _r(h_free),
+            "preempted_hours": _r(h_preempted),
             "required_hours": required,
+            "active_wip_count": n_active,
+            "base_score": round(s_base, 2),
+            "context_switch_penalty": round(p_switch, 2),
+            "preemption_penalty": round(p_defer, 2),
+            "health_penalty": round(p_health, 2),
+            "slotting_mode": slot_plan.slotting_mode if slot_plan is not None else "FREE_SLOTS",
             "workload_certainty": availability.workload_certainty.value,
         },
     )
@@ -1132,19 +2644,51 @@ class CandidateInput(DomainModel):
     availability: AvailabilityResult
     outcomes: tuple[TaskOutcomeRecord, ...] = ()
     project_history: dict[UUID, int] = Field(default_factory=dict)
+    workforce_data: EmployeeWorkforceData | None = None
+    workload_snapshot: EmployeeWorkloadSnapshot | None = None
+    slot_plan: ProposedSchedule | None = None
 
 
 class RecommendationEngine:
     def __init__(self, config: ScoringConfig | None = None) -> None:
         self.config = config or ScoringConfig()
+        self.scheduler = SlotScheduler(self.config.workload, self.config.eligibility)
 
     # building blocks (also used individually by the LangGraph nodes)
     def assess_skills(self, profile: EmployeeProfile, as_of: datetime) -> dict[UUID, SkillAssessment]:
         return {s.skill_id: assess_skill(s, as_of, self.config.skills) for s in profile.skills}
 
+    def _resolve_slot_plan(
+        self, requirements: TaskRequirements, candidate: CandidateInput, as_of: datetime
+    ) -> ProposedSchedule | None:
+        if candidate.slot_plan is not None:
+            return candidate.slot_plan
+        if not self.config.workload.enabled:
+            return None
+        if candidate.workforce_data is not None:
+            return self.scheduler.plan(
+                requirements, candidate.workforce_data, candidate.availability, as_of=as_of
+            )
+        return self.scheduler.plan_from_availability(requirements, candidate.availability)
+
+    def _resolve_snapshot(
+        self, candidate: CandidateInput, as_of: datetime
+    ) -> EmployeeWorkloadSnapshot | None:
+        if candidate.workload_snapshot is not None:
+            return candidate.workload_snapshot
+        if not self.config.workload.enabled or candidate.workforce_data is None:
+            return None
+        return self.scheduler.build_snapshot(
+            candidate.workforce_data,
+            candidate.availability,
+            as_of=as_of,
+            profile=candidate.profile,
+        )
+
     def check_eligibility(
         self, requirements: TaskRequirements, candidate: CandidateInput, as_of: datetime
     ) -> EligibilityResult:
+        slot_plan = self._resolve_slot_plan(requirements, candidate, as_of)
         return evaluate_eligibility(
             requirements,
             candidate.profile,
@@ -1152,6 +2696,8 @@ class RecommendationEngine:
             self.assess_skills(candidate.profile, as_of),
             self.config.eligibility,
             as_of.date(),
+            workload_policy=self.config.workload if self.config.workload.enabled else None,
+            slot_plan=slot_plan,
         )
 
     def score_candidate(
@@ -1164,15 +2710,38 @@ class RecommendationEngine:
         cfg = self.config
         profile = candidate.profile
         assessments = self.assess_skills(profile, as_of)
+        similar_matches = rank_similar_past_tasks(
+            requirements,
+            candidate.outcomes,
+            profile.completed_tasks,
+            threshold=cfg.performance.similarity_threshold,
+        )
         summary = summarize_performance(
             profile.employee.id, candidate.outcomes, cfg.performance, requirements
         )
+        if profile.completed_tasks and len(similar_matches) > summary.similar_task_count:
+            summary = summary.model_copy(update={"similar_task_count": len(similar_matches)})
+        snapshot = self._resolve_snapshot(candidate, as_of)
+        slot_plan = self._resolve_slot_plan(requirements, candidate, as_of)
         raw_scores = [
             score_skill_match(requirements, assessments, cfg),
-            score_experience(requirements, profile, candidate.outcomes, as_of, cfg),
+            score_experience(
+                requirements,
+                profile,
+                candidate.outcomes,
+                as_of,
+                cfg,
+                matched_similar=similar_matches,
+            ),
             score_quality(summary, cfg),
             score_reliability(summary, cfg),
-            score_capacity(requirements, candidate.availability, cfg),
+            score_capacity(
+                requirements,
+                candidate.availability,
+                cfg,
+                snapshot=snapshot,
+                slot_plan=slot_plan,
+            ),
             score_complexity_fit(requirements, profile, candidate.outcomes, cfg),
             score_project_familiarity(requirements, profile, candidate.project_history),
         ]
@@ -1189,6 +2758,16 @@ class RecommendationEngine:
         if certainty != WorkloadCertainty.CERTAIN:
             missing.append(f"WORKLOAD_{certainty.value}")
         final = round(sum(c.weighted_score for c in scored), 2) if eligibility.eligible else None
+        attached_workload = (
+            snapshot.active_tasks
+            if (cfg.workload.enabled and snapshot is not None)
+            else ()
+        )
+        attached_schedule = (
+            slot_plan
+            if (cfg.workload.enabled and eligibility.eligible and slot_plan is not None and slot_plan.feasible)
+            else None
+        )
         return CandidateEvaluation(
             employee_id=profile.employee.id,
             employee_code=profile.employee.employee_code,
@@ -1206,6 +2785,9 @@ class RecommendationEngine:
             confidence_level=self._confidence_level(confidence),
             missing_information=tuple(missing),
             warnings=tuple(dict.fromkeys(eligibility.warnings + candidate.availability.warnings)),
+            current_workload=attached_workload,
+            proposed_schedule=attached_schedule,
+            similar_past_tasks=tuple(similar_matches[:5]),
         )
 
     def rank(
@@ -1213,6 +2795,8 @@ class RecommendationEngine:
         requirements: TaskRequirements,
         evaluations: Sequence[CandidateEvaluation],
         availabilities: Sequence[AvailabilityResult] = (),
+        *,
+        team_workloads: Sequence[TeamLoadSummary] = (),
     ) -> EngineResult:
         eligible = sorted(
             (e for e in evaluations if e.eligible),
@@ -1274,12 +2858,13 @@ class RecommendationEngine:
         )
         return EngineResult(
             status=status,
-            algorithm_version=ALGORITHM_VERSION,
+            algorithm_version=self.config.algorithm_version,
             scoring_config_fingerprint=self.config.fingerprint(),
             ranked=ranked,
             excluded=excluded,
             data_quality=quality,
             warnings=tuple(warnings),
+            team_workloads=tuple(team_workloads),
         )
 
     # one-shot convenience
@@ -1420,8 +3005,23 @@ def translate_evidence_ar(text: str) -> str:
     m = re.match(r"Workload estimate is (.+)", text)
     if m:
         val = m.group(1).lower()
-        ar_val = {"certain": "مؤكد", "approximate": "تقريبي", "unknown": "غير محدد"}.get(val, val)
+        ar_val = {"certain": "مؤكد", "estimated": "تقديري", "approximate": "تقريبي", "unknown": "غير محدد"}.get(
+            val, val
+        )
         return f"تقدير عبء العمل: {ar_val}"
+    m = re.match(r"(\d+) active in-flight task\(s\) in window \(-([\d.]+) context-switch penalty\)", text)
+    if m:
+        return f"{m.group(1)} مهمة/مهام نشطة حالياً في نفس النافذة (خصم تعدد المهام -{m.group(2)})"
+    m = re.match(
+        r"Requires ([\d.]+)h advisory deferral of lower-priority work \(-([\d.]+) preemption penalty\)", text
+    )
+    if m:
+        return f"يتطلب ترحيلاً استشارياً لمقدار {m.group(1)} ساعة من مهام أقل أولوية (خصم إزاحة -{m.group(2)})"
+    m = re.match(
+        r"In-flight workload risk adjustment \(-([\d.]+) for (\d+) at-risk / (\d+) stale task\(s\)\)", text
+    )
+    if m:
+        return f"تعديل مخاطر المهام الجارية (-{m.group(1)} لوجود {m.group(2)} مهمة حرجة / {m.group(3)} متوقفة)"
 
     # 5. Complexity fit
     m = re.match(r"Task complexity (\w+); capability level (\w+)", text)
@@ -1516,7 +3116,143 @@ def _runner_up_advantages(
     return edges[:2]
 
 
-def _deterministic_explanation_en(requirements: TaskRequirements, result: EngineResult) -> str:
+def _normalize_workload_items(
+    raw: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    if not raw:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        d = item.model_dump(mode="json") if isinstance(item, DomainModel) else dict(item)
+        out.append(
+            {
+                "task_code": d.get("task_code", ""),
+                "title": d.get("title", ""),
+                "priority": d.get("priority", "medium"),
+                "task_status": d.get("task_status", "IN_PROGRESS"),
+                "progress_percent": int(d.get("progress_percent", 0) or 0),
+                "remaining_hours": _r(float(d["remaining_hours"]))
+                if d.get("remaining_hours") is not None
+                else None,
+                "allocated_hours": _r(float(d["allocated_hours"]))
+                if d.get("allocated_hours") is not None
+                else None,
+                "estimated_hours": _r(float(d["estimated_hours"]))
+                if d.get("estimated_hours") is not None
+                else None,
+                "logged_hours": _r(float(d.get("logged_hours", 0.0) or 0.0)),
+                "is_blocked": bool(d.get("is_blocked", False)),
+                "is_stale": bool(d.get("is_stale", False)),
+                "is_at_risk": bool(d.get("is_at_risk", False)),
+            }
+        )
+    return out
+
+
+def _normalize_proposed_schedule(
+    raw: ProposedSchedule | Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    d = raw.model_dump(mode="json") if isinstance(raw, DomainModel) else dict(raw)
+    if d.get("feasible") is False or d.get("slotting_mode") == "INFEASIBLE":
+        return None
+    slots_out: list[dict[str, Any]] = []
+    for s in d.get("slots") or []:
+        sd = s.model_dump(mode="json") if isinstance(s, DomainModel) else dict(s)
+        start_val = sd.get("start")
+        end_val = sd.get("end")
+        start_dt = (
+            start_val
+            if isinstance(start_val, datetime)
+            else (datetime.fromisoformat(str(start_val)) if start_val else None)
+        )
+        end_dt = (
+            end_val
+            if isinstance(end_val, datetime)
+            else (datetime.fromisoformat(str(end_val)) if end_val else None)
+        )
+        slots_out.append(
+            {
+                "slot_index": int(sd.get("slot_index", 0) or 0),
+                "task_code": sd.get("task_code", ""),
+                "task_title": sd.get("task_title", ""),
+                "is_new_task": bool(sd.get("is_new_task", False)),
+                "local_date": str(sd.get("local_date", "")),
+                "start_local": start_dt.strftime("%H:%M") if start_dt else "",
+                "end_local": end_dt.strftime("%H:%M") if end_dt else "",
+                "net_hours": _r(float(sd.get("net_hours", 0.0) or 0.0)),
+            }
+        )
+    deferrals_out: list[dict[str, Any]] = []
+    for df in d.get("deferral_suggestions") or []:
+        dfd = df.model_dump(mode="json") if isinstance(df, DomainModel) else dict(df)
+        deferrals_out.append(
+            {
+                "task_code": dfd.get("task_code", ""),
+                "task_title": dfd.get("task_title", ""),
+                "current_priority": dfd.get("current_priority", "medium"),
+                "deferred_hours": _r(float(dfd.get("deferred_hours", 0.0) or 0.0)),
+                "suggested_new_end": str(dfd["suggested_new_end"])
+                if dfd.get("suggested_new_end") is not None
+                else None,
+                "advisory_only": True,
+            }
+        )
+    return {
+        "slotting_mode": d.get("slotting_mode", "FREE_SLOTS"),
+        "active_wip_before": int(d.get("active_wip_before", 0) or 0),
+        "active_wip_after": int(d.get("active_wip_after", 1) or 1),
+        "max_concurrent_tasks": int(d.get("max_concurrent_tasks", 3) or 3),
+        "total_new_task_hours": _r(float(d.get("total_new_task_hours", 0.0) or 0.0)),
+        "remaining_buffer_hours_after": _r(float(d.get("remaining_buffer_hours_after", 0.0) or 0.0)),
+        "slots": slots_out,
+        "deferral_suggestions": deferrals_out,
+    }
+
+
+def _normalize_team_context(
+    raw: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if not raw:
+        return []
+    items: list[Any] = (
+        ([raw] if "team_name" in raw else list(raw.values()))
+        if isinstance(raw, Mapping)
+        else list(raw)
+    )
+    out: list[dict[str, Any]] = []
+    for item in items:
+        d = item.model_dump(mode="json") if isinstance(item, DomainModel) else dict(item)
+        util = d.get("utilization")
+        util_pct = round(float(util) * 100.0, 1) if util is not None else None
+        out.append(
+            {
+                "team_name": d.get("team_name", ""),
+                "department_name": d.get("department_name"),
+                "member_count": int(d.get("member_count", 0) or 0),
+                "available_count": int(d.get("available_count", 0) or 0),
+                "busy_count": int(d.get("busy_count", 0) or 0),
+                "available_work_hours": _r(float(d.get("available_work_hours", 0.0) or 0.0)),
+                "committed_hours": _r(float(d.get("committed_hours", 0.0) or 0.0)),
+                "free_capacity_hours": _r(float(d.get("free_capacity_hours", 0.0) or 0.0)),
+                "utilization": util,
+                "utilization_percent": util_pct,
+                "is_saturated": bool(d.get("is_saturated", False)),
+                "active_tasks_count": int(d.get("active_tasks_count", 0) or 0),
+            }
+        )
+    return out
+
+
+def _deterministic_explanation_en(
+    requirements: TaskRequirements,
+    result: EngineResult,
+    *,
+    current_workload: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None = None,
+    proposed_schedule: ProposedSchedule | Mapping[str, Any] | None = None,
+    team_context: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None = None,
+) -> str:
     primary = result.primary
     lines: list[str] = []
     if primary is None:
@@ -1548,7 +3284,53 @@ def _deterministic_explanation_en(requirements: TaskRequirements, result: Engine
         label = _CRITERION_LABEL[c.criterion]
         suffix = "" if c.has_evidence else " (no evidence; neutral default used)"
         lines.append(f"- {label}: {'; '.join(c.evidence)}{suffix}.")
+    if primary.similar_past_tasks:
+        top_tasks = []
+        for m in primary.similar_past_tasks[:2]:
+            sim_pct = round(m.similarity_score * 100)
+            qual_txt = f", quality {m.quality_score:.0f}" if m.quality_score is not None else ""
+            top_tasks.append(f'{m.task_code} "{m.title}" ({sim_pct}% match{qual_txt})')
+        lines.append(f"- Related past tasks in profile: {'; '.join(top_tasks)}.")
     lines.append(f"- Availability status in the execution window: {primary.availability_status.value}.")
+
+    cw = _normalize_workload_items(
+        current_workload if current_workload is not None else primary.current_workload
+    )
+    ps = _normalize_proposed_schedule(
+        proposed_schedule if proposed_schedule is not None else primary.proposed_schedule
+    )
+    tc = _normalize_team_context(team_context if team_context is not None else result.team_workloads)
+    if cw:
+        parts = []
+        for t in cw[:3]:
+            rem_txt = f", {t['remaining_hours']:.1f}h remaining" if t["remaining_hours"] is not None else ""
+            parts.append(f"{t['task_code']} ({t['progress_percent']}% complete{rem_txt})")
+        lines.append(f"- Current in-flight workload: {'; '.join(parts)}.")
+    if ps:
+        new_slots = [s for s in ps["slots"] if s["is_new_task"]]
+        if new_slots:
+            slot_parts = [
+                f"{s['local_date']} {s['start_local']}–{s['end_local']} ({s['net_hours']:.1f}h)"
+                for s in new_slots[:4]
+            ]
+            lines.append(
+                f"- Proposed execution schedule ({ps['slotting_mode']}, WIP "
+                f"{ps['active_wip_after']}/{ps['max_concurrent_tasks']}): "
+                f"{'; '.join(slot_parts)}."
+            )
+        for df in ps["deferral_suggestions"]:
+            lines.append(
+                f"- Advisory deferral suggestion: consider shifting {df['deferred_hours']:.1f}h of "
+                f"{df['current_priority']}-priority task {df['task_code']} after the current window."
+            )
+    saturated_teams = [t for t in tc if t["is_saturated"] and t["utilization_percent"] is not None]
+    if saturated_teams:
+        st = saturated_teams[0]
+        lines.append(
+            f"- Team load context: {st['team_name']} is at {st['utilization_percent']:.1f}% utilization "
+            f"({st['busy_count']}/{st['member_count']} busy)."
+        )
+
     if len(result.ranked) > 1:
         runner = result.ranked[1]
         lines.append(
@@ -1573,7 +3355,14 @@ def _deterministic_explanation_en(requirements: TaskRequirements, result: Engine
     return "\n".join(lines)
 
 
-def _deterministic_explanation_ar(requirements: TaskRequirements, result: EngineResult) -> str:
+def _deterministic_explanation_ar(
+    requirements: TaskRequirements,
+    result: EngineResult,
+    *,
+    current_workload: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None = None,
+    proposed_schedule: ProposedSchedule | Mapping[str, Any] | None = None,
+    team_context: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None = None,
+) -> str:
     primary = result.primary
     lines: list[str] = []
     if primary is None:
@@ -1606,10 +3395,56 @@ def _deterministic_explanation_ar(requirements: TaskRequirements, result: Engine
         translated_items = [translate_evidence_ar(ev) for ev in c.evidence]
         suffix = "" if c.has_evidence else " (لا توجد بيانات سابقة؛ تم استخدام التقييم المحايد الافتراضي)"
         lines.append(f"- {label}: {'; '.join(translated_items)}{suffix}.")
+    if primary.similar_past_tasks:
+        top_tasks_ar = []
+        for m in primary.similar_past_tasks[:2]:
+            sim_pct = round(m.similarity_score * 100)
+            qual_txt = f"، جودة {m.quality_score:.0f}" if m.quality_score is not None else ""
+            top_tasks_ar.append(f'{m.task_code} "{m.title}" (تشابه {sim_pct}%{qual_txt})')
+        lines.append(f"- المهام السابقة المرتبطة في ملف الموظف: {'؛ '.join(top_tasks_ar)}.")
     avail_status = _AVAILABILITY_STATUS_AR.get(
         primary.availability_status.value, primary.availability_status.value
     )
     lines.append(f"- حالة التوفر في فترة التنفيذ: {avail_status}.")
+
+    cw = _normalize_workload_items(
+        current_workload if current_workload is not None else primary.current_workload
+    )
+    ps = _normalize_proposed_schedule(
+        proposed_schedule if proposed_schedule is not None else primary.proposed_schedule
+    )
+    tc = _normalize_team_context(team_context if team_context is not None else result.team_workloads)
+    if cw:
+        parts = []
+        for t in cw[:3]:
+            rem_txt = f"، متبقي {t['remaining_hours']:.1f} ساعة" if t["remaining_hours"] is not None else ""
+            parts.append(f"{t['task_code']} (أنجز {t['progress_percent']}%{rem_txt})")
+        lines.append(f"- حمل العمل الحالي: {'؛ '.join(parts)}.")
+    if ps:
+        new_slots = [s for s in ps["slots"] if s["is_new_task"]]
+        if new_slots:
+            slot_parts = [
+                f"{s['local_date']} ({s['net_hours']:.1f} ساعة: {s['start_local']}–{s['end_local']})"
+                for s in new_slots[:4]
+            ]
+            lines.append(
+                f"- الجدول الزمني المقترح للتنفيذ (المهام المتزامنة "
+                f"{ps['active_wip_after']}/{ps['max_concurrent_tasks']}): "
+                f"{'، '.join(slot_parts)}."
+            )
+        for df in ps["deferral_suggestions"]:
+            lines.append(
+                f"- توصية استشارية لمدير المشروع: يُقترح ترحيل {df['deferred_hours']:.1f} ساعة من المهمة "
+                f"{df['task_code']} إلى ما بعد نافذة التنفيذ الحالية."
+            )
+    saturated_teams = [t for t in tc if t["is_saturated"] and t["utilization_percent"] is not None]
+    if saturated_teams:
+        st = saturated_teams[0]
+        lines.append(
+            f"- حالة ضغط الفريق: فريق {st['team_name']} يعمل بنسبة إشغال {st['utilization_percent']:.1f}% "
+            f"({st['busy_count']}/{st['member_count']} مشغولون)."
+        )
+
     if len(result.ranked) > 1:
         runner = result.ranked[1]
         lines.append(
@@ -1635,12 +3470,30 @@ def _deterministic_explanation_ar(requirements: TaskRequirements, result: Engine
 
 
 def deterministic_explanation(
-    requirements: TaskRequirements, result: EngineResult, *, lang: str | None = None
+    requirements: TaskRequirements,
+    result: EngineResult,
+    *,
+    lang: str | None = None,
+    current_workload: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None = None,
+    proposed_schedule: ProposedSchedule | Mapping[str, Any] | None = None,
+    team_context: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None = None,
 ) -> str:
     use_ar = (lang == "ar") or (lang in (None, "auto") and is_arabic(requirements.title))
     if use_ar:
-        return _deterministic_explanation_ar(requirements, result)
-    return _deterministic_explanation_en(requirements, result)
+        return _deterministic_explanation_ar(
+            requirements,
+            result,
+            current_workload=current_workload,
+            proposed_schedule=proposed_schedule,
+            team_context=team_context,
+        )
+    return _deterministic_explanation_en(
+        requirements,
+        result,
+        current_workload=current_workload,
+        proposed_schedule=proposed_schedule,
+        team_context=team_context,
+    )
 
 
 def explanation_evidence(
@@ -1648,6 +3501,9 @@ def explanation_evidence(
     result: EngineResult,
     *,
     research_summary: Mapping[str, Any] | None = None,
+    current_workload: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None = None,
+    proposed_schedule: ProposedSchedule | Mapping[str, Any] | None = None,
+    team_context: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     primary = result.primary
     evidence: dict[str, Any] = {
@@ -1655,6 +3511,7 @@ def explanation_evidence(
             "title": requirements.title,
             "estimated_hours": requirements.estimated_hours,
             "complexity": requirements.complexity.value,
+            "priority": requirements.priority.value,
             "required_skills": [
                 {
                     "skill": s.skill_name,
@@ -1668,7 +3525,7 @@ def explanation_evidence(
         "warnings": list(result.warnings),
     }
     if primary is not None:
-        evidence["recommended"] = {
+        rec_payload: dict[str, Any] = {
             "name": primary.full_name,
             "employee_code": primary.employee_code,
             "suitability_score": primary.suitability_score,
@@ -1682,6 +3539,32 @@ def explanation_evidence(
                 if c.applicable
             },
         }
+        cw = _normalize_workload_items(
+            current_workload if current_workload is not None else primary.current_workload
+        )
+        if cw:
+            rec_payload["current_workload"] = cw
+        ps = _normalize_proposed_schedule(
+            proposed_schedule if proposed_schedule is not None else primary.proposed_schedule
+        )
+        if ps is not None:
+            rec_payload["proposed_schedule"] = ps
+        if primary.similar_past_tasks:
+            rec_payload["similar_past_tasks"] = [
+                {
+                    "task_code": m.task_code,
+                    "title": m.title,
+                    "project_name": m.project_name,
+                    "similarity_score": m.similarity_score,
+                    "similarity_percent": round(m.similarity_score * 100),
+                    "matched_skills": list(m.matched_skills),
+                    "shared_keywords": list(m.shared_keywords),
+                    "quality_score": m.quality_score,
+                    "on_time": m.on_time,
+                }
+                for m in primary.similar_past_tasks
+            ]
+        evidence["recommended"] = rec_payload
         evidence["alternatives"] = [
             {
                 "name": c.full_name,
@@ -1695,6 +3578,9 @@ def explanation_evidence(
                 {"criterion": e["criterion"].value, "label": e["label_en"], "delta": e["delta"]}
                 for e in _runner_up_advantages(primary, result.ranked[1])
             ]
+    tc = _normalize_team_context(team_context if team_context is not None else result.team_workloads)
+    if tc:
+        evidence["team_context"] = tc
     evidence["eligible_count"] = len(result.ranked)
     evidence["excluded_count"] = len(result.excluded)
     evidence["excluded_reasons"] = _reason_summary(result.excluded)
@@ -1752,12 +3638,29 @@ def generate_explanation(
     use_llm: bool,
     lang: str | None = None,
     research_summary: Mapping[str, Any] | None = None,
+    current_workload: Sequence[ActiveTaskSummary | Mapping[str, Any]] | None = None,
+    proposed_schedule: ProposedSchedule | Mapping[str, Any] | None = None,
+    team_context: Sequence[TeamLoadSummary | Mapping[str, Any]] | Mapping[str, Any] | None = None,
 ) -> tuple[str, str, list[str]]:
     """Returns (text, source, warnings) where source is 'deterministic' or 'llm'."""
-    fallback = deterministic_explanation(requirements, result, lang=lang)
+    fallback = deterministic_explanation(
+        requirements,
+        result,
+        lang=lang,
+        current_workload=current_workload,
+        proposed_schedule=proposed_schedule,
+        team_context=team_context,
+    )
     if not use_llm or llm is None:
         return fallback, "deterministic", []
-    evidence = explanation_evidence(requirements, result, research_summary=research_summary)
+    evidence = explanation_evidence(
+        requirements,
+        result,
+        research_summary=research_summary,
+        current_workload=current_workload,
+        proposed_schedule=proposed_schedule,
+        team_context=team_context,
+    )
     use_ar = (lang == "ar") or (lang in (None, "auto") and is_arabic(requirements.title))
     target_lang = "ar" if use_ar else "en"
     try:
@@ -1817,6 +3720,12 @@ class EmployeeService:
         if employee is None:
             raise NotFoundError("Employee not found")
         return employee
+
+    def get_profile(self, company: Company, employee_id: UUID) -> EmployeeProfile:
+        profile = self.uow.employees.get_profiles(company.id, [employee_id]).get(employee_id)
+        if profile is None:
+            raise NotFoundError("Employee not found")
+        return profile
 
     def update_employee(
         self,
@@ -2123,6 +4032,73 @@ class WorkforceService:
             for eid, d in sorted(data.items(), key=lambda kv: str(kv[0]))
         }
 
+    def team_workloads(
+        self,
+        company: Company,
+        window: ExecutionWindow,
+        as_of: datetime,
+        *,
+        team_filter: str | UUID | None = None,
+        department_filter: str | None = None,
+        min_slot_hours: float = 1.0,
+        workload_policy: WorkloadPolicy | None = None,
+    ) -> tuple[
+        list[TeamLoadSummary],
+        dict[UUID, EmployeeWorkloadSnapshot],
+        dict[UUID, AvailabilityResult],
+        dict[UUID, EmployeeProfile],
+    ]:
+        teams = self.uow.workforce.list_teams(company.id)
+        if department_filter:
+            wanted_dept = department_filter.strip().lower()
+            teams = [t for t in teams if (t.department_name or "").strip().lower() == wanted_dept]
+        if team_filter is not None:
+            if isinstance(team_filter, UUID):
+                teams = [t for t in teams if t.team_id == team_filter]
+            else:
+                tf = team_filter.strip()
+                try:
+                    tf_uid = UUID(tf)
+                except ValueError:
+                    tf_uid = None
+                teams = [
+                    t
+                    for t in teams
+                    if (tf_uid is not None and t.team_id == tf_uid)
+                    or t.team_name.strip().lower() == tf.lower()
+                ]
+        member_ids = sorted({eid for t in teams for eid in t.member_ids}, key=str)
+        if not member_ids:
+            return [], {}, {}, {}
+        profiles = self.uow.employees.get_profiles(company.id, member_ids)
+        wf_data, holidays = self.workforce_data(company, member_ids, window, as_of)
+        avail = self.calculate(wf_data, window, as_of, holidays)
+        scheduler = SlotScheduler(workload_policy or WorkloadPolicy())
+        snapshots = {
+            eid: scheduler.build_snapshot(
+                wf_data[eid],
+                avail[eid],
+                as_of=as_of,
+                company=company,
+                profile=profiles.get(eid),
+                holidays=holidays,
+            )
+            for eid in member_ids
+            if eid in wf_data and eid in avail
+        }
+        summaries = [
+            summarize_team_load(
+                t.team_id,
+                t.team_name,
+                [avail[eid] for eid in t.member_ids if eid in avail],
+                snapshots,
+                department_name=t.department_name,
+                min_slot_hours=min_slot_hours,
+            )
+            for t in teams
+        ]
+        return summaries, snapshots, avail, profiles
+
 # ===========================================================================
 # Application DI Container
 # ===========================================================================
@@ -2156,9 +4132,22 @@ class AppContainer:
         self.adapter_kind = adapter_kind
         self.schema_mapping = schema_mapping
         self.llm = llm
-        self.config = config or ScoringConfig()
+        if config is not None:
+            self.config = config
+        else:
+            self.config = ScoringConfig(
+                workload=WorkloadPolicy(
+                    enabled=settings.workload_tracking_enabled,
+                    max_concurrent_tasks=settings.max_concurrent_tasks,
+                    max_tasks_per_window=max(3, settings.max_concurrent_tasks),
+                    allow_advisory_preemption=settings.allow_advisory_preemption,
+                )
+            )
         self.engine = RecommendationEngine(self.config)
-        self.calculator = WorkforceCalculator(self.config.availability)
+        self.calculator = WorkforceCalculator(
+            self.config.availability,
+            stale_working_days=self.config.workload.stale_progress_working_days,
+        )
         self.analyzer = TaskAnalyzer(
             self.config, llm, accept_llm_estimates=settings.accept_llm_effort_estimates
         )
@@ -2185,6 +4174,14 @@ class AppContainer:
 class PerformanceData:
     outcomes: dict[UUID, tuple[TaskOutcomeRecord, ...]]
     project_history: dict[UUID, dict[UUID, int]]
+
+
+@dataclass(frozen=True)
+class WorkloadTrackingResult:
+    snapshots: dict[UUID, EmployeeWorkloadSnapshot]
+    team_workloads: dict[str, TeamLoadSummary]
+    slot_feasibility: dict[UUID, ProposedSchedule]
+    warnings: tuple[str, ...]
 
 
 class RecommendationPipeline:
@@ -2219,12 +4216,143 @@ class RecommendationPipeline:
             project_history=self.s.uow.performance.get_project_history(self.company.id, ids),
         )
 
+    def track_work(
+        self,
+        profiles: dict[UUID, EmployeeProfile],
+        workforce_data: dict[UUID, EmployeeWorkforceData],
+        availability: dict[UUID, AvailabilityResult],
+        *,
+        as_of: datetime,
+        holidays: set[date] | frozenset[date] = frozenset(),
+        requirements: TaskRequirements | None = None,
+    ) -> WorkloadTrackingResult:
+        scheduler = self.s.engine.scheduler
+        snapshots: dict[UUID, EmployeeWorkloadSnapshot] = {}
+        slot_feasibility: dict[UUID, ProposedSchedule] = {}
+        warnings: list[str] = []
+        at_risk_total = 0
+        stale_total = 0
+
+        for eid in sorted(workforce_data, key=str):
+            if eid not in availability:
+                continue
+            snap = scheduler.build_snapshot(
+                workforce_data[eid],
+                availability[eid],
+                as_of=as_of,
+                company=self.company,
+                profile=profiles.get(eid),
+                holidays=holidays,
+            )
+            snapshots[eid] = snap
+            at_risk_total += snap.at_risk_count
+            stale_total += snap.stale_count
+            warnings.extend(snap.warnings)
+            if requirements is not None:
+                slot_feasibility[eid] = scheduler.plan(
+                    requirements,
+                    workforce_data[eid],
+                    availability[eid],
+                    as_of=as_of,
+                    company=self.company,
+                    holidays=holidays,
+                )
+
+        team_records = self.s.uow.workforce.list_teams(self.company.id)
+        team_summaries: dict[str, TeamLoadSummary] = {}
+        if team_records:
+            for tr in team_records:
+                members_avail = [availability[eid] for eid in tr.member_ids if eid in availability]
+                if not members_avail:
+                    continue
+                summary = summarize_team_load(
+                    tr.team_id,
+                    tr.team_name,
+                    members_avail,
+                    snapshots,
+                    department_name=tr.department_name,
+                    min_slot_hours=scheduler.policy.min_slot_hours,
+                )
+                key = str(tr.team_id)
+                team_summaries[key] = summary
+                if summary.is_saturated:
+                    warnings.append(f"TEAM_SATURATED:{tr.team_name}")
+        else:
+            by_team: dict[str, tuple[UUID | None, str | None, list[AvailabilityResult]]] = {}
+            for eid, prof in profiles.items():
+                if eid not in availability or not prof.employee.team_name:
+                    continue
+                tname = prof.employee.team_name
+                if tname not in by_team:
+                    by_team[tname] = (prof.employee.team_id, prof.employee.department_name, [])
+                by_team[tname][2].append(availability[eid])
+            for tname, (tid, dname, m_avail) in sorted(by_team.items()):
+                summary = summarize_team_load(
+                    tid,
+                    tname,
+                    m_avail,
+                    snapshots,
+                    department_name=dname,
+                    min_slot_hours=scheduler.policy.min_slot_hours,
+                )
+                team_summaries[str(tid or tname)] = summary
+                if summary.is_saturated:
+                    warnings.append(f"TEAM_SATURATED:{tname}")
+
+        if at_risk_total:
+            warnings.append(f"AT_RISK_ACTIVE_TASKS:{at_risk_total}")
+        if stale_total:
+            warnings.append(f"STALE_ACTIVE_TASKS:{stale_total}")
+
+        return WorkloadTrackingResult(
+            snapshots=snapshots,
+            team_workloads=team_summaries,
+            slot_feasibility=slot_feasibility,
+            warnings=tuple(dict.fromkeys(warnings)),
+        )
+
+    def plan_schedules(
+        self,
+        requirements: TaskRequirements,
+        ranked: Sequence[CandidateEvaluation],
+        workforce_data: dict[UUID, EmployeeWorkforceData],
+        availability: dict[UUID, AvailabilityResult],
+        *,
+        as_of: datetime,
+        holidays: set[date] | frozenset[date] = frozenset(),
+        max_candidates: int = 4,
+    ) -> dict[UUID, ProposedSchedule]:
+        scheduler = self.s.engine.scheduler
+        out: dict[UUID, ProposedSchedule] = {}
+        for cand in ranked[:max_candidates]:
+            eid = cand.employee_id
+            if eid in workforce_data and eid in availability:
+                plan = scheduler.plan(
+                    requirements,
+                    workforce_data[eid],
+                    availability[eid],
+                    as_of=as_of,
+                    company=self.company,
+                    holidays=holidays,
+                )
+                if plan.feasible:
+                    out[eid] = plan
+            elif eid in availability:
+                plan = scheduler.plan_from_availability(requirements, availability[eid])
+                if plan.feasible:
+                    out[eid] = plan
+        return out
+
     @staticmethod
     def candidates(
         ids: list[UUID],
         profiles: dict[UUID, EmployeeProfile],
         availability: dict[UUID, AvailabilityResult],
         performance: PerformanceData | None,
+        *,
+        workforce_data: dict[UUID, EmployeeWorkforceData] | None = None,
+        snapshots: dict[UUID, EmployeeWorkloadSnapshot] | None = None,
+        slot_plans: dict[UUID, ProposedSchedule] | None = None,
     ) -> tuple[CandidateInput, ...]:
         return tuple(
             CandidateInput(
@@ -2232,6 +4360,9 @@ class RecommendationPipeline:
                 availability=availability[eid],
                 outcomes=performance.outcomes.get(eid, ()) if performance else (),
                 project_history=performance.project_history.get(eid, {}) if performance else {},
+                workforce_data=workforce_data.get(eid) if workforce_data else None,
+                workload_snapshot=snapshots.get(eid) if snapshots else None,
+                slot_plan=slot_plans.get(eid) if slot_plans else None,
             )
             for eid in ids
             if eid in profiles and eid in availability
@@ -2250,6 +4381,8 @@ class RecommendationPipeline:
         candidates: tuple[CandidateInput, ...],
         eligibility: dict[UUID, EligibilityResult],
         as_of: datetime,
+        *,
+        team_workloads: Sequence[TeamLoadSummary] = (),
     ) -> EngineResult:
         engine = self.s.engine
         evaluations = [
@@ -2261,7 +4394,7 @@ class RecommendationPipeline:
             for c in candidates
             if c.profile.employee.employment_status == EmploymentStatus.ACTIVE
         ]
-        return engine.rank(requirements, evaluations, active)
+        return engine.rank(requirements, evaluations, active, team_workloads=team_workloads)
 
     def evaluate(
         self, requirements: TaskRequirements, window: ExecutionWindow, as_of: datetime
@@ -2271,7 +4404,46 @@ class RecommendationPipeline:
         profiles = self.profiles(ids)
         data, holidays = self.workforce(ids, window, as_of)
         availability = self.availability(data, window, as_of, holidays)
-        base = self.candidates(ids, profiles, availability, None)
+        if not self.s.engine.config.workload.enabled:
+            base = self.candidates(ids, profiles, availability, None)
+            eligibility = self.eligibility(requirements, base, as_of)
+            perf = self.performance(ids) if any(r.eligible for r in eligibility.values()) else None
+            return self.rank(
+                requirements, self.candidates(ids, profiles, availability, perf), eligibility, as_of
+            )
+
+        tracked = self.track_work(
+            profiles,
+            data,
+            availability,
+            as_of=as_of,
+            holidays=holidays,
+            requirements=requirements,
+        )
+        base = self.candidates(
+            ids,
+            profiles,
+            availability,
+            None,
+            workforce_data=data,
+            snapshots=tracked.snapshots,
+            slot_plans=tracked.slot_feasibility,
+        )
         eligibility = self.eligibility(requirements, base, as_of)
         perf = self.performance(ids) if any(r.eligible for r in eligibility.values()) else None
-        return self.rank(requirements, self.candidates(ids, profiles, availability, perf), eligibility, as_of)
+        scored_candidates = self.candidates(
+            ids,
+            profiles,
+            availability,
+            perf,
+            workforce_data=data,
+            snapshots=tracked.snapshots,
+            slot_plans=tracked.slot_feasibility,
+        )
+        return self.rank(
+            requirements,
+            scored_candidates,
+            eligibility,
+            as_of,
+            team_workloads=tuple(tracked.team_workloads.values()),
+        )

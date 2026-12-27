@@ -22,14 +22,18 @@ from app.database import (
     create_session_factory,
 )
 from app.domain import (
+    AssignmentStatus,
     AvailabilityStatus,
     PresenceStatus,
     RemainingEffortBasis,
+    ScoringConfig,
     SkillVerificationStatus,
     TaskInput,
+    TaskStatus,
     WindowPreset,
+    WorkloadPolicy,
 )
-from app.engine import AppContainer, RequestContext
+from app.engine import AppContainer, RecommendationPipeline, RequestContext, task_input_from_record
 from app.schemas import ExecutionWindowRequest
 from scripts.cli import ROOT, upgrade
 from scripts.demo_data import SeedRefusedError, generate_demo_dataset, seed_demo_data, validate_dataset
@@ -124,17 +128,17 @@ def test_demo_dataset_meets_targets(pg_engine: Engine) -> None:
         def count(sql: str) -> int:
             return int(conn.execute(text(sql), {"c": nds}).scalar_one())
 
-        assert count("SELECT count(*) FROM employees WHERE company_id = :c") == 30
+        assert count("SELECT count(*) FROM employees WHERE company_id = :c") == 34
         assert count("SELECT count(*) FROM departments WHERE company_id = :c") >= 5
         assert count("SELECT count(*) FROM skills WHERE company_id = :c") >= 18
-        assert count("SELECT count(*) FROM projects WHERE company_id = :c") == 6
+        assert count("SELECT count(*) FROM projects WHERE company_id = :c") == 7
         assert (
             10
             <= count(
                 "SELECT count(*) FROM sprints s JOIN projects p ON p.id = s.project_id "
                 "WHERE p.company_id = :c"
             )
-            <= 12
+            <= 14
         )
         assert count("SELECT count(*) FROM tasks WHERE company_id = :c") >= 70
         assert (
@@ -196,6 +200,8 @@ def test_employee_360_profile(container: AppContainer, ctx: RequestContext) -> N
     assert statuses["Docker"] == SkillVerificationStatus.SELF_DECLARED  # verified vs self-declared kept apart
     assert any(e.evidence_type.value == "TASK_OUTCOME" for e in p.evidence)
     assert p.experiences and p.credentials and p.memberships
+    assert len(p.completed_tasks) == 6
+    assert all(ct.title and ct.task_code.startswith("H-") for ct in p.completed_tasks)
     assert view.performance.outcome_count == 6 and view.performance.excused_delays == 1
     assert view.weekly_scheduled_hours == 35.0
     assert view.availability.status == AvailabilityStatus.AVAILABLE
@@ -233,7 +239,7 @@ def test_tenant_isolation(container: AppContainer, ctx: RequestContext) -> None:
         # Asking for another tenant's employees through this tenant returns nothing.
         assert uow.employees.get_profiles(ctx.company.id, foreign) == {}
         assert uow.tasks.get_task_by_code(ctx.company.id, "DLT-T-1") is None
-    assert all(c.startswith("EMP-") for c in codes) and len(codes) == 30
+    assert all(c.startswith("EMP-") for c in codes) and len(codes) == 34
 
 
 def test_unit_of_work_rolls_back_without_commit(container: AppContainer, ctx: RequestContext) -> None:
@@ -260,3 +266,182 @@ def test_database_unavailable_is_translated(test_settings, ctx: RequestContext) 
 def test_window_resolution_uses_company_calendar(container: AppContainer, ctx: RequestContext) -> None:
     window = _window(container, ctx, days=1)
     assert window.start.date() == (AS_OF + timedelta(days=1)).date()  # Wed after Tue reference day
+
+
+def test_task_progress_update_history_and_team_workload_hydration(
+    container: AppContainer, ctx: RequestContext
+) -> None:
+    window = _window(container, ctx, days=3)
+    with container.uow_factory() as uow:
+        teams = uow.workforce.list_teams(ctx.company.id)
+        mobile_team = next(t for t in teams if t.team_name == "Mobile Apps")
+        assert len(mobile_team.member_ids) == 2
+        odoo_team = next(t for t in teams if t.team_name == "Odoo ERP Implementation")
+        assert len(odoo_team.member_ids) == 4
+
+        scn_09 = uow.tasks.get_task_by_code(ctx.company.id, "TASK-SCN-09")
+        assert scn_09 is not None and scn_09.title.startswith("Fix biometric checkout crash")
+
+        # Create a disposable sprint task & assignment, update 50% -> 100%, then roll back so session fixtures stay pure.
+        created = container.services(uow).tasks.create(
+            ctx.company,
+            "TMP-PROG-01",
+            TaskInput(title="Temporary progress task", estimated_hours=10),
+        )
+        upd_50 = uow.tasks.update_progress(
+            ctx.company.id,
+            "TMP-PROG-01",
+            recorded_by="pytest-manager",
+            progress_percent=50,
+            note="Halfway there",
+            as_of=AS_OF,
+        )
+        assert upd_50.new_status == TaskStatus.IN_PROGRESS
+        assert upd_50.new_progress_percent == 50
+        assert upd_50.remaining_estimated_hours == pytest.approx(5.0)
+
+        upd_100 = uow.tasks.update_progress(
+            ctx.company.id,
+            created.id,
+            recorded_by="pytest-manager",
+            progress_percent=100,
+            note="Completed",
+            as_of=AS_OF + timedelta(hours=2),
+        )
+        assert upd_100.new_status == TaskStatus.DONE
+        assert upd_100.new_progress_percent == 100
+        assert upd_100.remaining_estimated_hours == 0.0
+
+        rec, history = uow.tasks.get_progress_history(ctx.company.id, "TMP-PROG-01", limit=10)
+        assert rec.status == TaskStatus.DONE and rec.progress_percent == 100
+        assert [h.new_progress_percent for h in history] == [100, 50]
+
+        wf_data = uow.workforce.get_workforce_data(
+            ctx.company.id,
+            list(mobile_team.member_ids),
+            window_start=window.start,
+            window_end=window.end,
+            attendance_since=AS_OF - timedelta(days=14),
+        )
+        assert all(
+            a.task_status is not None and a.progress_percent is not None
+            for d in wf_data.values()
+            for a in d.assignments
+            if a.assignment_status == AssignmentStatus.ACTIVE
+        )
+
+        # Evaluate TASK-SCN-09 with workload tracking enabled on real seeded Mobile Apps team.
+        enabled_cfg = ScoringConfig(workload=WorkloadPolicy(enabled=True))
+        enabled_container = AppContainer(container.settings, container.uow_factory, None, config=enabled_cfg)
+        services = enabled_container.services(uow)
+        analysis = services.tasks.analyze(ctx.company, task_input_from_record(scn_09), persist=False)
+        assert analysis.requirements is not None
+        result = RecommendationPipeline(services, ctx.company).evaluate(analysis.requirements, window, AS_OF)
+        assert result.primary is not None
+        assert result.primary.employee_code == "EMP-010"
+        assert result.primary.proposed_schedule is not None
+        assert result.primary.proposed_schedule.feasible is True
+        assert result.primary.similar_past_tasks
+        uow.rollback()
+
+
+def test_task_completion_auto_records_on_profile_and_allows_formal_review(
+    container: AppContainer, ctx: RequestContext
+) -> None:
+    from app.database import TaskAssignmentModel
+    from app.domain import (
+        NewTaskOutcome,
+        SkillRequirementInput,
+        TaskCategory,
+        TaskComplexity,
+        TaskInput,
+    )
+
+    ahmed = _emp(container, ctx, "EMP-001")
+    with container.uow_factory() as uow:
+        before_prof = uow.employees.get_profiles(ctx.company.id, [ahmed.id])[ahmed.id]
+        before_count = len(before_prof.completed_tasks)
+        assert before_count == 6
+
+        created = container.services(uow).tasks.create(
+            ctx.company,
+            "TMP-AUTO-DONE-1",
+            TaskInput(
+                title="Implement idempotent refund webhook retry",
+                description="FastAPI refund webhook retry handler with PostgreSQL persistence",
+                estimated_hours=8,
+                complexity=TaskComplexity.MEDIUM,
+                task_category=TaskCategory.BACKEND_DEVELOPMENT,
+                required_skills=(
+                    SkillRequirementInput(skill_name="Python", minimum_level=70, mandatory=True),
+                    SkillRequirementInput(skill_name="FastAPI", minimum_level=65, mandatory=True),
+                ),
+            ),
+        )
+        uow.session.add(  # type: ignore[attr-defined]
+            TaskAssignmentModel(
+                task_id=created.id,
+                employee_id=ahmed.id,
+                assignment_status=AssignmentStatus.ACTIVE,
+                allocated_hours=8.0,
+                remaining_estimated_hours=8.0,
+                assigned_at=AS_OF,
+                started_at=AS_OF,
+                progress_percent=0,
+            )
+        )
+        uow.session.flush()  # type: ignore[attr-defined]
+
+        # 1. Completing the task immediately populates profile.completed_tasks with an unreviewed outcome
+        uow.tasks.update_progress(
+            ctx.company.id,
+            created.id,
+            recorded_by="pytest-manager",
+            status=TaskStatus.DONE,
+            as_of=AS_OF + timedelta(hours=4),
+        )
+        done_prof = uow.employees.get_profiles(ctx.company.id, [ahmed.id])[ahmed.id]
+        assert len(done_prof.completed_tasks) == before_count + 1
+        auto_ct = next(ct for ct in done_prof.completed_tasks if ct.task_code == "TMP-AUTO-DONE-1")
+        assert auto_ct.quality_score is None and auto_ct.on_time is True
+        assert set(auto_ct.required_skills) == {"Python", "FastAPI"}
+
+        # 2. Reopening DONE -> IN_PROGRESS cleans up the unreviewed auto-outcome
+        uow.tasks.update_progress(
+            ctx.company.id,
+            created.id,
+            recorded_by="pytest-manager",
+            progress_percent=60,
+            status=TaskStatus.IN_PROGRESS,
+            as_of=AS_OF + timedelta(hours=5),
+        )
+        reopened_prof = uow.employees.get_profiles(ctx.company.id, [ahmed.id])[ahmed.id]
+        assert len(reopened_prof.completed_tasks) == before_count
+
+        # 3. Completing again and recording a formal manager review upgrades the auto-outcome in place
+        uow.tasks.update_progress(
+            ctx.company.id,
+            created.id,
+            recorded_by="pytest-manager",
+            progress_percent=100,
+            as_of=AS_OF + timedelta(hours=6),
+        )
+        reviewer = _emp(container, ctx, "EMP-002")
+        outcome_id = uow.performance.record_outcome(
+            ctx.company.id,
+            NewTaskOutcome(
+                task_id=created.id,
+                employee_id=ahmed.id,
+                quality_score=94.0,
+                accepted=True,
+                rework_count=0,
+                on_time=True,
+                reviewer_id=reviewer.id,
+                reviewed_at=AS_OF + timedelta(hours=7),
+            ),
+        )
+        assert outcome_id is not None
+        reviewed_prof = uow.employees.get_profiles(ctx.company.id, [ahmed.id])[ahmed.id]
+        reviewed_ct = next(ct for ct in reviewed_prof.completed_tasks if ct.task_code == "TMP-AUTO-DONE-1")
+        assert reviewed_ct.quality_score == 94.0
+        uow.rollback()

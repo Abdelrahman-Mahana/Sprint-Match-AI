@@ -17,7 +17,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
-from app.core import Settings
+from app.core import NotFoundError, Settings
 from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
 from app.discovery import (
     MappingError,
@@ -40,6 +40,7 @@ from app.domain import (
     AuditRepository,
     Company,
     CompanyRepository,
+    CompletedTaskRecord,
     Employee,
     EmployeeProfile,
     EmployeeRepository,
@@ -73,9 +74,12 @@ from app.domain import (
     TaskComplexity,
     TaskOutcomeRecord,
     TaskPriority,
+    TaskProgressHistoryEntry,
+    TaskProgressUpdateResult,
     TaskRecord,
     TaskRepository,
     TaskStatus,
+    TeamRecord,
     ToolExecutionRecord,
     UnitOfWork,
     UnitOfWorkFactory,
@@ -977,6 +981,17 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
         wanted = set(employee_ids)
         skills = self.skills_by_employee()
         memberships = self.memberships()
+        perf_repo = AdaptivePerformanceRepository(
+            self._c,
+            self._m,
+            self._ids,
+            dialect=self._dialect,
+            company_code=self._company_code,
+            default_timezone=self._tz,
+            default_working_weekdays=self._weekdays,
+            employee_repo=self,
+        )
+        completed_by_emp = perf_repo.completed_tasks_by_employee(company_id, employee_ids)
         profiles: dict[UUID, EmployeeProfile] = {}
         for row in self.rows():
             uid = row.get("_uid")
@@ -989,6 +1004,7 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 employee=employee,
                 skills=tuple(skills.get(uid, ())),
                 memberships=tuple(memberships.get(uid, ())),
+                completed_tasks=tuple(completed_by_emp.get(uid, ())),
             )
         return profiles
 
@@ -1183,7 +1199,10 @@ class AdaptiveTaskRepository(AdaptiveRepository):
             "acceptance_criteria",
             "assignee_id",
             "skills_text",
+            "progress_percent",
+            "started_at",
             "completed_at",
+            "is_blocked",
             "quality_score",
         ):
             select_parts.append(f"{self._expr_or_null('tasks', field, alias)} AS {field}")
@@ -1265,6 +1284,18 @@ class AdaptiveTaskRepository(AdaptiveRepository):
         title = as_text(row.get("title"), 300)
         if uid is None or not title:
             return None
+        status_val = task_status(row.get("status"))
+        est_val = as_float(row.get("estimated_hours"))
+        rem_val = as_float(row.get("remaining_estimated_hours"))
+        raw_pct = as_int(row.get("progress_percent"))
+        if raw_pct is not None:
+            pct = max(0, min(100, raw_pct))
+        elif status_val == TaskStatus.DONE:
+            pct = 100
+        elif est_val and est_val > 0 and rem_val is not None:
+            pct = max(0, min(99, round((1.0 - min(rem_val / est_val, 1.0)) * 100)))
+        else:
+            pct = 0
         return TaskRecord(
             id=uid,
             company_id=self._company_id(),
@@ -1277,13 +1308,17 @@ class AdaptiveTaskRepository(AdaptiveRepository):
             description=as_text(row.get("description"), 20_000),
             complexity=task_complexity(row.get("complexity")),
             priority=task_priority(row.get("priority")),
-            status=task_status(row.get("status")),
-            estimated_hours=as_float(row.get("estimated_hours")),
-            remaining_estimated_hours=as_float(row.get("remaining_estimated_hours")),
+            status=status_val,
+            estimated_hours=est_val,
+            remaining_estimated_hours=rem_val,
             planned_start=as_datetime(row.get("planned_start")),
             deadline=as_datetime(row.get("deadline")),
             task_category=task_category(row.get("task_category")),
             acceptance_criteria=as_text(row.get("acceptance_criteria"), 10_000),
+            progress_percent=pct,
+            started_at=as_datetime(row.get("started_at")),
+            completed_at=as_datetime(row.get("completed_at")),
+            is_blocked=bool(as_bool(row.get("is_blocked"), default=False)),
         )
 
     def get_task(self, company_id: UUID, task_id: UUID) -> TaskRecord | None:
@@ -1340,6 +1375,43 @@ class AdaptiveTaskRepository(AdaptiveRepository):
 
     def create_task(self, company_id: UUID, task: NewTask) -> TaskRecord:
         raise ReadOnlySourceError("The connected database is read-only: tasks cannot be created here")
+
+    def update_progress(
+        self,
+        company_id: UUID,
+        task_ref: UUID | str,
+        *,
+        recorded_by: str,
+        progress_percent: int | None = None,
+        status: TaskStatus | None = None,
+        remaining_estimated_hours: float | None = None,
+        employee_id: UUID | None = None,
+        logged_hours_delta: float = 0.0,
+        entry_date: date | None = None,
+        is_blocked: bool | None = None,
+        blocker_reason: str | None = None,
+        note: str | None = None,
+        as_of: datetime | None = None,
+    ) -> TaskProgressUpdateResult:
+        raise ReadOnlySourceError("The connected database is read-only: task progress cannot be updated here")
+
+    def get_progress_history(
+        self, company_id: UUID, task_ref: UUID | str, *, limit: int = 10
+    ) -> tuple[TaskRecord, list[TaskProgressHistoryEntry]]:
+        record: TaskRecord | None = None
+        if isinstance(task_ref, UUID):
+            record = self.get_task(company_id, task_ref)
+        else:
+            ref_text = task_ref.strip()
+            try:
+                record = self.get_task(company_id, UUID(ref_text))
+            except ValueError:
+                record = None
+            if record is None:
+                record = self.get_task_by_code(company_id, ref_text)
+        if record is None:
+            raise NotFoundError(f"Task {str(task_ref)!r} not found")
+        return record, []
 
     def get_skill_catalog(self, company_id: UUID) -> list[Skill]:
         return AdaptiveSkillRepository(
@@ -1605,6 +1677,11 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                 status_col = ta.col("assignment_status")
                 hours_col = ta.col("allocated_hours")
                 assigned_col = ta.col("assigned_at")
+                ta_rem_col = ta.col("remaining_estimated_hours")
+                ta_pstart_col = ta.col("planned_start")
+                ta_pend_col = ta.col("planned_end")
+                ta_pct_col = ta.col("progress_percent")
+                ta_start_col = ta.col("started_at")
                 task_code_col = tasks.col("task_code")
                 sql = (
                     f"SELECT ta.{quote(emp_col)} AS emp, "
@@ -1613,9 +1690,21 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                     f"{_or_null(f't.{quote(task_code_col)}' if task_code_col else None)} AS task_code, "
                     f"{_or_null(f'ta.{quote(status_col)}' if status_col else None)} AS assignment_status, "
                     f"{_or_null(f'ta.{quote(hours_col)}' if hours_col else None)} AS allocated_hours, "
+                    f"{_or_null(f'ta.{quote(ta_rem_col)}' if ta_rem_col else None)} AS ta_remaining_hours, "
+                    f"{_or_null(f'ta.{quote(ta_pstart_col)}' if ta_pstart_col else None)} AS ta_planned_start, "
+                    f"{_or_null(f'ta.{quote(ta_pend_col)}' if ta_pend_col else None)} AS ta_planned_end, "
+                    f"{_or_null(f'ta.{quote(ta_pct_col)}' if ta_pct_col else None)} AS ta_progress_percent, "
+                    f"{_or_null(f'ta.{quote(ta_start_col)}' if ta_start_col else None)} AS ta_started_at, "
                     f"{_or_null(f'ta.{quote(assigned_col)}' if assigned_col else None)} AS assigned_at, "
+                    f"{self._expr_or_null('tasks', 'status', 't')} AS task_status, "
+                    f"{self._expr_or_null('tasks', 'priority', 't')} AS task_priority, "
+                    f"{self._expr_or_null('tasks', 'estimated_hours', 't')} AS task_estimated_hours, "
+                    f"{self._expr_or_null('tasks', 'remaining_estimated_hours', 't')} AS task_remaining_hours, "
                     f"{self._expr_or_null('tasks', 'planned_start', 't')} AS planned_start, "
                     f"{self._expr_or_null('tasks', 'deadline', 't')} AS deadline, "
+                    f"{self._expr_or_null('tasks', 'progress_percent', 't')} AS task_progress_percent, "
+                    f"{self._expr_or_null('tasks', 'started_at', 't')} AS task_started_at, "
+                    f"{self._expr_or_null('tasks', 'is_blocked', 't')} AS is_blocked, "
                     f"{self._expr_or_null('tasks', 'project_id', 't')} AS project_id "
                     f"FROM {quote(ta.actual_table or '')} AS ta "
                     f"JOIN {quote(tasks.actual_table or '')} AS t "
@@ -1626,7 +1715,7 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                 counts: dict[UUID, int] = defaultdict(int)
                 for row in rows:
                     task_uid = self._ids.remember("tasks", row["task_rid"])
-                    if task_uid is not None:
+                    if task_uid is not None and assignment_status(row.get("assignment_status")).consumes_capacity:
                         counts[task_uid] += 1
 
                 for row in rows:
@@ -1642,6 +1731,9 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                     assignment_uid = self._ids.remember("task_assignments", f"{row['task_rid']}|{row['emp']}")
                     if assignment_uid is None:
                         continue
+                    raw_ta_pct = as_int(row.get("ta_progress_percent"))
+                    raw_t_pct = as_int(row.get("task_progress_percent"))
+                    t_deadline = as_datetime(row.get("deadline"))
                     result[emp_uid].append(
                         Assignment(
                             id=assignment_uid,
@@ -1650,11 +1742,28 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                             task_title=as_text(row.get("task_title"), 300) or "Task",
                             project_id=self._ids.remember("projects", row.get("project_id")),
                             assignment_status=status,
-                            planned_start=as_datetime(row.get("planned_start"))
+                            planned_start=as_datetime(row.get("ta_planned_start"))
+                            or as_datetime(row.get("planned_start"))
                             or as_datetime(row.get("assigned_at")),
-                            planned_end=as_datetime(row.get("deadline")),
+                            planned_end=as_datetime(row.get("ta_planned_end")) or t_deadline,
                             allocated_hours=as_float(row.get("allocated_hours")),
+                            remaining_estimated_hours=as_float(row.get("ta_remaining_hours")),
+                            task_remaining_estimated_hours=as_float(row.get("task_remaining_hours")),
                             active_assignee_count=max(1, counts.get(task_uid, 1)),
+                            task_status=task_status(row.get("task_status"))
+                            if row.get("task_status") is not None
+                            else None,
+                            task_priority=task_priority(row.get("task_priority")),
+                            task_estimated_hours=as_float(row.get("task_estimated_hours")),
+                            deadline=t_deadline,
+                            progress_percent=max(0, min(100, raw_ta_pct)) if raw_ta_pct is not None else None,
+                            task_progress_percent=max(0, min(100, raw_t_pct))
+                            if raw_t_pct is not None
+                            else None,
+                            is_blocked=bool(as_bool(row.get("is_blocked"), default=False)),
+                            assigned_at=as_datetime(row.get("assigned_at")),
+                            started_at=as_datetime(row.get("ta_started_at"))
+                            or as_datetime(row.get("task_started_at")),
                         )
                     )
                 if result:
@@ -1685,9 +1794,11 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                     if t_status in (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW)
                     else AssignmentStatus.PLANNED
                 )
-                hours = as_float(row.get("remaining_estimated_hours")) or as_float(
-                    row.get("estimated_hours")
-                )
+                est_hours = as_float(row.get("estimated_hours"))
+                rem_hours = as_float(row.get("remaining_estimated_hours"))
+                hours = rem_hours if rem_hours is not None else est_hours
+                raw_t_pct = as_int(row.get("progress_percent"))
+                t_deadline = as_datetime(row.get("deadline"))
                 assignment_uid = self._ids.remember("task_assignments", f"task:{row['rid']}|{raw_assignee}")
                 if assignment_uid is None:
                     continue
@@ -1700,9 +1811,19 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                         project_id=self._ids.remember("projects", row.get("project_id")),
                         assignment_status=a_status,
                         planned_start=as_datetime(row.get("planned_start")),
-                        planned_end=as_datetime(row.get("deadline")),
-                        allocated_hours=hours if hours is not None else 8.0,
+                        planned_end=t_deadline,
+                        allocated_hours=est_hours if est_hours is not None else (hours if hours is not None else 8.0),
+                        remaining_estimated_hours=rem_hours,
+                        task_remaining_estimated_hours=rem_hours,
                         active_assignee_count=1,
+                        task_status=t_status,
+                        task_priority=task_priority(row.get("priority")),
+                        task_estimated_hours=est_hours,
+                        deadline=t_deadline,
+                        progress_percent=max(0, min(100, raw_t_pct)) if raw_t_pct is not None else None,
+                        task_progress_percent=max(0, min(100, raw_t_pct)) if raw_t_pct is not None else None,
+                        is_blocked=bool(as_bool(row.get("is_blocked"), default=False)),
+                        started_at=as_datetime(row.get("started_at")),
                     )
                 )
         return dict(result)
@@ -1781,15 +1902,118 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
         out.sort(key=lambda x: x.holiday_date)
         return out
 
+    def list_teams(self, company_id: UUID) -> list[TeamRecord]:
+        employees = self._employees().filtered()
+        grouped: dict[tuple[UUID, str], tuple[UUID | None, str | None, list[UUID]]] = {}
+        for emp in employees:
+            t_name = emp.team_name or emp.department_name or "General"
+            t_id = emp.team_id or emp.department_id or uuid5(
+                NAMESPACE_URL, f"foreign-db/teams/by-name/{t_name.strip().lower()}"
+            )
+            key = (t_id, t_name)
+            if key not in grouped:
+                grouped[key] = (emp.department_id, emp.department_name, [])
+            grouped[key][2].append(emp.id)
+        out = [
+            TeamRecord(
+                team_id=t_id,
+                team_name=t_name,
+                department_id=d_id,
+                department_name=d_name,
+                member_ids=tuple(member_ids),
+            )
+            for (t_id, t_name), (d_id, d_name, member_ids) in grouped.items()
+        ]
+        out.sort(key=lambda r: r.team_name.lower())
+        return out
+
 
 # Performance
 
 
 class AdaptivePerformanceRepository(AdaptiveRepository):
+    def _task_lookup_and_skills(
+        self, company_id: UUID
+    ) -> tuple[dict[UUID, dict[str, Any]], dict[UUID, tuple[tuple[UUID, ...], tuple[str, ...]]]]:
+        task_repo = AdaptiveTaskRepository(
+            self._c,
+            self._m,
+            self._ids,
+            dialect=self._dialect,
+            company_code=self._company_code,
+            default_timezone=self._tz,
+            default_working_weekdays=self._weekdays,
+            employee_repo=self._employees(),
+        )
+        rows = task_repo.rows()
+        by_uid: dict[UUID, dict[str, Any]] = {r["_uid"]: r for r in rows if r.get("_uid") is not None}
+        task_ids = list(by_uid)
+        if not task_ids:
+            return {}, {}
+
+        catalog = task_repo.get_skill_catalog(company_id)
+        cat_by_lower = {s.name.lower(): s for s in catalog}
+        for s in catalog:
+            for alias in s.aliases:
+                cat_by_lower.setdefault(alias.lower(), s)
+
+        req_map = task_repo._required_skills(task_ids)
+        from app.analyzer import hinted_skill_names, text_mentions
+
+        skills_info: dict[UUID, tuple[tuple[UUID, ...], tuple[str, ...]]] = {}
+        for t_uid, row in by_uid.items():
+            explicit = req_map.get(t_uid, [])
+            if explicit:
+                s_ids = tuple(s.skill_id for s in explicit if s.skill_id is not None)
+                s_names = tuple(s.skill_name for s in explicit if s.skill_name)
+                skills_info[t_uid] = (s_ids, s_names)
+                continue
+
+            inferred_ids: list[UUID] = []
+            inferred_names: list[str] = []
+            seen_names: set[str] = set()
+
+            raw_st = as_text(row.get("skills_text"), 2000)
+            if raw_st:
+                for sname in _split_skill_text(raw_st):
+                    matched_s = cat_by_lower.get(sname.lower())
+                    canon = matched_s.name if matched_s is not None else sname
+                    if canon.lower() not in seen_names:
+                        seen_names.add(canon.lower())
+                        inferred_names.append(canon)
+                        if matched_s is not None:
+                            inferred_ids.append(matched_s.id)
+
+            corpus = "\n".join(
+                p for p in (as_text(row.get("title"), 300), as_text(row.get("description"), 4000)) if p
+            )
+            if corpus and not inferred_names:
+                for s in catalog:
+                    if s.name.lower() not in seen_names and any(
+                        text_mentions(term, corpus) for term in (s.name, *s.aliases)
+                    ):
+                        seen_names.add(s.name.lower())
+                        inferred_names.append(s.name)
+                        inferred_ids.append(s.id)
+                for h_name in sorted(hinted_skill_names(corpus)):
+                    matched_s = cat_by_lower.get(h_name.lower())
+                    if matched_s is not None:
+                        if matched_s.name.lower() not in seen_names:
+                            seen_names.add(matched_s.name.lower())
+                            inferred_names.append(matched_s.name)
+                            inferred_ids.append(matched_s.id)
+                    elif h_name.lower() not in seen_names:
+                        seen_names.add(h_name.lower())
+                        inferred_names.append(h_name)
+
+            skills_info[t_uid] = (tuple(inferred_ids), tuple(inferred_names))
+        return by_uid, skills_info
+
     def get_outcomes(self, company_id: UUID, employee_ids: list[UUID]) -> dict[UUID, list[TaskOutcomeRecord]]:
         if not (employee_ids and self._has("tasks")):
             return {}
         wanted = set(employee_ids)
+        task_by_uid, skills_info = self._task_lookup_and_skills(company_id)
         result: dict[UUID, list[TaskOutcomeRecord]] = defaultdict(list)
         if self._has("task_outcomes"):
             outcomes, tasks = self._tm("task_outcomes"), self._tm("tasks")
@@ -1824,18 +2048,28 @@ class AdaptivePerformanceRepository(AdaptiveRepository):
                     if emp_uid not in wanted or task_uid is None:
                         continue
                     quality = as_float(row.get("quality"))
+                    t_row = task_by_uid.get(task_uid, {})
+                    s_ids, s_names = skills_info.get(task_uid, ((), ()))
+                    rev_dt = as_datetime(row.get("reviewed_at"))
+                    comp_dt = as_datetime(t_row.get("completed_at")) or rev_dt
                     result[emp_uid].append(
                         TaskOutcomeRecord(
                             task_id=task_uid,
                             task_code=as_text(row.get("task_code"), 80) or str(row["task_rid"]),
+                            title=as_text(t_row.get("title"), 300) or "",
+                            description=as_text(t_row.get("description"), 20_000),
                             project_id=self._ids.remember("projects", row.get("project_id")),
+                            project_name=as_text(t_row.get("project_name"), 200),
                             task_category=task_category(row.get("task_category")),
                             complexity=task_complexity(row.get("complexity")),
+                            required_skill_ids=s_ids,
+                            required_skill_names=s_names,
                             quality_score=max(0.0, min(100.0, quality)) if quality is not None else None,
                             accepted=as_bool(row.get("accepted")),
                             rework_count=max(0, as_int(row.get("rework"), 0) or 0),
                             on_time=as_bool(row.get("on_time")),
-                            reviewed_at=as_datetime(row.get("reviewed_at")),
+                            reviewed_at=rev_dt,
+                            completed_at=comp_dt,
                         )
                     )
                 if result:
@@ -1843,22 +2077,14 @@ class AdaptivePerformanceRepository(AdaptiveRepository):
 
         # Fallback: derive completed task outcomes directly from tasks.assignee_id.
         if self._col("tasks", "assignee_id"):
-            task_repo = AdaptiveTaskRepository(
-                self._c,
-                self._m,
-                self._ids,
-                dialect=self._dialect,
-                company_code=self._company_code,
-            )
-            for row in task_repo.rows():
+            for task_uid, row in task_by_uid.items():
                 if task_status(row.get("status")) != TaskStatus.DONE:
                     continue
                 raw_assignee = row.get("assignee_id")
                 if raw_assignee is None:
                     continue
                 emp_uid = self._ids.remember("employees", raw_assignee)
-                task_uid = row.get("_uid")
-                if emp_uid not in wanted or task_uid is None:
+                if emp_uid not in wanted:
                     continue
                 completed_at = as_datetime(row.get("completed_at"))
                 deadline = as_datetime(row.get("deadline"))
@@ -1881,21 +2107,69 @@ class AdaptivePerformanceRepository(AdaptiveRepository):
                         task_cat = TaskAnalyzer._infer_category(corpus, [], [])
                     else:
                         task_cat = task_category(None)
+                s_ids, s_names = skills_info.get(task_uid, ((), ()))
                 result[emp_uid].append(
                     TaskOutcomeRecord(
                         task_id=task_uid,
                         task_code=as_text(row.get("task_code"), 80) or str(row["rid"]),
+                        title=as_text(row.get("title"), 300) or "",
+                        description=as_text(row.get("description"), 20_000),
                         project_id=self._ids.remember("projects", row.get("project_id")),
+                        project_name=as_text(row.get("project_name"), 200),
                         task_category=task_cat,
                         complexity=task_complexity(row.get("complexity")),
+                        required_skill_ids=s_ids,
+                        required_skill_names=s_names,
                         quality_score=max(0.0, min(100.0, quality)) if quality is not None else None,
                         accepted=True,
                         rework_count=0,
                         on_time=on_time,
                         reviewed_at=completed_at,
+                        completed_at=completed_at,
                     )
                 )
         return dict(result)
+
+    def completed_tasks_by_employee(
+        self, company_id: UUID, employee_ids: list[UUID]
+    ) -> dict[UUID, list[CompletedTaskRecord]]:
+        outcomes_map = self.get_outcomes(company_id, employee_ids)
+        task_by_uid, _ = self._task_lookup_and_skills(company_id) if self._has("tasks") else ({}, {})
+        out: dict[UUID, list[CompletedTaskRecord]] = defaultdict(list)
+        epoch = datetime.min.replace(tzinfo=UTC)
+        for emp_uid, outcomes in outcomes_map.items():
+            items: list[CompletedTaskRecord] = []
+            for o in outcomes:
+                t_row = task_by_uid.get(o.task_id, {})
+                items.append(
+                    CompletedTaskRecord(
+                        task_id=o.task_id,
+                        task_code=o.task_code,
+                        title=o.title or o.task_code,
+                        description=o.description,
+                        project_id=o.project_id,
+                        project_name=o.project_name,
+                        task_category=o.task_category,
+                        complexity=o.complexity,
+                        estimated_hours=as_float(t_row.get("estimated_hours")),
+                        required_skill_ids=o.required_skill_ids,
+                        required_skills=o.required_skill_names,
+                        completed_at=o.completed_at or o.reviewed_at,
+                        quality_score=o.quality_score,
+                        accepted=o.accepted if o.accepted is not None else True,
+                        rework_count=o.rework_count,
+                        on_time=o.on_time,
+                    )
+                )
+            items.sort(
+                key=lambda item: (
+                    (item.completed_at.astimezone(UTC) if item.completed_at is not None else epoch),
+                    item.task_code,
+                ),
+                reverse=True,
+            )
+            out[emp_uid] = items
+        return dict(out)
 
     def get_project_history(self, company_id: UUID, employee_ids: list[UUID]) -> dict[UUID, dict[UUID, int]]:
         if not (employee_ids and self._has("tasks")):

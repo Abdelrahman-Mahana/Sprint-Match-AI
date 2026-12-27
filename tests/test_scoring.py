@@ -298,3 +298,144 @@ def test_scoring_config_validation_and_fingerprint() -> None:
         ScoringConfig(weights={Criterion.SKILL_MATCH: 1.0})
     a, b = ScoringConfig(), ScoringConfig(close_candidates_margin=5)
     assert a.fingerprint() == ScoringConfig().fingerprint() != b.fingerprint()
+
+
+def test_workload_policy_unblocks_busy_candidate_only_when_enabled() -> None:
+    from app.domain import TaskPriority, TaskStatus, WorkloadPolicy
+
+    busy_assign = assignment(
+        remaining=None,
+        allocated=25.0,
+        planned_start=local(date(2026, 11, 4), 9),
+        planned_end=local(date(2026, 11, 8), 17),
+    ).model_copy(
+        update={
+            "progress_percent": 20,  # 20h remaining -> 1h free in 21h window -> BUSY
+            "task_priority": TaskPriority.MEDIUM,
+            "task_status": TaskStatus.IN_PROGRESS,
+            "deadline": local(date(2026, 11, 12), 17),
+        }
+    )
+    emp = employee("BUSY-1")
+    wf = workforce(emp.id, assignments=(busy_assign,))
+    cand = CandidateInput(
+        profile=profile(emp, (skill("Python", 90), skill("FastAPI", 90))),
+        availability=calc.calculate(wf, W, as_of=AS_OF),
+        workforce_data=wf,
+    )
+    assert cand.availability.status == AvailabilityStatus.BUSY
+
+    # Disabled (default): excluded
+    assert engine.evaluate(requirements(hours=8), [cand], AS_OF).primary is None
+
+    # Enabled: eligible via ADVISORY_PREEMPTION (HIGH task over MEDIUM active work)
+    enabled_engine = RecommendationEngine(ScoringConfig(workload=WorkloadPolicy(enabled=True)))
+    res = enabled_engine.evaluate(requirements(hours=8), [cand], AS_OF)
+    assert res.primary is not None and res.primary.employee_code == "BUSY-1"
+    assert res.primary.proposed_schedule is not None
+    assert res.primary.proposed_schedule.slotting_mode == "ADVISORY_PREEMPTION"
+
+
+def test_multi_signal_past_task_similarity_and_profile_completed_tasks_ranking() -> None:
+    import uuid
+
+    from app.domain import CompletedTaskRecord, TaskCategory
+    from app.engine import deterministic_explanation, explanation_evidence, is_grounded, match_past_task
+    from tests.helpers import SKILL_IDS
+
+    req = requirements(
+        skills=(("Python", 75, True), ("FastAPI", 70, True), ("PostgreSQL", 50, False)),
+        hours=12,
+    ).model_copy(
+        update={
+            "title": "Build payment refund webhook API",
+            "description": "Expose idempotent FastAPI refund webhook endpoint with PostgreSQL persistence",
+        }
+    )
+
+    # Candidate 1: profile completed task closely matches skills + category + refund/webhook semantics
+    close_past = CompletedTaskRecord(
+        task_id=uuid.uuid4(),
+        task_code="H-PAY-101",
+        title="Implement payment refund webhook handler",
+        description="Idempotent refund webhook service in FastAPI and PostgreSQL",
+        project_name="Payments Gateway",
+        task_category=TaskCategory.BACKEND_DEVELOPMENT,
+        complexity=TaskComplexity.HIGH,
+        required_skill_ids=(SKILL_IDS["Python"], SKILL_IDS["FastAPI"]),
+        required_skills=("Python", "FastAPI"),
+        quality_score=93.0,
+        on_time=True,
+        completed_at=AS_OF - timedelta(days=15),
+    )
+    # Candidate 2: partial skill only, unrelated topic & category
+    distant_past = CompletedTaskRecord(
+        task_id=uuid.uuid4(),
+        task_code="H-HRP-202",
+        title="Export annual leave CSV report",
+        description="Batch script for HR leave balance archive",
+        project_name="HR Portal",
+        task_category=TaskCategory.DATA_ENGINEERING,
+        complexity=TaskComplexity.LOW,
+        required_skill_ids=(SKILL_IDS["Python"],),
+        required_skills=("Python",),
+        quality_score=85.0,
+        on_time=True,
+        completed_at=AS_OF - timedelta(days=20),
+    )
+    # Cross-lingual Arabic past task matching English refund task via bilingual domain concepts + hinted skills
+    arabic_past = CompletedTaskRecord(
+        task_id=uuid.uuid4(),
+        task_code="H-PAY-303",
+        title="تطوير واجهة برمجة استرداد المدفوعات مع FastAPI",
+        description="معالجة طلبات المرتجعات وحفظها في قاعدة بيانات PostgreSQL",
+        project_name="Payments Gateway",
+        task_category=TaskCategory.BACKEND_DEVELOPMENT,
+        complexity=TaskComplexity.MEDIUM,
+        required_skill_ids=(),
+        required_skills=(),
+        quality_score=91.0,
+        on_time=True,
+        completed_at=AS_OF - timedelta(days=10),
+    )
+
+    m_close = match_past_task(close_past, req)
+    m_distant = match_past_task(distant_past, req)
+    m_arabic = match_past_task(arabic_past, req)
+
+    assert m_close.similarity_score > m_distant.similarity_score
+    assert m_close.similarity_score >= 0.85
+    assert "title_semantics" in m_close.match_reasons
+    assert {"refund", "webhook"} & set(m_close.shared_keywords)
+    assert m_arabic.similarity_score >= 0.5
+    assert "FastAPI" in m_arabic.matched_skills
+
+    # Verify profile.completed_tasks (even with empty outcomes=()) drives score_experience & similar_past_tasks
+    emp1 = employee("EMP-CLOSE", years=5.0)
+    emp2 = employee("EMP-DIST", years=5.0)
+    base_skills = (skill("Python", 88), skill("FastAPI", 86), skill("PostgreSQL", 80))
+    c1 = CandidateInput(
+        profile=profile(emp1, base_skills).model_copy(update={"completed_tasks": (close_past, arabic_past)}),
+        availability=calc.calculate(workforce(emp1.id), W, as_of=AS_OF),
+        outcomes=(),
+    )
+    c2 = CandidateInput(
+        profile=profile(emp2, base_skills).model_copy(update={"completed_tasks": (distant_past,)}),
+        availability=calc.calculate(workforce(emp2.id), W, as_of=AS_OF),
+        outcomes=(),
+    )
+    res = engine.evaluate(req, [c2, c1], AS_OF)
+    assert res.primary is not None and res.primary.employee_code == "EMP-CLOSE"
+    assert len(res.primary.similar_past_tasks) == 2
+    assert res.primary.similar_past_tasks[0].task_code == "H-PAY-101"
+    exp1 = res.primary.criterion(Criterion.EXPERIENCE)
+    exp2 = res.ranked[1].criterion(Criterion.EXPERIENCE)
+    assert exp1 is not None and exp2 is not None and exp1.score_used > exp2.score_used
+
+    # Grounding check on deterministic explanations (EN & AR) when similar_past_tasks are rendered
+    ev = explanation_evidence(req, res)
+    assert ev["recommended"]["similar_past_tasks"]
+    en_txt = deterministic_explanation(req, res, lang="en")
+    assert "H-PAY-101" in en_txt and is_grounded(en_txt, ev, emp1.full_name)
+    ar_txt = deterministic_explanation(req, res, lang="ar")
+    assert "H-PAY-101" in ar_txt and is_grounded(ar_txt, ev, emp1.full_name)

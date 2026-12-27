@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 # LLM Prompt Templates
 # ===========================================================================
 
-PROMPT_VERSION = "prompts-1.2.0"
+PROMPT_VERSION = "prompts-1.3.0"
 
 TASK_ANALYSIS_SYSTEM = """You are a requirements analyst and sprint planning specialist.
 Extract and complete structured requirements from the task text between <task> and </task>.
@@ -58,17 +58,19 @@ Use ONLY the facts in the JSON evidence below. Never add skills, experience, ava
 history that are not in the evidence, and never reveal internal reasoning. Do not use numbers that are not
 present in the evidence. Refer to each employee by their full name exactly as written in the evidence (never a
 first name alone) and do not use gendered pronouns. Keep mandatory and optional skills distinct, as labelled in
-the evidence. When runner_up_advantages is present, state why the top match edges out the runner-up using those
-exact facts and numbers. When notable_excluded or research_context is present, briefly note why key specialists
-were excluded (e.g. overloaded or on leave) or relevant risks. When status is NO_SUITABLE_CANDIDATE, explain why
-nobody met all hard gates and give a concrete manager action (e.g. split effort or adjust window) without forcing
-a choice. Write at most 6 bullet points in English, addressed to a project manager."""
+the evidence. When recommended.similar_past_tasks is present, cite the top matched past task(s) from the employee's
+profile (task code, title, similarity_percent, and quality_score when present). When runner_up_advantages is present,
+state why the top match edges out the runner-up using those exact facts and numbers. When notable_excluded or
+research_context is present, briefly note why key specialists were excluded (e.g. overloaded or on leave) or
+relevant risks. When status is NO_SUITABLE_CANDIDATE, explain why nobody met all hard gates and give a concrete
+manager action (e.g. split effort or adjust window) without forcing a choice. Write at most 6 bullet points in
+English, addressed to a project manager."""
 
 EXPLANATION_SYSTEM_AR = """أنت مستشار ذكاء اصطناعي متخصص في صياغة حيثيات وتبريرات قرارات ترشيح وتوزيع المهام البرمجية في فرق العمل التقنية.
 اكتب تقريراً تنفيذياً موجزاً ودقيقاً للمدير باللغة العربية الفصحى.
 استند حصرياً وفقط إلى الحقائق والأرقام الواردة في ملف الأدلة (JSON evidence) المرفق أدناه.
 لا تختلق أي أرقام أو مهارات أو خبرات غير مذكورة في الأدلة، ولا تكشف خطوات التفكير الداخلي.
-اذكر اسم المطور بالكامل كما هو مكتوب في الأدلة، ووضّح أسباب اختياره من حيث المهارات الإلزامية والاختيارية والخبرة ومعدل الجودة والالتزام بالمواعيد والسعة المتاحة، مع إبراز نقطة تفوقه على أقرب بديل عند توفرها، وتوضيح أسباب استبعاد أبرز المتخصصين (مثل الإجازة أو اكتمال العبء) عند ورودها في الأدلة. وفي حالة عدم توفر مرشح مؤهل (NO_SUITABLE_CANDIDATE)، وضّح سبب الاستبعاد واقترح إجراءً عملياً للمدير دون فرض مرشح غير مؤهل.
+اذكر اسم المطور بالكامل كما هو مكتوب في الأدلة، ووضّح أسباب اختياره من حيث المهارات الإلزامية والاختيارية والخبرة ومعدل الجودة والالتزام بالمواعيد والسعة المتاحة، مع ذكر أبرز المهام السابقة المرتبطة في ملف الموظف (similar_past_tasks) ونسبة التشابه والجودة عند توفرها، وإبراز نقطة تفوقه على أقرب بديل عند توفرها، وتوضيح أسباب استبعاد أبرز المتخصصين (مثل الإجازة أو اكتمال العبء) عند ورودها في الأدلة. وفي حالة عدم توفر مرشح مؤهل (NO_SUITABLE_CANDIDATE)، وضّح سبب الاستبعاد واقترح إجراءً عملياً للمدير دون فرض مرشح غير مؤهل.
 اكتب التقرير في صورة نقاط محددة (بحد أقصى 6 نقاط) موجهة لمدير المشروع."""
 
 
@@ -241,8 +243,8 @@ def tokens(text: str) -> list[str]:
 _WORD_HINTS: dict[str, tuple[str, ...]] = {
     # ── backend / languages ──
     "backend": ("Python", "FastAPI", "Django", "Java", "Spring Boot", "Microservices"),
-    "api": ("FastAPI",),
-    "endpoint": ("FastAPI", "Microservices"),
+    "api": ("FastAPI", "Python"),
+    "endpoint": ("FastAPI", "Python", "Microservices"),
     "endpoints": ("FastAPI", "Microservices"),
     "webhook": ("FastAPI",),
     "microservice": ("Microservices", "Microservices Architecture", "Python", "Docker"),
@@ -699,6 +701,297 @@ def text_mentions(term: str, text: str) -> bool:
             if fuzzy_equals(compact, candidate):
                 return True
     return False
+
+
+# ===========================================================================
+# Bilingual Task Relatedness & Semantic Topic Overlap
+# ===========================================================================
+
+_TASK_STOPWORDS: frozenset[str] = frozenset(
+    {
+        # English functional & generic task verbs/nouns
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "for",
+        "to",
+        "in",
+        "on",
+        "of",
+        "with",
+        "by",
+        "from",
+        "at",
+        "as",
+        "is",
+        "are",
+        "be",
+        "was",
+        "were",
+        "been",
+        "into",
+        "over",
+        "under",
+        "between",
+        "across",
+        "during",
+        "before",
+        "after",
+        "that",
+        "this",
+        "these",
+        "those",
+        "it",
+        "its",
+        "they",
+        "them",
+        "their",
+        "our",
+        "must",
+        "should",
+        "can",
+        "will",
+        "need",
+        "needs",
+        "new",
+        "old",
+        "existing",
+        "current",
+        "add",
+        "adding",
+        "build",
+        "building",
+        "create",
+        "creating",
+        "implement",
+        "implementing",
+        "develop",
+        "developing",
+        "fix",
+        "fixing",
+        "resolve",
+        "resolving",
+        "update",
+        "updating",
+        "improve",
+        "improving",
+        "refactor",
+        "refactoring",
+        "design",
+        "designing",
+        "make",
+        "making",
+        "use",
+        "using",
+        "used",
+        "work",
+        "working",
+        "task",
+        "tasks",
+        "feature",
+        "features",
+        "service",
+        "services",
+        "endpoint",
+        "endpoints",
+        "system",
+        "systems",
+        "module",
+        "modules",
+        "support",
+        "handle",
+        "handler",
+        "ensure",
+        "prepare",
+        "expose",
+        "move",
+        "daily",
+        "full",
+        "partial",
+        "custom",
+        "reusable",
+        "finished",
+        "core",
+        "based",
+        "level",
+        "data",
+        # Arabic functional & generic task verbs/nouns (normalized)
+        "في",
+        "من",
+        "علي",
+        "على",
+        "الي",
+        "إلى",
+        "عن",
+        "مع",
+        "هذا",
+        "هذه",
+        "التي",
+        "الذي",
+        "او",
+        "ثم",
+        "كل",
+        "تم",
+        "عمل",
+        "مهمه",
+        "مهام",
+        "اضافه",
+        "انشاء",
+        "بناء",
+        "تعديل",
+        "تطوير",
+        "تحسين",
+        "اصلاح",
+        "حل",
+        "جديد",
+        "جديده",
+        "خدمه",
+        "خدمات",
+        "نظام",
+        "مطلوب",
+        "عاجل",
+        "طارئ",
+    }
+)
+
+# Canonical bilingual business/technical concepts so Arabic <-> English tasks match by domain meaning.
+_BILINGUAL_DOMAIN_CONCEPTS: dict[str, tuple[str, ...]] = {
+    "refund": ("refund", "refunds", "chargeback", "استرداد", "مرتجع", "مرتجعات", "استرجاع"),
+    "payment": ("payment", "payments", "payout", "payouts", "billing", "دفع", "مدفوعات", "سداد", "تحصيل"),
+    "settlement": ("settlement", "settlements", "ledger", "تسويه", "تسويات", "دفتر"),
+    "invoice": ("invoice", "invoices", "invoicing", "e-invoicing", "فاتوره", "فواتير", "فوتره", "الكترونيه"),
+    "commission": ("commission", "commissions", "عموله", "عمولات"),
+    "checkout": ("checkout", "cart", "سله", "شراء"),
+    "biometric": ("biometric", "fingerprint", "faceid", "بصمه", "بيومتري"),
+    "analytics": ("analytics", "chart", "charts", "widget", "widgets", "reporting", "report", "تحليلات", "تقارير", "احصائيات"),
+    "dashboard": ("dashboard", "dashboards", "لوحه", "داشبورد"),
+    "cache": ("cache", "caching", "redis", "كاش", "تخزين مؤقت", "رديس"),
+    "failover": ("failover", "multi-cluster", "cluster", "ha", "توافر", "عنقود", "توزيع احمال"),
+    "migration": ("migration", "migrate", "partitioning", "schema", "ترحيل", "نقل", "تقسيم"),
+    "onboarding": ("onboarding", "تاهيل", "انضمام"),
+    "webhook": ("webhook", "webhooks", "idempotent", "idempotency", "ويب هوك"),
+    "auth": ("auth", "authentication", "jwt", "oauth", "login", "مصادقه", "دخول", "صلاحيات"),
+    "query": ("query", "queries", "index", "indexes", "sql", "استعلام", "استعلامات", "فهرس", "فهارس"),
+    "pipeline": ("pipeline", "pipelines", "etl", "ingestion", "export", "warehouse", "انابيب", "مستودع"),
+    "classifier": ("classifier", "intent", "triage", "prompt", "prompts", "retrieval", "تصنيف", "توجيه"),
+    "smoke_e2e": ("smoke", "regression", "e2e", "playwright", "اختبارات", "فحص"),
+}
+
+
+def _domain_keywords_and_concepts(text: str) -> tuple[list[str], set[str], set[str]]:
+    """Return ``(ordered_display_keywords, stem_set, concept_set)`` for task title/description text."""
+    if not text or not text.strip():
+        return [], set(), set()
+    norm = normalize(text)
+    raw_words = [w for w in _TOKEN_SPLIT.split(norm) if w]
+    display: list[str] = []
+    seen_display: set[str] = set()
+    stems: set[str] = set()
+
+    for w in raw_words:
+        stripped = strip_al(w)
+        if len(stripped) < 3 and stripped not in ("ui", "ux", "qa", "ml", "ai", "db", "ci", "cd"):
+            continue
+        if w in _TASK_STOPWORDS or stripped in _TASK_STOPWORDS:
+            continue
+        word_stems = arabic_stems(stripped)
+        if word_stems & _TASK_STOPWORDS:
+            continue
+        if stripped not in seen_display:
+            display.append(stripped)
+            seen_display.add(stripped)
+        stems.add(stripped)
+        stems.update(s for s in word_stems if len(s) >= 3)
+
+    concepts: set[str] = set()
+    for concept_name, triggers in _BILINGUAL_DOMAIN_CONCEPTS.items():
+        for trig in triggers:
+            trig_norm = normalize(trig)
+            if " " in trig_norm:
+                if trig_norm in norm:
+                    concepts.add(concept_name)
+                    break
+            elif trig_norm in stems or strip_al(trig_norm) in stems:
+                concepts.add(concept_name)
+                break
+    for hinted in hinted_skill_names(text):
+        concepts.add(f"skill:{hinted.lower()}")
+    return display, stems, concepts
+
+
+def task_text_similarity(
+    req_title: str,
+    req_description: str | None,
+    past_title: str,
+    past_description: str | None,
+) -> tuple[float, tuple[str, ...]]:
+    """Compute bilingual domain-keyword & concept relatedness ``(0..1, shared_keywords)`` between two tasks."""
+    if not past_title.strip() and not (past_description or "").strip():
+        return 0.0, ()
+    if not req_title.strip() and not (req_description or "").strip():
+        return 0.0, ()
+
+    req_t_disp, req_t_stems, req_t_concepts = _domain_keywords_and_concepts(req_title)
+    _, req_d_stems, req_d_concepts = _domain_keywords_and_concepts(req_description or "")
+    past_t_disp, past_t_stems, past_t_concepts = _domain_keywords_and_concepts(past_title)
+    past_d_disp, past_d_stems, past_d_concepts = _domain_keywords_and_concepts(past_description or "")
+
+    req_all_stems = req_t_stems | req_d_stems
+    past_all_stems = past_t_stems | past_d_stems
+    req_all_concepts = req_t_concepts | req_d_concepts
+    past_all_concepts = past_t_concepts | past_d_concepts
+
+    shared_stems = req_all_stems & past_all_stems
+    shared_concepts = req_all_concepts & past_all_concepts
+
+    if not shared_stems and not shared_concepts:
+        return 0.0, ()
+
+    # Preserve human-readable shared keywords ordered with title hits first.
+    shared_kw: list[str] = []
+    seen_kw: set[str] = set()
+    for candidate in (*past_t_disp, *req_t_disp, *past_d_disp):
+        cand_stems = arabic_stems(candidate) | {candidate}
+        if cand_stems & shared_stems and candidate not in seen_kw:
+            shared_kw.append(candidate)
+            seen_kw.add(candidate)
+    if not shared_kw:
+        for c in sorted(shared_concepts):
+            if not c.startswith("skill:"):
+                shared_kw.append(c)
+
+    # 1. Title-focused overlap (past task titles are concise summaries of the deliverable).
+    past_title_hits = len(past_t_stems & req_all_stems)
+    past_title_cov = past_title_hits / len(past_t_stems) if past_t_stems else 0.0
+    req_title_hits = len(req_t_stems & past_all_stems)
+    req_title_cov = req_title_hits / len(req_t_stems) if req_t_stems else 0.0
+    title_overlap = 0.6 * past_title_cov + 0.4 * req_title_cov
+
+    # 2. Full-corpus Dice similarity over domain stems.
+    denom_stems = len(req_all_stems) + len(past_all_stems)
+    corpus_dice = (2.0 * len(shared_stems) / denom_stems) if denom_stems else 0.0
+
+    # 3. Bilingual concept & hinted-skill overlap (bridges Arabic <-> English domain terminology).
+    non_skill_concepts = {c for c in shared_concepts if not c.startswith("skill:")}
+    req_domain_concepts = {c for c in req_all_concepts if not c.startswith("skill:")}
+    past_domain_concepts = {c for c in past_all_concepts if not c.startswith("skill:")}
+    if req_domain_concepts and past_domain_concepts:
+        concept_cov = len(non_skill_concepts) / min(len(req_domain_concepts), len(past_domain_concepts))
+    elif req_all_concepts and past_all_concepts:
+        concept_cov = 0.7 * (
+            len(shared_concepts) / max(len(req_all_concepts), len(past_all_concepts))
+        )
+    else:
+        concept_cov = 0.0
+
+    lexical = max(title_overlap, corpus_dice)
+    raw = max(lexical, 0.55 * lexical + 0.45 * concept_cov, 0.85 * concept_cov)
+    # Guard against single incidental description-only word matches inflating similarity.
+    if past_title_hits == 0 and req_title_hits == 0 and not non_skill_concepts and len(shared_stems) <= 1:
+        raw = min(raw, 0.25)
+    return round(min(1.0, max(0.0, raw)), 4), tuple(shared_kw[:6])
 
 # ===========================================================================
 # Multilingual Semantic Skill Index
@@ -1239,6 +1532,7 @@ class TaskAnalyzer:
         requirements = TaskRequirements(
             task_id=task.task_id,
             title=title,
+            description=task.description,
             task_category=category,
             required_skills=tuple(skills),
             complexity=complexity,

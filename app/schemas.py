@@ -6,23 +6,30 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core import categorize
 from app.domain import (
+    ActiveTaskSummary,
     AgentMode,
+    AssignmentStatus,
     AvailabilityResult,
     AvailabilityStatus,
     CandidateEvaluation,
+    CompletedTaskRecord,
     ConfidenceLevel,
     Criterion,
+    DeferralSuggestion,
     DelayReason,
     Employee,
     Employee360,
     ExecutionTraceEntry,
     ExecutionWindow,
+    MatchedPastTask,
     PerformanceSummary,
     PresenceStatus,
+    ProposedSchedule,
+    ProposedSlot,
     RecommendationStatus,
     RunErrorRecord,
     SkillRequirementInput,
@@ -32,6 +39,8 @@ from app.domain import (
     TaskInput,
     TaskPriority,
     TaskRecord,
+    TaskStatus,
+    TeamLoadSummary,
     ToolExecutionRecord,
     WindowPreset,
     WorkloadCertainty,
@@ -209,6 +218,218 @@ class ExclusionReasonOut(ApiModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class ActiveTaskSummaryOut(ApiModel):
+    assignment_id: UUID
+    task_id: UUID
+    task_code: str
+    title: str
+    task_status: TaskStatus
+    assignment_status: AssignmentStatus
+    priority: TaskPriority
+    progress_percent: int = Field(default=0, ge=0, le=100)
+    progress_source: Literal["EXPLICIT", "INFERRED"] = "EXPLICIT"
+    estimated_hours: float | None = None
+    allocated_hours: float | None = None
+    logged_hours: float = 0.0
+    remaining_hours: float | None = None
+    committed_hours_in_window: float = 0.0
+    planned_start: datetime | None = None
+    planned_end: datetime | None = None
+    deadline: datetime | None = None
+    is_blocked: bool = False
+    blocker_reason: str | None = None
+    is_stale: bool = False
+    is_at_risk: bool = False
+    risk_deficit_hours: float = 0.0
+
+    @classmethod
+    def from_domain(cls, item: ActiveTaskSummary) -> ActiveTaskSummaryOut:
+        return cls(
+            assignment_id=item.assignment_id,
+            task_id=item.task_id,
+            task_code=item.task_code,
+            title=item.title,
+            task_status=item.task_status,
+            assignment_status=item.assignment_status,
+            priority=item.priority,
+            progress_percent=item.progress_percent,
+            progress_source=item.progress_source,
+            estimated_hours=item.estimated_hours,
+            allocated_hours=item.allocated_hours,
+            logged_hours=item.logged_hours,
+            remaining_hours=item.remaining_hours,
+            committed_hours_in_window=item.committed_hours_in_window,
+            planned_start=item.planned_start,
+            planned_end=item.planned_end,
+            deadline=item.deadline,
+            is_blocked=item.is_blocked,
+            blocker_reason=item.blocker_reason,
+            is_stale=item.is_stale,
+            is_at_risk=item.is_at_risk,
+            risk_deficit_hours=item.risk_deficit_hours,
+        )
+
+
+class ProposedSlotOut(ApiModel):
+    slot_index: int
+    task_code: str
+    task_title: str
+    is_new_task: bool
+    start: datetime
+    end: datetime
+    local_date: date
+    net_hours: float
+
+    @classmethod
+    def from_domain(cls, slot: ProposedSlot) -> ProposedSlotOut:
+        return cls(
+            slot_index=slot.slot_index,
+            task_code=slot.task_code,
+            task_title=slot.task_title,
+            is_new_task=slot.is_new_task,
+            start=slot.start,
+            end=slot.end,
+            local_date=slot.local_date,
+            net_hours=slot.net_hours,
+        )
+
+
+class DeferralSuggestionOut(ApiModel):
+    task_id: UUID
+    task_code: str
+    task_title: str
+    current_priority: TaskPriority
+    deferred_hours: float
+    current_planned_end: datetime | None = None
+    suggested_new_end: datetime | None = None
+    reason: str
+    advisory_only: Literal[True] = True
+
+    @classmethod
+    def from_domain(cls, item: DeferralSuggestion) -> DeferralSuggestionOut:
+        return cls(
+            task_id=item.task_id,
+            task_code=item.task_code,
+            task_title=item.task_title,
+            current_priority=item.current_priority,
+            deferred_hours=item.deferred_hours,
+            current_planned_end=item.current_planned_end,
+            suggested_new_end=item.suggested_new_end,
+            reason=item.reason,
+            advisory_only=item.advisory_only,
+        )
+
+
+class ProposedScheduleOut(ApiModel):
+    feasible: bool = True
+    wip_exceeded: bool = False
+    slotting_mode: Literal["FREE_SLOTS", "ADVISORY_PREEMPTION", "INFEASIBLE"] = "FREE_SLOTS"
+    active_wip_before: int = 0
+    active_wip_after: int = 1
+    parallel_wip_after: int = 1
+    max_concurrent_tasks: int = 3
+    total_new_task_hours: float = 0.0
+    free_slot_hours_used: float = 0.0
+    preempted_hours: float = 0.0
+    preemptable_hours_available: float = 0.0
+    remaining_buffer_hours_after: float = 0.0
+    slots: list[ProposedSlotOut] = Field(default_factory=list)
+    deferral_suggestions: list[DeferralSuggestionOut] = Field(default_factory=list)
+
+    @classmethod
+    def from_domain(cls, schedule: ProposedSchedule) -> ProposedScheduleOut:
+        return cls(
+            feasible=schedule.feasible,
+            wip_exceeded=schedule.wip_exceeded,
+            slotting_mode=schedule.slotting_mode,
+            active_wip_before=schedule.active_wip_before,
+            active_wip_after=schedule.active_wip_after,
+            parallel_wip_after=schedule.parallel_wip_after,
+            max_concurrent_tasks=schedule.max_concurrent_tasks,
+            total_new_task_hours=schedule.total_new_task_hours,
+            free_slot_hours_used=schedule.free_slot_hours_used,
+            preempted_hours=schedule.preempted_hours,
+            preemptable_hours_available=schedule.preemptable_hours_available,
+            remaining_buffer_hours_after=schedule.remaining_buffer_hours_after,
+            slots=[ProposedSlotOut.from_domain(s) for s in schedule.slots],
+            deferral_suggestions=[
+                DeferralSuggestionOut.from_domain(d) for d in schedule.deferral_suggestions
+            ],
+        )
+
+
+class TeamLoadSummaryOut(ApiModel):
+    team_id: UUID | None = None
+    team_name: str
+    department_name: str | None = None
+    member_count: int = 0
+    available_count: int = 0
+    partially_available_count: int = 0
+    busy_count: int = 0
+    unavailable_count: int = 0
+    available_work_hours: float = 0.0
+    committed_hours: float = 0.0
+    free_capacity_hours: float = 0.0
+    utilization: float | None = None
+    is_saturated: bool = False
+    earliest_free_slot_start: datetime | None = None
+    active_tasks_count: int = 0
+
+    @classmethod
+    def from_domain(cls, item: TeamLoadSummary) -> TeamLoadSummaryOut:
+        return cls(
+            team_id=item.team_id,
+            team_name=item.team_name,
+            department_name=item.department_name,
+            member_count=item.member_count,
+            available_count=item.available_count,
+            partially_available_count=item.partially_available_count,
+            busy_count=item.busy_count,
+            unavailable_count=item.unavailable_count,
+            available_work_hours=item.available_work_hours,
+            committed_hours=item.committed_hours,
+            free_capacity_hours=item.free_capacity_hours,
+            utilization=item.utilization,
+            is_saturated=item.is_saturated,
+            earliest_free_slot_start=item.earliest_free_slot_start,
+            active_tasks_count=item.active_tasks_count,
+        )
+
+
+class MatchedPastTaskOut(ApiModel):
+    task_id: UUID
+    task_code: str
+    title: str
+    project_name: str | None = None
+    task_category: str | None = None
+    complexity: str | None = None
+    similarity_score: float
+    matched_skills: list[str] = Field(default_factory=list)
+    shared_keywords: list[str] = Field(default_factory=list)
+    match_reasons: list[str] = Field(default_factory=list)
+    quality_score: float | None = None
+    on_time: bool | None = None
+    completed_at: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, item: MatchedPastTask) -> MatchedPastTaskOut:
+        return cls(
+            task_id=item.task_id,
+            task_code=item.task_code,
+            title=item.title,
+            project_name=item.project_name,
+            task_category=item.task_category.value if item.task_category else None,
+            complexity=item.complexity.value if item.complexity else None,
+            similarity_score=item.similarity_score,
+            matched_skills=list(item.matched_skills),
+            shared_keywords=list(item.shared_keywords),
+            match_reasons=list(item.match_reasons),
+            quality_score=item.quality_score,
+            on_time=item.on_time,
+            completed_at=item.completed_at,
+        )
+
+
 class CandidateOut(ApiModel):
     employee_id: UUID
     employee_code: str
@@ -227,6 +448,9 @@ class CandidateOut(ApiModel):
     exclusion_reasons: list[ExclusionReasonOut]
     missing_information: list[str]
     warnings: list[str]
+    current_workload: list[ActiveTaskSummaryOut] = Field(default_factory=list)
+    proposed_schedule: ProposedScheduleOut | None = None
+    similar_past_tasks: list[MatchedPastTaskOut] = Field(default_factory=list)
 
     @classmethod
     def from_evaluation(cls, e: CandidateEvaluation, *, is_arabic_task: bool = False) -> CandidateOut:
@@ -267,6 +491,11 @@ class CandidateOut(ApiModel):
             ],
             missing_information=list(e.missing_information),
             warnings=list(e.warnings),
+            current_workload=[ActiveTaskSummaryOut.from_domain(item) for item in e.current_workload],
+            proposed_schedule=ProposedScheduleOut.from_domain(e.proposed_schedule)
+            if e.proposed_schedule is not None
+            else None,
+            similar_past_tasks=[MatchedPastTaskOut.from_domain(item) for item in e.similar_past_tasks],
         )
 
 
@@ -360,6 +589,108 @@ class RecommendationResponse(ApiModel):
     resumable: bool = Field(default=False, description="FAILED run that can be resumed from its checkpoint")
     retry_of_id: UUID | None = None
     idempotent_replay: bool = False
+    team_workload_summary: list[TeamLoadSummaryOut] = Field(default_factory=list)
+
+
+# ===========================================================================
+# Task Progress, Schedule Slots & Team Load API Schemas
+# ===========================================================================
+
+
+class ScheduleSlotInput(ApiModel):
+    slot_index: int = Field(default=0, ge=0)
+    start: datetime = Field(validation_alias=AliasChoices("start", "slot_start"))
+    end: datetime = Field(validation_alias=AliasChoices("end", "slot_end"))
+    net_hours: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _valid_window(self) -> ScheduleSlotInput:
+        if self.end <= self.start:
+            raise ValueError("slot end must be after start")
+        return self
+
+
+class TaskProgressUpdateRequest(ApiModel):
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    status: TaskStatus | None = None
+    remaining_estimated_hours: float | None = Field(default=None, ge=0, le=2000)
+    employee_id: UUID | None = None
+    logged_hours_delta: float = Field(default=0.0, ge=0, le=24)
+    entry_date: date | None = None
+    is_blocked: bool | None = None
+    blocker_reason: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _normalize_status(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+
+class TaskProgressOut(ApiModel):
+    task_id: UUID
+    task_code: str
+    assignment_id: UUID | None = None
+    employee_id: UUID | None = None
+    previous_status: TaskStatus
+    new_status: TaskStatus
+    previous_progress_percent: int
+    new_progress_percent: int
+    remaining_estimated_hours: float | None = None
+    logged_hours_delta: float = 0.0
+    is_blocked: bool = False
+    blocker_reason: str | None = None
+    last_progress_at: datetime
+    history_entry_id: UUID
+
+
+class FreeBlockApiOut(ApiModel):
+    start: datetime
+    end: datetime
+    local_date: date
+    net_hours: float
+
+
+class TeamWorkloadMemberTaskOut(ApiModel):
+    task_id: UUID
+    task_code: str
+    title: str
+    task_status: TaskStatus
+    priority: TaskPriority
+    progress_percent: int = Field(ge=0, le=100)
+    remaining_hours: float | None = None
+    is_blocked: bool = False
+    is_stale: bool = False
+    is_at_risk: bool = False
+
+
+class TeamWorkloadMemberOut(ApiModel):
+    employee_id: UUID
+    employee_code: str
+    full_name: str
+    job_title: str
+    availability_status: AvailabilityStatus
+    available_capacity_hours: float
+    committed_hours: float
+    active_wip_count: int
+    free_slot_hours: float
+    active_tasks: list[TeamWorkloadMemberTaskOut] = Field(default_factory=list)
+    free_blocks: list[FreeBlockApiOut] = Field(default_factory=list)
+
+
+class TeamWorkloadDetailOut(TeamLoadSummaryOut):
+    window: ExecutionWindowOut | None = None
+    members: list[TeamWorkloadMemberOut] = Field(default_factory=list)
+
+
+class TeamWorkloadListOut(ApiModel):
+    window: ExecutionWindowOut
+    as_of: datetime
+    total_teams: int
+    saturated_teams: int
+    teams: list[TeamWorkloadDetailOut] = Field(default_factory=list)
 
 # ===========================================================================
 # Agent Run Schemas
@@ -612,6 +943,80 @@ class ToolAvailabilityOut(ToolOutput):
     warnings: list[str]
 
 
+class CompletedTaskToolOut(ToolOutput):
+    task_code: str
+    title: str
+    description_excerpt: str | None = None
+    project: str | None = None
+    task_category: str | None = None
+    complexity: str | None = None
+    estimated_hours: float | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    quality_score: float | None = None
+    accepted: bool | None = None
+    rework_count: int = 0
+    on_time: bool | None = None
+    completed_at: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, item: CompletedTaskRecord) -> CompletedTaskToolOut:
+        return cls(
+            task_code=item.task_code,
+            title=item.title,
+            description_excerpt=(item.description or "")[:240] or None,
+            project=item.project_name,
+            task_category=item.task_category.value if item.task_category else None,
+            complexity=item.complexity.value if item.complexity else None,
+            estimated_hours=item.estimated_hours,
+            required_skills=list(item.required_skills),
+            quality_score=item.quality_score,
+            accepted=item.accepted,
+            rework_count=item.rework_count,
+            on_time=item.on_time,
+            completed_at=item.completed_at,
+        )
+
+
+class MatchedPastTaskToolOut(ToolOutput):
+    task_code: str
+    title: str
+    project: str | None = None
+    task_category: str | None = None
+    complexity: str | None = None
+    similarity_score: float
+    matched_skills: list[str] = Field(default_factory=list)
+    shared_keywords: list[str] = Field(default_factory=list)
+    match_reasons: list[str] = Field(default_factory=list)
+    quality_score: float | None = None
+    on_time: bool | None = None
+    completed_at: datetime | None = None
+
+    @classmethod
+    def from_domain(cls, item: MatchedPastTask) -> MatchedPastTaskToolOut:
+        return cls(
+            task_code=item.task_code,
+            title=item.title,
+            project=item.project_name,
+            task_category=item.task_category.value if item.task_category else None,
+            complexity=item.complexity.value if item.complexity else None,
+            similarity_score=item.similarity_score,
+            matched_skills=list(item.matched_skills),
+            shared_keywords=list(item.shared_keywords),
+            match_reasons=list(item.match_reasons),
+            quality_score=item.quality_score,
+            on_time=item.on_time,
+            completed_at=item.completed_at,
+        )
+
+
+class EmployeePastTasksOut(ToolOutput):
+    employee_code: str
+    name: str
+    total_completed_tasks: int
+    completed_tasks: list[CompletedTaskToolOut] = Field(default_factory=list)
+    similar_to_current_task: list[MatchedPastTaskToolOut] = Field(default_factory=list)
+
+
 class EmployeeProfileOut(ToolOutput):
     employee: EmployeeSummaryOut
     hire_date: date | None
@@ -621,6 +1026,8 @@ class EmployeeProfileOut(ToolOutput):
     performance: ToolPerformanceOut
     availability_in_window: ToolAvailabilityOut
     current_assignments: int
+    completed_tasks: list[CompletedTaskToolOut] = Field(default_factory=list)
+    similar_past_tasks: list[MatchedPastTaskToolOut] = Field(default_factory=list)
 
 
 class EmployeeSkillsOut(ToolOutput):
@@ -735,6 +1142,13 @@ class AssignmentOut(ToolOutput):
     remaining_estimated_hours: float | None
     active_assignees: int
     logged_hours: float
+    task_status: str | None = None
+    task_priority: str | None = None
+    progress_percent: int | None = None
+    deadline: datetime | None = None
+    is_blocked: bool = False
+    is_stale: bool = False
+    is_at_risk: bool = False
 
 
 class AssignmentsOut(ToolOutput):
@@ -742,6 +1156,112 @@ class AssignmentsOut(ToolOutput):
     window_start: datetime
     window_end: datetime
     assignments: list[AssignmentOut]
+
+
+class FreeBlockOut(ToolOutput):
+    start: datetime
+    end: datetime
+    local_date: date
+    net_hours: float
+
+
+class ActiveTaskToolOut(ToolOutput):
+    task_code: str
+    title: str
+    task_status: str
+    assignment_status: str
+    priority: str
+    progress_percent: int
+    progress_source: str
+    allocated_hours: float | None = None
+    logged_hours: float = 0.0
+    remaining_hours: float | None = None
+    deadline: datetime | None = None
+    is_blocked: bool = False
+    is_stale: bool = False
+    is_at_risk: bool = False
+
+
+class EmployeeActiveTasksOut(ToolOutput):
+    employee_code: str
+    name: str
+    team: str | None = None
+    window_start: datetime
+    window_end: datetime
+    active_wip_count: int
+    free_slot_hours: float
+    active_tasks: list[ActiveTaskToolOut]
+    completed_tasks_in_window: list[ActiveTaskToolOut] = Field(default_factory=list)
+    free_blocks: list[FreeBlockOut] = Field(default_factory=list)
+
+
+class TeamMemberTaskOut(ToolOutput):
+    task_code: str
+    title: str
+    priority: str
+    progress_percent: int
+    remaining_hours: float | None = None
+    is_blocked: bool = False
+    is_stale: bool = False
+    is_at_risk: bool = False
+
+
+class TeamMemberLoadOut(ToolOutput):
+    employee_code: str
+    name: str
+    availability_status: str
+    available_capacity_hours: float
+    committed_hours: float
+    active_wip_count: int
+    active_tasks: list[TeamMemberTaskOut] = Field(default_factory=list)
+
+
+class TeamWorkloadItemOut(ToolOutput):
+    team_id: str | None = None
+    team_name: str
+    department_name: str | None = None
+    member_count: int
+    available_count: int
+    partially_available_count: int
+    busy_count: int
+    unavailable_count: int
+    utilization: float | None = None
+    is_saturated: bool
+    free_capacity_hours: float
+    earliest_free_slot_start: datetime | None = None
+    active_tasks_count: int
+    members: list[TeamMemberLoadOut] = Field(default_factory=list)
+
+
+class TeamWorkloadOut(ToolOutput):
+    window_start: datetime
+    window_end: datetime
+    total_teams: int
+    teams: list[TeamWorkloadItemOut]
+
+
+class TaskProgressHistoryItemOut(ToolOutput):
+    recorded_at: datetime
+    recorded_by: str
+    previous_status: str | None = None
+    new_status: str
+    previous_progress_percent: int | None = None
+    new_progress_percent: int
+    remaining_estimated_hours: float | None = None
+    logged_hours_delta: float = 0.0
+    is_blocked: bool = False
+    note: str | None = None
+
+
+class TaskProgressHistoryOut(ToolOutput):
+    task_code: str
+    title: str
+    status: str
+    progress_percent: int
+    is_blocked: bool
+    blocker_reason: str | None = None
+    last_progress_at: datetime | None = None
+    history: list[TaskProgressHistoryItemOut]
 
 
 class WorkloadItemOut(ToolOutput):
@@ -841,8 +1361,10 @@ class TaskSkillsOut(ToolOutput):
 
 class SimilarTaskOut(ToolOutput):
     task_code: str
+    title: str = ""
     task_category: str | None
     complexity: str | None
+    skills: list[str] = Field(default_factory=list)
     similarity: float
     completed_by: list[str]
     average_quality: float | None

@@ -58,7 +58,29 @@ def test_get_employee_profile(container: AppContainer, ctx: RequestContext, stat
     assert (
         out["performance"]["outcomes_reviewed"] > 0 and out["availability_in_window"]["status"] == "AVAILABLE"
     )
+    assert out["completed_tasks"] and out["similar_past_tasks"]
     assert rec["result_summary"]["employee_codes"] == ["EMP-001"]
+
+
+def test_get_employee_past_tasks(
+    container: AppContainer, ctx: RequestContext, state: dict[str, Any]
+) -> None:
+    out, rec = run_one(container, ctx, state, "get_employee_past_tasks", employee_id="EMP-001")
+    assert rec["status"] == "ok" and out["employee_code"] == "EMP-001"
+    assert out["total_completed_tasks"] == 6 and len(out["completed_tasks"]) == 6
+    assert out["similar_to_current_task"]
+    assert all(m["similarity_score"] >= 0.5 for m in out["similar_to_current_task"])
+    assert all(ct["title"] and ct["task_code"] for ct in out["completed_tasks"])
+
+    filtered, _ = run_one(
+        container,
+        ctx,
+        state,
+        "get_employee_past_tasks",
+        employee_id="EMP-001",
+        task_category="machine_learning",
+    )
+    assert filtered["total_completed_tasks"] == 6 and filtered["completed_tasks"] == []
 
 
 def test_get_employee_skills(container: AppContainer, ctx: RequestContext, state: dict[str, Any]) -> None:
@@ -189,6 +211,17 @@ def test_search_similar_tasks(container: AppContainer, ctx: RequestContext, stat
     )
     assert out["results"] and out["results"][0]["similarity"] >= out["results"][-1]["similarity"]
     assert any("EMP-001" in r["completed_by"] for r in out["results"])
+    assert all(r["title"] for r in out["results"])
+
+    by_query, _ = run_one(
+        container,
+        ctx,
+        state,
+        "search_similar_tasks",
+        query="payment refund webhook API",
+        limit=5,
+    )
+    assert by_query["results"] and by_query["criteria"]["query"] == "payment refund webhook API"
 
 
 def test_evaluate_employee_eligibility(
@@ -234,6 +267,70 @@ def test_explain_exclusion_reason(
     out, _ = run_one(container, ctx, state, "explain_exclusion_reason", employee_id="EMP-004")
     assert not out["eligible"] and out["reasons"][0]["code"] == "ON_LEAVE_DURING_WINDOW"
     assert out["summary"].startswith("Excluded by")
+
+
+def test_get_team_workload(container: AppContainer, ctx: RequestContext, state: dict[str, Any]) -> None:
+    out, rec = run_one(container, ctx, state, "get_team_workload", team="Mobile Apps")
+    assert rec["status"] == "ok" and out["total_teams"] == 1
+    mob = out["teams"][0]
+    assert mob["team_name"] == "Mobile Apps"
+    assert any(m["employee_code"] == "EMP-010" for m in mob["members"])
+    assert any(t["task_code"] for m in mob["members"] for t in m["active_tasks"])
+
+    # Does NOT consume max_profile_expansions (max_profile_expansions=1 still allows a subsequent profile call)
+    limited_ctx = agent_context(container, ctx, max_profile_expansions=1)
+    msgs, recs = execute(
+        limited_ctx,
+        state,
+        call("get_team_workload", "tw1"),
+        call("get_employee_profile", "ep1", employee_id="EMP-001"),
+    )
+    assert [r["status"] for r in recs] == ["ok", "ok"]
+    assert content(msgs[0])["total_teams"] >= 1
+
+
+def test_get_employee_active_tasks(
+    container: AppContainer, ctx: RequestContext, state: dict[str, Any]
+) -> None:
+    out, rec = run_one(container, ctx, state, "get_employee_active_tasks", employee_id="EMP-010")
+    assert rec["status"] == "ok" and out["employee_code"] == "EMP-010"
+    assert out["active_wip_count"] >= 1 and out["active_tasks"]
+    assert all(0 <= t["progress_percent"] <= 100 for t in out["active_tasks"])
+    assert out["free_blocks"]
+
+    # Consumes profile expansion budget because it takes employee_id
+    limited_ctx = agent_context(container, ctx, max_profile_expansions=1)
+    _, recs = execute(
+        limited_ctx,
+        state,
+        call("get_employee_active_tasks", "at1", employee_id="EMP-010"),
+        call("get_employee_active_tasks", "at2", employee_id="EMP-002"),
+    )
+    assert recs[0]["status"] == "ok"
+    assert recs[1]["status"] == "rejected" and recs[1]["error_code"] == "PROFILE_EXPANSION_LIMIT"
+
+
+def test_get_task_progress_history(
+    container: AppContainer, ctx: RequestContext, state: dict[str, Any]
+) -> None:
+    # Seed a progress update on an open task and read its history through the read-only tool
+    with container.uow_factory() as uow:
+        upd = uow.tasks.update_progress(
+            ctx.company.id,
+            "TASK-BL-01",
+            recorded_by="pytest-tools",
+            progress_percent=45,
+            note="Initial progress check",
+            as_of=AS_OF,
+        )
+        uow.commit()
+        assert upd.new_progress_percent == 45
+
+    out, rec = run_one(container, ctx, state, "get_task_progress_history", task_id="TASK-BL-01", limit=5)
+    assert rec["status"] == "ok" and out["task_code"] == "TASK-BL-01"
+    assert out["progress_percent"] == 45
+    assert out["history"] and out["history"][0]["new_progress_percent"] == 45
+    assert out["history"][0]["note"] == "Initial progress check"
 
 
 def test_every_registered_tool_was_executed_in_this_module() -> None:

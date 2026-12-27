@@ -304,3 +304,11 @@ def test_dst_transition_keeps_shift_length() -> None:
 def test_next_working_days_skip_weekend_and_holidays() -> None:
     days = next_working_days(WED, 3, SUN_THU, {SUN})
     assert days == [THU, date(2026, 11, 9), date(2026, 11, 10)]
+
+
+def test_availability_exposes_free_blocks_matching_capacity() -> None:
+    a = assignment(remaining=4, planned_start=local(WED, 9), planned_end=local(SUN, 17), allocated=20)
+    r = calc.calculate(workforce(assignments=(a,)), W, as_of=AS_OF)
+    assert r.available_capacity_hours == 17.0
+    assert len(r.free_blocks) == 3
+    assert sum(b.net_hours for b in r.free_blocks) == pytest.approx(17.0)

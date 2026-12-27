@@ -6,12 +6,13 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from enum import StrEnum
 from types import TracebackType
 from typing import Any, Self
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
     Boolean,
@@ -31,11 +32,13 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    and_,
     create_engine,
     delete,
     exists,
     false,
     func,
+    or_,
     select,
     text,
 )
@@ -64,6 +67,7 @@ from app.domain import (
     Commitment,
     Company,
     CompanyRepository,
+    CompletedTaskRecord,
     Credential,
     CredentialType,
     Criterion,
@@ -99,6 +103,7 @@ from app.domain import (
     RequirementSource,
     RunErrorRecord,
     ScheduleDay,
+    ScheduleSlotRecord,
     Skill,
     SkillEvidence,
     SkillVerificationStatus,
@@ -110,9 +115,12 @@ from app.domain import (
     TaskDependencyRef,
     TaskOutcomeRecord,
     TaskPriority,
+    TaskProgressHistoryEntry,
+    TaskProgressUpdateResult,
     TaskRecord,
     TaskRepository,
     TaskStatus,
+    TeamRecord,
     ToolExecutionRecord,
     ToolExecutionStatus,
     WorkforceRepository,
@@ -471,6 +479,12 @@ class TaskModel(TimestampMixin, Base):
     requires_project_membership: Mapped[bool] = mapped_column(Boolean, server_default=false())
     # Hard constraint: names of certifications an assignee must hold (valid, not rejected) - see eligibility.
     required_certifications: Mapped[list[str]] = mapped_column(ARRAY(String(120)), server_default="{}")
+    progress_percent: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    blocker_reason: Mapped[str | None] = mapped_column(String(500))
 
     __table_args__ = (
         UniqueConstraint("company_id", "task_code"),
@@ -482,6 +496,7 @@ class TaskModel(TimestampMixin, Base):
         CheckConstraint(
             "deadline IS NULL OR planned_start IS NULL OR deadline > planned_start", name="task_dates"
         ),
+        CheckConstraint("progress_percent BETWEEN 0 AND 100", name="progress_percent_range"),
         Index("ix_tasks_company_status", "company_id", "status"),
         Index("ix_tasks_project", "project_id"),
     )
@@ -601,6 +616,13 @@ class TaskAssignmentModel(Base):
     allocated_hours: Mapped[float | None] = mapped_column(Numeric(7, 2))
     remaining_estimated_hours: Mapped[float | None] = mapped_column(Numeric(7, 2))
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    progress_percent: Mapped[int | None] = mapped_column(SmallInteger)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
     __table_args__ = (
         UniqueConstraint("task_id", "employee_id"),
@@ -613,7 +635,71 @@ class TaskAssignmentModel(Base):
             "planned_end IS NULL OR planned_start IS NULL OR planned_end > planned_start",
             name="assignment_dates",
         ),
+        CheckConstraint(
+            "progress_percent IS NULL OR progress_percent BETWEEN 0 AND 100",
+            name="progress_percent_range",
+        ),
         Index("ix_task_assignments_employee_status", "employee_id", "assignment_status"),
+    )
+
+
+class TaskScheduleSlotModel(Base):
+    """Scheduled execution time slot for one employee's task assignment."""
+
+    __tablename__ = "task_schedule_slots"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("task_assignments.id", ondelete="CASCADE"), index=True
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
+    slot_index: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    slot_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    slot_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    net_hours: Mapped[float] = mapped_column(Numeric(6, 2))
+    slot_status: Mapped[str] = mapped_column(String(24), default="PLANNED", server_default="PLANNED")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("slot_end > slot_start", name="window"),
+        CheckConstraint("net_hours > 0", name="hours_pos"),
+        CheckConstraint("slot_index >= 0", name="idx"),
+        UniqueConstraint("assignment_id", "slot_index"),
+        Index("ix_task_schedule_slots_emp_window", "employee_id", "slot_start", "slot_end"),
+    )
+
+
+class TaskProgressHistoryModel(Base):
+    """Append-only audit trail of task status and completion progress updates."""
+
+    __tablename__ = "task_progress_history"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    assignment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("task_assignments.id", ondelete="SET NULL")
+    )
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("employees.id", ondelete="SET NULL")
+    )
+    recorded_by: Mapped[str] = mapped_column(String(120))
+    previous_status: Mapped[str | None] = mapped_column(String(32))
+    new_status: Mapped[str] = mapped_column(String(32))
+    previous_progress_percent: Mapped[int | None] = mapped_column(SmallInteger)
+    new_progress_percent: Mapped[int] = mapped_column(SmallInteger)
+    remaining_estimated_hours: Mapped[float | None] = mapped_column(Numeric(7, 2))
+    logged_hours_delta: Mapped[float] = mapped_column(Numeric(5, 2), default=0.0, server_default="0")
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    note: Mapped[str | None] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("new_progress_percent BETWEEN 0 AND 100", name="new_pct"),
+        Index("ix_task_progress_history_task_time", "task_id", "recorded_at"),
     )
 
 
@@ -1255,6 +1341,8 @@ class SqlEmployeeRepository(SqlRepository):
                 ProjectMembership(project_id=pm.project_id, project_name=pname, role=pm.role)
             )
 
+        completed_tasks_map = self._load_completed_tasks(company_id, ids)
+
         return {
             eid: EmployeeProfile(
                 employee=emp,
@@ -1263,9 +1351,121 @@ class SqlEmployeeRepository(SqlRepository):
                 experiences=tuple(experiences.get(eid, [])),
                 credentials=tuple(credentials.get(eid, [])),
                 memberships=tuple(memberships.get(eid, [])),
+                completed_tasks=tuple(completed_tasks_map.get(eid, [])),
             )
             for eid, emp in employees.items()
         }
+
+    def _load_completed_tasks(
+        self, company_id: UUID, employee_ids: list[UUID]
+    ) -> dict[UUID, list[CompletedTaskRecord]]:
+        if not employee_ids:
+            return {}
+        done_assign_rows = self._execute(
+            select(
+                TaskAssignmentModel.employee_id,
+                TaskAssignmentModel.completed_at,
+                TaskModel,
+                ProjectModel.name,
+                TaskOutcomeModel,
+            )
+            .join(TaskModel, TaskModel.id == TaskAssignmentModel.task_id)
+            .outerjoin(ProjectModel, ProjectModel.id == TaskModel.project_id)
+            .outerjoin(
+                TaskOutcomeModel,
+                and_(
+                    TaskOutcomeModel.task_id == TaskModel.id,
+                    TaskOutcomeModel.employee_id == TaskAssignmentModel.employee_id,
+                ),
+            )
+            .where(
+                TaskModel.company_id == company_id,
+                TaskModel.status == TaskStatus.DONE,
+                TaskAssignmentModel.employee_id.in_(employee_ids),
+                or_(
+                    TaskAssignmentModel.assignment_status == AssignmentStatus.COMPLETED,
+                    TaskOutcomeModel.id.is_not(None),
+                ),
+            )
+        ).all()
+
+        seen_pairs = {(emp_id, t.id) for emp_id, _, t, _, _ in done_assign_rows}
+        outcome_only_rows = self._execute(
+            select(
+                TaskOutcomeModel.employee_id,
+                TaskOutcomeModel.reviewed_at,
+                TaskModel,
+                ProjectModel.name,
+                TaskOutcomeModel,
+            )
+            .join(TaskModel, TaskModel.id == TaskOutcomeModel.task_id)
+            .outerjoin(ProjectModel, ProjectModel.id == TaskModel.project_id)
+            .where(
+                TaskModel.company_id == company_id,
+                TaskModel.status == TaskStatus.DONE,
+                TaskOutcomeModel.employee_id.in_(employee_ids),
+            )
+        ).all()
+
+        combined_rows = list(done_assign_rows)
+        for row in outcome_only_rows:
+            if (row[0], row[2].id) not in seen_pairs:
+                combined_rows.append(row)
+                seen_pairs.add((row[0], row[2].id))
+
+        if not combined_rows:
+            return {}
+
+        task_ids = list({r[2].id for r in combined_rows})
+        task_skills: dict[UUID, list[tuple[UUID, str]]] = defaultdict(list)
+        for task_id, skill_id, skill_name in self._execute(
+            select(TaskRequiredSkillModel.task_id, SkillModel.id, SkillModel.name)
+            .join(SkillModel, SkillModel.id == TaskRequiredSkillModel.skill_id)
+            .where(TaskRequiredSkillModel.task_id.in_(task_ids))
+            .order_by(TaskRequiredSkillModel.is_mandatory.desc(), SkillModel.name)
+        ).all():
+            task_skills[task_id].append((skill_id, skill_name))
+
+        grouped: dict[UUID, list[CompletedTaskRecord]] = defaultdict(list)
+        epoch = datetime.min.replace(tzinfo=UTC)
+        for emp_id, assign_completed_at, t, pname, outcome in combined_rows:
+            comp_at = (
+                assign_completed_at
+                or t.completed_at
+                or (outcome.reviewed_at if outcome is not None else None)
+            )
+            sk_pairs = task_skills.get(t.id, [])
+            grouped[emp_id].append(
+                CompletedTaskRecord(
+                    task_id=t.id,
+                    task_code=t.task_code,
+                    title=t.title,
+                    description=t.description,
+                    project_id=t.project_id,
+                    project_name=pname,
+                    task_category=t.task_category,
+                    complexity=t.complexity,
+                    estimated_hours=to_float(t.estimated_hours),
+                    required_skill_ids=tuple(sid for sid, _ in sk_pairs),
+                    required_skills=tuple(sname for _, sname in sk_pairs),
+                    completed_at=comp_at,
+                    quality_score=to_float(outcome.quality_score) if outcome is not None else None,
+                    accepted=outcome.accepted if outcome is not None else True,
+                    rework_count=outcome.rework_count if outcome is not None else 0,
+                    on_time=outcome.on_time if outcome is not None else None,
+                )
+            )
+
+        for emp_id, items in grouped.items():
+            items.sort(
+                key=lambda item: (
+                    (item.completed_at.astimezone(UTC) if item.completed_at is not None else epoch),
+                    item.task_code,
+                ),
+                reverse=True,
+            )
+            grouped[emp_id] = items
+        return dict(grouped)
 
 # ===========================================================================
 # Task Repository
@@ -1346,6 +1546,12 @@ class SqlTaskRepository(SqlRepository):
             required_skills=tuple(skills),
             required_certifications=tuple(m.required_certifications or ()),
             dependencies=tuple(dependencies or ()),
+            progress_percent=int(m.progress_percent or 0),
+            started_at=m.started_at,
+            completed_at=m.completed_at,
+            last_progress_at=m.last_progress_at,
+            is_blocked=bool(m.is_blocked),
+            blocker_reason=m.blocker_reason,
         )
 
     def _select(self, company_id: UUID) -> Select[TaskModel, str]:
@@ -1447,6 +1653,425 @@ class SqlTaskRepository(SqlRepository):
         created = self.get_task(company_id, model.id)
         assert created is not None
         return created
+
+    def _resolve_task_model(self, company_id: UUID, task_ref: UUID | str) -> TaskModel:
+        if isinstance(task_ref, UUID):
+            stmt = select(TaskModel).where(TaskModel.company_id == company_id, TaskModel.id == task_ref)
+            found = self._execute(stmt).scalar_one_or_none()
+            if found is not None:
+                return found
+            raise NotFoundError(f"Task {str(task_ref)!r} not found")
+
+        ref_text = task_ref.strip()
+        if not ref_text:
+            raise NotFoundError("Task reference cannot be empty")
+        try:
+            parsed_uid = UUID(ref_text)
+        except ValueError:
+            parsed_uid = None
+
+        if parsed_uid is not None:
+            found = self._execute(
+                select(TaskModel).where(TaskModel.company_id == company_id, TaskModel.id == parsed_uid)
+            ).scalar_one_or_none()
+            if found is not None:
+                return found
+
+        found = self._execute(
+            select(TaskModel).where(
+                TaskModel.company_id == company_id,
+                func.upper(TaskModel.task_code) == ref_text.upper(),
+            )
+        ).scalar_one_or_none()
+        if found is None:
+            raise NotFoundError(f"Task {ref_text!r} not found")
+        return found
+
+    def update_progress(
+        self,
+        company_id: UUID,
+        task_ref: UUID | str,
+        *,
+        recorded_by: str,
+        progress_percent: int | None = None,
+        status: TaskStatus | None = None,
+        remaining_estimated_hours: float | None = None,
+        employee_id: UUID | None = None,
+        logged_hours_delta: float = 0.0,
+        entry_date: date | None = None,
+        is_blocked: bool | None = None,
+        blocker_reason: str | None = None,
+        note: str | None = None,
+        as_of: datetime | None = None,
+    ) -> TaskProgressUpdateResult:
+        if progress_percent is not None and not (0 <= progress_percent <= 100):
+            raise InputValidationError("progress_percent must be between 0 and 100")
+        if remaining_estimated_hours is not None and remaining_estimated_hours < 0:
+            raise InputValidationError("remaining_estimated_hours must be >= 0")
+        if logged_hours_delta < 0 or logged_hours_delta > 24:
+            raise InputValidationError("logged_hours_delta must be between 0 and 24")
+
+        task = self._resolve_task_model(company_id, task_ref)
+        now = as_of or datetime.now(UTC)
+        prev_status = task.status
+        prev_pct = int(task.progress_percent or 0)
+
+        all_assignments = list(
+            self._execute(
+                select(TaskAssignmentModel)
+                .where(TaskAssignmentModel.task_id == task.id)
+                .order_by(TaskAssignmentModel.assigned_at.desc())
+            ).scalars()
+        )
+        active_assignments = [
+            a for a in all_assignments if a.assignment_status in (AssignmentStatus.PLANNED, AssignmentStatus.ACTIVE)
+        ]
+
+        target_assignment: TaskAssignmentModel | None = None
+        if employee_id is not None:
+            target_assignment = next((a for a in all_assignments if a.employee_id == employee_id), None)
+            if target_assignment is None:
+                raise NotFoundError("Assignment for the specified employee was not found on this task")
+        elif len(active_assignments) == 1:
+            target_assignment = active_assignments[0]
+        elif len(all_assignments) == 1:
+            target_assignment = all_assignments[0]
+
+        if status == TaskStatus.DONE or progress_percent == 100:
+            new_status = TaskStatus.DONE
+            new_pct = 100
+        else:
+            new_pct = progress_percent if progress_percent is not None else prev_pct
+            if status is not None:
+                new_status = status
+            elif (new_pct > 0 and prev_status in (TaskStatus.BACKLOG, TaskStatus.TODO)) or (
+                prev_status == TaskStatus.DONE and new_pct < 100
+            ):
+                new_status = TaskStatus.IN_PROGRESS
+            else:
+                new_status = prev_status
+
+        base_hours = (
+            to_float(target_assignment.allocated_hours)
+            if target_assignment is not None and target_assignment.allocated_hours is not None
+            else to_float(task.estimated_hours)
+        )
+        if new_status == TaskStatus.DONE or new_pct == 100:
+            new_remaining: float | None = 0.0
+            task.completed_at = task.completed_at or now
+        elif remaining_estimated_hours is not None:
+            new_remaining = round(max(0.0, float(remaining_estimated_hours)), 2)
+            if progress_percent is None and base_hours and base_hours > 0:
+                new_pct = min(99, max(0, round((1.0 - min(new_remaining / base_hours, 1.0)) * 100)))
+        elif progress_percent is not None:
+            if base_hours is not None and base_hours > 0:
+                new_remaining = round(max(0.0, base_hours * (1.0 - new_pct / 100.0)), 2)
+            else:
+                new_remaining = to_float(task.remaining_estimated_hours)
+        else:
+            cur_rem = to_float(
+                target_assignment.remaining_estimated_hours
+                if target_assignment is not None and target_assignment.remaining_estimated_hours is not None
+                else task.remaining_estimated_hours
+            )
+            if logged_hours_delta > 0 and cur_rem is not None:
+                new_remaining = round(max(0.0, cur_rem - logged_hours_delta), 2)
+                if base_hours and base_hours > 0:
+                    new_pct = min(99, max(new_pct, round((1.0 - min(new_remaining / base_hours, 1.0)) * 100)))
+            else:
+                new_remaining = cur_rem
+
+        task.status = new_status
+        task.progress_percent = new_pct
+        task.last_progress_at = now
+        if new_status != TaskStatus.DONE and prev_status == TaskStatus.DONE:
+            task.completed_at = None
+        if new_pct > 0 or new_status in (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStatus.DONE):
+            task.started_at = task.started_at or now
+        if is_blocked is not None:
+            task.is_blocked = is_blocked
+            if not is_blocked and blocker_reason is None:
+                task.blocker_reason = None
+        if blocker_reason is not None:
+            task.blocker_reason = blocker_reason
+
+        if new_status == TaskStatus.DONE:
+            task.remaining_estimated_hours = 0.0
+            to_close = [target_assignment] if (employee_id is not None and target_assignment) else active_assignments
+            if not to_close and target_assignment is not None:
+                to_close = [target_assignment]
+            closed_ids: list[UUID] = []
+            closed_emp_ids: list[UUID] = []
+            for a in to_close:
+                a.assignment_status = AssignmentStatus.COMPLETED
+                a.progress_percent = 100
+                a.remaining_estimated_hours = 0.0
+                a.started_at = a.started_at or now
+                a.completed_at = a.completed_at or now
+                a.last_progress_at = now
+                closed_ids.append(a.id)
+                closed_emp_ids.append(a.employee_id)
+            if closed_ids:
+                for slot in self._execute(
+                    select(TaskScheduleSlotModel).where(
+                        TaskScheduleSlotModel.assignment_id.in_(closed_ids),
+                        TaskScheduleSlotModel.slot_status.in_(("PLANNED", "ACTIVE")),
+                    )
+                ).scalars():
+                    slot.slot_status = "COMPLETED"
+            if closed_emp_ids:
+                self._sync_auto_completed_outcomes(task, to_close, now)
+        else:
+            if prev_status == TaskStatus.DONE:
+                reopen_emp_ids = (
+                    [target_assignment.employee_id]
+                    if (employee_id is not None and target_assignment is not None)
+                    else [a.employee_id for a in all_assignments]
+                )
+                if reopen_emp_ids:
+                    self._cleanup_auto_completed_outcomes(task.id, reopen_emp_ids)
+            if target_assignment is not None:
+                if target_assignment.assignment_status in (
+                    AssignmentStatus.PLANNED,
+                    AssignmentStatus.COMPLETED,
+                ) and (new_pct > 0 or new_status in (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW)):
+                    target_assignment.assignment_status = AssignmentStatus.ACTIVE
+                    target_assignment.completed_at = None
+                target_assignment.progress_percent = new_pct
+                if remaining_estimated_hours is not None:
+                    target_assignment.remaining_estimated_hours = new_remaining
+                elif progress_percent is not None and target_assignment.allocated_hours is not None:
+                    target_assignment.remaining_estimated_hours = round(
+                        max(0.0, float(target_assignment.allocated_hours) * (1.0 - new_pct / 100.0)), 2
+                    )
+                elif logged_hours_delta > 0 and target_assignment.remaining_estimated_hours is not None:
+                    target_assignment.remaining_estimated_hours = round(
+                        max(0.0, float(target_assignment.remaining_estimated_hours) - logged_hours_delta), 2
+                    )
+                if new_pct > 0 or new_status in (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW):
+                    target_assignment.started_at = target_assignment.started_at or now
+                target_assignment.last_progress_at = now
+
+            open_assignments = [
+                a for a in all_assignments if a.assignment_status in (AssignmentStatus.PLANNED, AssignmentStatus.ACTIVE)
+            ]
+            if len(open_assignments) > 1 and all(
+                a.remaining_estimated_hours is not None for a in open_assignments
+            ):
+                task.remaining_estimated_hours = round(
+                    sum(float(a.remaining_estimated_hours or 0.0) for a in open_assignments), 2
+                )
+            elif new_remaining is not None or remaining_estimated_hours is not None:
+                task.remaining_estimated_hours = new_remaining
+
+        ts_employee_id = employee_id or (target_assignment.employee_id if target_assignment is not None else None)
+        if logged_hours_delta > 0:
+            if ts_employee_id is None:
+                raise InputValidationError(
+                    "employee_id is required when logging hours on a task without a sole assignee"
+                )
+            self._s.add(
+                TimesheetEntryModel(
+                    task_id=task.id,
+                    employee_id=ts_employee_id,
+                    entry_date=entry_date or now.date(),
+                    hours=round(logged_hours_delta, 2),
+                    description=note or "Progress update",
+                )
+            )
+
+        history_entry = TaskProgressHistoryModel(
+            company_id=company_id,
+            task_id=task.id,
+            assignment_id=target_assignment.id if target_assignment is not None else None,
+            employee_id=ts_employee_id,
+            recorded_by=recorded_by,
+            previous_status=prev_status.value,
+            new_status=new_status.value,
+            previous_progress_percent=prev_pct,
+            new_progress_percent=new_pct,
+            remaining_estimated_hours=to_float(task.remaining_estimated_hours),
+            logged_hours_delta=round(logged_hours_delta, 2),
+            is_blocked=bool(task.is_blocked),
+            note=note,
+            recorded_at=now,
+        )
+        with translate_db_errors():
+            self._s.add(history_entry)
+            self._s.flush()
+
+        refreshed = self.get_task(company_id, task.id)
+        assert refreshed is not None
+        return TaskProgressUpdateResult(
+            task=refreshed,
+            assignment_id=target_assignment.id if target_assignment is not None else None,
+            employee_id=ts_employee_id,
+            previous_status=prev_status,
+            new_status=new_status,
+            previous_progress_percent=prev_pct,
+            new_progress_percent=new_pct,
+            remaining_estimated_hours=refreshed.remaining_estimated_hours,
+            logged_hours_delta=round(logged_hours_delta, 2),
+            is_blocked=refreshed.is_blocked,
+            blocker_reason=refreshed.blocker_reason,
+            last_progress_at=now,
+            history_entry_id=history_entry.id,
+        )
+
+    def _sync_auto_completed_outcomes(
+        self, task: TaskModel, closed_assignments: list[TaskAssignmentModel], now: datetime
+    ) -> None:
+        """Auto-record unreviewed outcome & skill evidence when an assigned task completes."""
+        emp_ids = list({a.employee_id for a in closed_assignments})
+        if not emp_ids:
+            return
+        existing_outcome_emps = set(
+            self._execute(
+                select(TaskOutcomeModel.employee_id).where(
+                    TaskOutcomeModel.task_id == task.id,
+                    TaskOutcomeModel.employee_id.in_(emp_ids),
+                )
+            ).scalars()
+        )
+        for a in closed_assignments:
+            if a.employee_id in existing_outcome_emps:
+                continue
+            comp_dt = a.completed_at or task.completed_at or now
+            on_time = (
+                comp_dt.astimezone(UTC) <= task.deadline.astimezone(UTC)
+                if task.deadline is not None
+                else True
+            )
+            self._s.add(
+                TaskOutcomeModel(
+                    task_id=task.id,
+                    employee_id=a.employee_id,
+                    quality_score=None,
+                    accepted=True,
+                    rework_count=0,
+                    on_time=on_time,
+                    delay_reason=DelayReason.NONE if on_time else DelayReason.UNSPECIFIED,
+                    blocker_hours=0.0,
+                    reviewer_id=None,
+                    reviewed_at=now,
+                )
+            )
+            existing_outcome_emps.add(a.employee_id)
+
+        req_skill_ids = list(
+            self._execute(
+                select(TaskRequiredSkillModel.skill_id).where(TaskRequiredSkillModel.task_id == task.id)
+            ).scalars()
+        )
+        if not req_skill_ids:
+            return
+        emp_skill_rows = self._execute(
+            select(EmployeeSkillModel).where(
+                EmployeeSkillModel.employee_id.in_(emp_ids),
+                EmployeeSkillModel.skill_id.in_(req_skill_ids),
+            )
+        ).scalars().all()
+        if not emp_skill_rows:
+            return
+        es_ids = [es.id for es in emp_skill_rows]
+        existing_ev_es_ids = set(
+            self._execute(
+                select(EmployeeSkillEvidenceModel.employee_skill_id).where(
+                    EmployeeSkillEvidenceModel.employee_skill_id.in_(es_ids),
+                    EmployeeSkillEvidenceModel.task_id == task.id,
+                    EmployeeSkillEvidenceModel.evidence_type == EvidenceType.TASK_OUTCOME,
+                )
+            ).scalars()
+        )
+        for es in emp_skill_rows:
+            if es.id in existing_ev_es_ids:
+                continue
+            self._s.add(
+                EmployeeSkillEvidenceModel(
+                    employee_skill_id=es.id,
+                    evidence_type=EvidenceType.TASK_OUTCOME,
+                    project_id=task.project_id,
+                    task_id=task.id,
+                    verification_status=es.verification_status,
+                    notes=f"Auto-recorded on task completion ({task.task_code})",
+                    created_at=now,
+                )
+            )
+
+    def _cleanup_auto_completed_outcomes(self, task_id: UUID, emp_ids: list[UUID]) -> None:
+        """Delete auto-created unreviewed outcome & skill evidence rows when reopening/unassigning."""
+        if not emp_ids:
+            return
+        auto_emps = list(
+            self._execute(
+                select(TaskOutcomeModel.employee_id).where(
+                    TaskOutcomeModel.task_id == task_id,
+                    TaskOutcomeModel.employee_id.in_(emp_ids),
+                    TaskOutcomeModel.quality_score.is_(None),
+                    TaskOutcomeModel.reviewer_id.is_(None),
+                )
+            ).scalars()
+        )
+        if not auto_emps:
+            return
+        self._s.execute(
+            delete(TaskOutcomeModel).where(
+                TaskOutcomeModel.task_id == task_id,
+                TaskOutcomeModel.employee_id.in_(auto_emps),
+                TaskOutcomeModel.quality_score.is_(None),
+                TaskOutcomeModel.reviewer_id.is_(None),
+            )
+        )
+        es_ids = list(
+            self._execute(
+                select(EmployeeSkillModel.id).where(EmployeeSkillModel.employee_id.in_(auto_emps))
+            ).scalars()
+        )
+        if es_ids:
+            self._s.execute(
+                delete(EmployeeSkillEvidenceModel).where(
+                    EmployeeSkillEvidenceModel.task_id == task_id,
+                    EmployeeSkillEvidenceModel.employee_skill_id.in_(es_ids),
+                    EmployeeSkillEvidenceModel.evidence_type == EvidenceType.TASK_OUTCOME,
+                )
+            )
+
+    def get_progress_history(
+        self, company_id: UUID, task_ref: UUID | str, *, limit: int = 10
+    ) -> tuple[TaskRecord, list[TaskProgressHistoryEntry]]:
+        task_model = self._resolve_task_model(company_id, task_ref)
+        record = self.get_task(company_id, task_model.id)
+        assert record is not None
+        rows = self._execute(
+            select(TaskProgressHistoryModel)
+            .where(
+                TaskProgressHistoryModel.company_id == company_id,
+                TaskProgressHistoryModel.task_id == task_model.id,
+            )
+            .order_by(TaskProgressHistoryModel.recorded_at.desc(), TaskProgressHistoryModel.id.desc())
+            .limit(max(1, limit))
+        ).scalars()
+        entries = [
+            TaskProgressHistoryEntry(
+                id=h.id,
+                company_id=h.company_id,
+                task_id=h.task_id,
+                assignment_id=h.assignment_id,
+                employee_id=h.employee_id,
+                recorded_by=h.recorded_by,
+                previous_status=h.previous_status,
+                new_status=h.new_status,
+                previous_progress_percent=h.previous_progress_percent,
+                new_progress_percent=h.new_progress_percent,
+                remaining_estimated_hours=to_float(h.remaining_estimated_hours),
+                logged_hours_delta=float(h.logged_hours_delta or 0.0),
+                is_blocked=bool(h.is_blocked),
+                note=h.note,
+                recorded_at=h.recorded_at,
+            )
+            for h in rows
+        ]
+        return record, entries
 
     def get_skill_catalog(self, company_id: UUID) -> list[Skill]:
         return [
@@ -1576,13 +2201,20 @@ class SqlWorkforceRepository(SqlRepository):
                 TimesheetEntryModel.task_id,
                 TimesheetEntryModel.employee_id,
                 func.sum(TimesheetEntryModel.hours).label("hours"),
+                func.max(TimesheetEntryModel.entry_date).label("latest_entry_date"),
             )
             .group_by(TimesheetEntryModel.task_id, TimesheetEntryModel.employee_id)
             .subquery()
         )
-        assignments: dict[UUID, list[Assignment]] = defaultdict(list)
-        for ta, task, n, hours in self._execute(
-            select(TaskAssignmentModel, TaskModel, assignee_count.c.n, logged.c.hours)
+        emp_tz_by_id = {e.id: e.timezone for e in emps}
+        assignment_rows = self._execute(
+            select(
+                TaskAssignmentModel,
+                TaskModel,
+                assignee_count.c.n,
+                logged.c.hours,
+                logged.c.latest_entry_date,
+            )
             .join(TaskModel, TaskModel.id == TaskAssignmentModel.task_id)
             .outerjoin(assignee_count, assignee_count.c.task_id == TaskAssignmentModel.task_id)
             .outerjoin(
@@ -1591,10 +2223,56 @@ class SqlWorkforceRepository(SqlRepository):
                 & (logged.c.employee_id == TaskAssignmentModel.employee_id),
             )
             .where(
-                TaskAssignmentModel.employee_id.in_(ids), TaskAssignmentModel.assignment_status.in_(_ACTIVE)
+                TaskAssignmentModel.employee_id.in_(ids),
+                or_(
+                    TaskAssignmentModel.assignment_status.in_(_ACTIVE),
+                    and_(
+                        TaskAssignmentModel.assignment_status == AssignmentStatus.COMPLETED,
+                        or_(
+                            TaskAssignmentModel.completed_at >= window_start,
+                            TaskAssignmentModel.planned_end >= window_start,
+                        ),
+                    ),
+                ),
             )
             .order_by(TaskModel.task_code)
-        ).all():
+        ).all()
+
+        assignment_ids = [r[0].id for r in assignment_rows]
+        slots_by_assignment: dict[UUID, list[ScheduleSlotRecord]] = defaultdict(list)
+        if assignment_ids:
+            for sl in self._execute(
+                select(TaskScheduleSlotModel)
+                .where(
+                    TaskScheduleSlotModel.assignment_id.in_(assignment_ids),
+                    TaskScheduleSlotModel.slot_status != "DEFERRED",
+                )
+                .order_by(TaskScheduleSlotModel.assignment_id, TaskScheduleSlotModel.slot_index)
+            ).scalars():
+                slots_by_assignment[sl.assignment_id].append(
+                    ScheduleSlotRecord(
+                        id=sl.id,
+                        assignment_id=sl.assignment_id,
+                        task_id=sl.task_id,
+                        employee_id=sl.employee_id,
+                        slot_index=sl.slot_index,
+                        slot_start=sl.slot_start,
+                        slot_end=sl.slot_end,
+                        net_hours=float(sl.net_hours),
+                        slot_status=sl.slot_status,
+                    )
+                )
+
+        assignments: dict[UUID, list[Assignment]] = defaultdict(list)
+        for ta, task, n, hours, latest_entry_date in assignment_rows:
+            latest_ts_at: datetime | None = None
+            if latest_entry_date is not None:
+                tz_name = emp_tz_by_id.get(ta.employee_id, "UTC")
+                try:
+                    tz_obj = ZoneInfo(tz_name)
+                except Exception:
+                    tz_obj = ZoneInfo("UTC")
+                latest_ts_at = datetime.combine(latest_entry_date, time(17, 0), tzinfo=tz_obj)
             assignments[ta.employee_id].append(
                 Assignment(
                     id=ta.id,
@@ -1610,6 +2288,22 @@ class SqlWorkforceRepository(SqlRepository):
                     task_remaining_estimated_hours=to_float(task.remaining_estimated_hours),
                     active_assignee_count=int(n or 1),
                     logged_hours=float(hours or 0),
+                    task_status=task.status,
+                    task_priority=task.priority,
+                    task_estimated_hours=to_float(task.estimated_hours),
+                    deadline=task.deadline,
+                    progress_percent=ta.progress_percent,
+                    task_progress_percent=int(task.progress_percent)
+                    if task.progress_percent is not None
+                    else None,
+                    is_blocked=bool(task.is_blocked),
+                    blocker_reason=task.blocker_reason,
+                    assigned_at=ta.assigned_at,
+                    started_at=ta.started_at or task.started_at,
+                    completed_at=ta.completed_at or task.completed_at,
+                    last_progress_at=ta.last_progress_at or task.last_progress_at,
+                    latest_timesheet_at=latest_ts_at,
+                    scheduled_slots=tuple(slots_by_assignment.get(ta.id, ())),
                 )
             )
 
@@ -1653,6 +2347,35 @@ class SqlWorkforceRepository(SqlRepository):
             ).scalars()
         ]
 
+    def list_teams(self, company_id: UUID) -> list[TeamRecord]:
+        team_rows = self._execute(
+            select(TeamModel.id, TeamModel.name, DepartmentModel.id, DepartmentModel.name)
+            .join(DepartmentModel, DepartmentModel.id == TeamModel.department_id)
+            .where(DepartmentModel.company_id == company_id)
+            .order_by(TeamModel.name)
+        ).all()
+        members_by_team: dict[UUID, list[UUID]] = defaultdict(list)
+        for emp_id, t_id in self._execute(
+            select(EmployeeModel.id, EmployeeModel.team_id)
+            .where(
+                EmployeeModel.company_id == company_id,
+                EmployeeModel.team_id.is_not(None),
+            )
+            .order_by(EmployeeModel.employee_code)
+        ).all():
+            if t_id is not None:
+                members_by_team[t_id].append(emp_id)
+        return [
+            TeamRecord(
+                team_id=tid,
+                team_name=tname,
+                department_id=did,
+                department_name=dname,
+                member_ids=tuple(members_by_team.get(tid, ())),
+            )
+            for tid, tname, did, dname in team_rows
+        ]
+
 # ===========================================================================
 # Performance Repository
 # ===========================================================================
@@ -1662,30 +2385,49 @@ class SqlPerformanceRepository(SqlRepository):
         if not employee_ids:
             return {}
         rows = self._execute(
-            select(TaskOutcomeModel, TaskModel)
+            select(
+                TaskOutcomeModel,
+                TaskModel,
+                ProjectModel.name,
+                TaskAssignmentModel.completed_at,
+            )
             .join(TaskModel, TaskModel.id == TaskOutcomeModel.task_id)
+            .outerjoin(ProjectModel, ProjectModel.id == TaskModel.project_id)
+            .outerjoin(
+                TaskAssignmentModel,
+                and_(
+                    TaskAssignmentModel.task_id == TaskModel.id,
+                    TaskAssignmentModel.employee_id == TaskOutcomeModel.employee_id,
+                ),
+            )
             .where(TaskModel.company_id == company_id, TaskOutcomeModel.employee_id.in_(employee_ids))
             .order_by(TaskOutcomeModel.reviewed_at, TaskModel.task_code)
         ).all()
-        task_ids = list({t.id for _, t in rows})
-        skills: dict[UUID, list[UUID]] = defaultdict(list)
+        task_ids = list({t.id for _, t, _, _ in rows})
+        skills: dict[UUID, list[tuple[UUID, str]]] = defaultdict(list)
         if task_ids:
-            for task_id, skill_id in self._execute(
-                select(TaskRequiredSkillModel.task_id, TaskRequiredSkillModel.skill_id).where(
-                    TaskRequiredSkillModel.task_id.in_(task_ids)
-                )
+            for task_id, skill_id, skill_name in self._execute(
+                select(TaskRequiredSkillModel.task_id, SkillModel.id, SkillModel.name)
+                .join(SkillModel, SkillModel.id == TaskRequiredSkillModel.skill_id)
+                .where(TaskRequiredSkillModel.task_id.in_(task_ids))
+                .order_by(TaskRequiredSkillModel.is_mandatory.desc(), SkillModel.name)
             ).all():
-                skills[task_id].append(skill_id)
+                skills[task_id].append((skill_id, skill_name))
         result: dict[UUID, list[TaskOutcomeRecord]] = defaultdict(list)
-        for o, t in rows:
+        for o, t, pname, assign_completed_at in rows:
+            sk_pairs = skills.get(t.id, [])
             result[o.employee_id].append(
                 TaskOutcomeRecord(
                     task_id=t.id,
                     task_code=t.task_code,
+                    title=t.title,
+                    description=t.description,
                     project_id=t.project_id,
+                    project_name=pname,
                     task_category=t.task_category,
                     complexity=t.complexity,
-                    required_skill_ids=tuple(sorted(skills.get(t.id, []))),
+                    required_skill_ids=tuple(sorted(sid for sid, _ in sk_pairs)),
+                    required_skill_names=tuple(sname for _, sname in sk_pairs),
                     quality_score=to_float(o.quality_score),
                     accepted=o.accepted,
                     rework_count=o.rework_count,
@@ -1693,6 +2435,7 @@ class SqlPerformanceRepository(SqlRepository):
                     delay_reason=o.delay_reason,
                     blocker_hours=float(o.blocker_hours or 0),
                     reviewed_at=o.reviewed_at,
+                    completed_at=assign_completed_at or t.completed_at or o.reviewed_at,
                 )
             )
         return dict(result)
@@ -1739,6 +2482,20 @@ class SqlPerformanceRepository(SqlRepository):
         ).scalar_one()
         if not assigned:
             raise InputValidationError("The employee was not assigned to this task")
+        existing = self._execute(
+            select(TaskOutcomeModel).where(
+                TaskOutcomeModel.task_id == outcome.task_id,
+                TaskOutcomeModel.employee_id == outcome.employee_id,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.quality_score is not None or existing.reviewer_id is not None:
+                raise ConflictError("An outcome for this task and employee already exists")
+            for field_name, val in outcome.model_dump().items():
+                setattr(existing, field_name, val)
+            with translate_db_errors():
+                self._s.flush()
+            return existing.id
         model = TaskOutcomeModel(**outcome.model_dump())
         try:
             with translate_db_errors():
