@@ -19,6 +19,8 @@ from app.adaptive import looks_like_native_schema, resolve
 from app.discovery import (
     SchemaDiscovery,
     SchemaMapping,
+    bulk_pg_foreign_key_graph,
+    bulk_pg_table_counts,
     load_mapping,
     save_mapping,
 )
@@ -187,8 +189,7 @@ def get_database_info(container: ContainerDep) -> dict[str, Any]:
                         pass
 
                 try:
-                    inspector = inspect(bind)
-                    tables = inspector.get_table_names()
+                    tables = _list_table_names_fast(executor, bind)
                     stats["tables_count"] = len(tables)
                     stats["tables"] = [t for t in tables if not t.startswith("alembic_")][:15]
                 except Exception as e:
@@ -211,12 +212,47 @@ def get_database_info(container: ContainerDep) -> dict[str, Any]:
     }
 
 
+def _friendly_db_error(exc: Exception) -> str:
+    err_msg = str(exc)
+    if "Connection refused" in err_msg:
+        return (
+            "Connection refused: Host is unreachable or database server is not running on this port."
+        )
+    if "password authentication failed" in err_msg:
+        return "Authentication failed: Invalid username or password for database."
+    if "does not exist" in err_msg:
+        return "Database not found: Specified database does not exist on target server."
+    return err_msg
+
+
+def _list_table_names_fast(conn: Any, bind: Any) -> list[str]:
+    if getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+        try:
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT c.relname
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = current_schema()
+                      AND c.relkind IN ('r', 'p')
+                    ORDER BY c.relname
+                    """
+                )
+            ).scalars()
+            return [str(r) for r in rows]
+        except Exception:
+            pass
+    return list(inspect(bind).get_table_names())
+
+
 @router.post("/test")
 def test_database_connection(req: DatabaseConnectionRequest) -> dict[str, Any]:
     url_str = normalize_database_url(req)
     masked = mask_url(url_str)
 
     t0 = time.perf_counter()
+    engine = None
     try:
         engine = create_engine(
             url_str,
@@ -226,8 +262,7 @@ def test_database_connection(req: DatabaseConnectionRequest) -> dict[str, Any]:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
             latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-            inspector = inspect(conn)
-            tables = inspector.get_table_names()
+            tables = _list_table_names_fast(conn, engine)
 
         native_schema = looks_like_native_schema(engine)
         discovered = SchemaDiscovery(engine).discover(db_url_masked=masked)
@@ -236,7 +271,6 @@ def test_database_connection(req: DatabaseConnectionRequest) -> dict[str, Any]:
         if emp_table and emp_table in tables:
             with engine.connect() as conn:
                 emp_count = conn.execute(text(f"SELECT COUNT(*) FROM {quote_ident(emp_table)}")).scalar()
-        engine.dispose()
 
         has_core = all(tbl in tables for tbl in ["employees", "skills", "departments"])
         schema_status = (
@@ -278,37 +312,38 @@ def test_database_connection(req: DatabaseConnectionRequest) -> dict[str, Any]:
             },
         }
     except Exception as exc:
-        err_msg = str(exc)
-        if "Connection refused" in err_msg:
-            err_msg = (
-                "Connection refused: Host is unreachable or database server is not running on this port."
-            )
-        elif "password authentication failed" in err_msg:
-            err_msg = "Authentication failed: Invalid username or password for database."
-        elif "does not exist" in err_msg:
-            err_msg = "Database not found: Specified database does not exist on target server."
         return {
             "ok": False,
             "latency_ms": None,
-            "message": f"Connection test failed: {err_msg}",
+            "message": f"Connection test failed: {_friendly_db_error(exc)}",
             "masked_url": masked,
         }
+    finally:
+        if engine is not None:
+            engine.dispose()
 
 
 @router.post("/connect")
 def connect_database(req: DatabaseConnectionRequest, container: ContainerDep) -> dict[str, Any]:
     url_str = normalize_database_url(req)
     masked = mask_url(url_str)
+    db_name = make_url(url_str).database or "database"
 
-    test_res = test_database_connection(req)
-    if not test_res.get("ok"):
+    t0 = time.perf_counter()
+    new_engine = create_engine(url_str, **_engine_kwargs_for_url(url_str, container.settings))
+    try:
+        with new_engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+            tables = _list_table_names_fast(conn, new_engine)
+    except Exception as exc:
+        new_engine.dispose()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=test_res.get("message", "Database connection test failed"),
-        )
+            detail=f"Connection test failed: {_friendly_db_error(exc)}",
+        ) from exc
 
     try:
-        new_engine = create_engine(url_str, **_engine_kwargs_for_url(url_str, container.settings))
         resolved = resolve(
             new_engine,
             container.settings,
@@ -317,23 +352,38 @@ def connect_database(req: DatabaseConnectionRequest, container: ContainerDep) ->
             llm=container.llm,
         )
     except Exception as exc:
+        new_engine.dispose()
         logger.error(f"Failed to prepare database '{masked}': {exc}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Could not adapt to this database: {exc}",
         ) from exc
 
+    old_engine = getattr(container.uow_factory, "engine", None)
     container.uow_factory = resolved.factory
     container.adapter_kind = resolved.kind
     container.schema_mapping = resolved.mapping
     container.settings.database_url = SecretStr(url_str)
     _persist_database_url_to_env(url_str)
+    if old_engine is not None and old_engine is not new_engine and hasattr(old_engine, "dispose"):
+        try:
+            old_engine.dispose()
+        except Exception:
+            pass
     logger.info(f"Database switched to {masked} ({resolved.kind})")
+
+    has_core = all(tbl in tables for tbl in ["employees", "skills", "departments"])
+    is_usable = resolved.kind == "native" or (
+        resolved.mapping is not None and resolved.mapping.is_usable()
+    )
+    schema_status = (
+        "READY" if (has_core or is_usable) else ("EMPTY" if len(tables) == 0 else "PARTIAL")
+    )
 
     return {
         "ok": True,
         "message": (
-            f"Connected to database '{test_res.get('database')}'. "
+            f"Connected to database '{db_name}'. "
             + (
                 "The agent automatically adapted to this database's schema and is ready."
                 if resolved.kind == "adaptive"
@@ -341,10 +391,10 @@ def connect_database(req: DatabaseConnectionRequest, container: ContainerDep) ->
             )
         ),
         "masked_url": masked,
-        "database": test_res.get("database"),
-        "latency_ms": test_res.get("latency_ms"),
-        "tables_count": test_res.get("tables_count"),
-        "schema_status": test_res.get("schema_status"),
+        "database": db_name,
+        "latency_ms": latency_ms,
+        "tables_count": len(tables),
+        "schema_status": schema_status,
         "adapter": resolved.describe(),
     }
 
@@ -494,7 +544,10 @@ def _format_stem_label(stem: str) -> str:
 
 
 def categorize_database_tables(
-    inspector: Any, table_names: list[str]
+    inspector: Any,
+    table_names: list[str],
+    *,
+    fk_graph: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     tables = [
         t
@@ -524,13 +577,15 @@ def categorize_database_tables(
                     cleaned_names[t] = t[len(most_common) + 1 :]
                     tokens_map[t] = cleaned_names[t].split("_")
 
-    fk_graph: dict[str, list[str]] = {}
-    for t in tables:
-        try:
-            fks = inspector.get_foreign_keys(t)
-            fk_graph[t] = [f["referred_table"] for f in fks if f.get("referred_table") in tables]
-        except Exception:
-            fk_graph[t] = []
+    if fk_graph is None:
+        table_set = set(tables)
+        fk_graph = {}
+        for t in tables:
+            try:
+                fks = inspector.get_foreign_keys(t)
+                fk_graph[t] = [f["referred_table"] for f in fks if f.get("referred_table") in table_set]
+            except Exception:
+                fk_graph[t] = []
 
     prefix_map: dict[str, list[str]] = defaultdict(list)
     for t in tables:
@@ -622,9 +677,31 @@ def list_database_tables(container: ContainerDep) -> dict[str, Any]:
                 "adapter": _adapter_summary(container),
             }
         inspector = inspect(bind)
-        table_names = inspector.get_table_names()
+        is_pg = getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
+        table_names = _list_table_names_fast(executor, bind)
 
-        cat_map, categories_summary = categorize_database_tables(inspector, table_names)
+        row_counts: dict[str, int] | None = None
+        col_counts: dict[str, int] | None = None
+        fk_graph: dict[str, list[str]] | None = None
+        if is_pg:
+            try:
+                conn_fn = getattr(executor, "connection", None)
+                pg_conn = conn_fn() if callable(conn_fn) else executor
+                row_counts, col_counts = bulk_pg_table_counts(pg_conn)
+                allowed_set = {
+                    t
+                    for t in table_names
+                    if not t.startswith(("alembic_", "pg_", "sqlite_", "information_schema"))
+                    and t != "spatial_ref_sys"
+                }
+                fk_graph = bulk_pg_foreign_key_graph(pg_conn, allowed_set)
+            except Exception:
+                logger.debug("Bulk PostgreSQL table metadata failed; falling back to inspector", exc_info=True)
+                row_counts, col_counts, fk_graph = None, None, None
+
+        cat_map, categories_summary = categorize_database_tables(
+            inspector, table_names, fk_graph=fk_graph
+        )
         mapping = getattr(container, "schema_mapping", None)
         table_to_concept: dict[str, str] = {}
         if mapping is not None:
@@ -633,18 +710,27 @@ def list_database_tables(container: ContainerDep) -> dict[str, Any]:
                 if tm and tm.actual_table:
                     table_to_concept[tm.actual_table] = concept
 
+        use_exact_counts = row_counts is None or len(cat_map) <= 50
         tables_data = []
         for name in sorted(cat_map.keys()):
-            try:
-                row_count = executor.execute(text(f"SELECT COUNT(*) FROM {quote_ident(name)}")).scalar() or 0
-            except Exception:
-                row_count = 0
+            if use_exact_counts:
+                try:
+                    row_count = int(
+                        executor.execute(text(f"SELECT COUNT(*) FROM {quote_ident(name)}")).scalar() or 0
+                    )
+                except Exception:
+                    row_count = row_counts.get(name, 0) if row_counts is not None else 0
+            else:
+                row_count = row_counts.get(name, 0) if row_counts is not None else 0
 
-            try:
-                cols = inspector.get_columns(name)
-                cols_count = len(cols)
-            except Exception:
-                cols_count = 0
+            if col_counts is not None and name in col_counts:
+                cols_count = col_counts[name]
+            else:
+                try:
+                    cols = inspector.get_columns(name)
+                    cols_count = len(cols)
+                except Exception:
+                    cols_count = 0
 
             tables_data.append(
                 {

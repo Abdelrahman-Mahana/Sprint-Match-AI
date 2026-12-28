@@ -125,6 +125,7 @@ class LLMConfig:
     model: str
     base_url: str | None = None
     api_key: str | None = None
+    stt_model: str = "whisper-large-v3-turbo"
     temperature: float = 0.0
     timeout_seconds: float = 45.0
     max_retries: int = 2
@@ -245,6 +246,16 @@ class LLMProvider(ABC):
             json_mode=True,
             streaming=False,
         )
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str = "audio/webm",
+        language_hint: str | None = None,
+    ) -> str:
+        """Transcribe raw audio bytes via provider speech-to-text endpoint when supported."""
+        raise LLMNotConfiguredError("Audio transcription is not supported by this provider")
 
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release network resources."""
@@ -484,6 +495,32 @@ def parse_tool_calls(raw_calls: Any) -> tuple[ToolCallData, ...]:
     return tuple(calls)
 
 
+_AUDIO_MIME_EXT: dict[str, str] = {
+    "audio/webm": "webm",
+    "video/webm": "webm",
+    "audio/wav": "wav",
+    "audio/wave": "wav",
+    "audio/x-wav": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/mp4": "m4a",
+    "audio/x-m4a": "m4a",
+    "audio/m4a": "m4a",
+    "audio/ogg": "ogg",
+    "audio/flac": "flac",
+}
+
+
+def _normalize_audio_mime(mime_type: str | None) -> tuple[str, str]:
+    raw = (mime_type or "audio/webm").strip().lower()
+    clean_mime = raw.split(";", 1)[0].strip() or "audio/webm"
+    ext = _AUDIO_MIME_EXT.get(clean_mime)
+    if not ext:
+        subtype = clean_mime.split("/", 1)[-1].replace("x-", "") if "/" in clean_mime else "webm"
+        ext = re.sub(r"[^a-z0-9]", "", subtype) or "webm"
+    return clean_mime, ext
+
+
 class OpenAICompatibleProvider(HttpLLMProvider):
     name = "openai_compatible"
 
@@ -612,6 +649,96 @@ class OpenAICompatibleProvider(HttpLLMProvider):
             latency_ms=int((time.perf_counter() - started) * 1000),
             detail=detail,
         )
+
+    def _transcribe_once(
+        self,
+        audio_bytes: bytes,
+        *,
+        clean_mime: str,
+        ext: str,
+        model_to_use: str,
+        language_hint: str | None,
+    ) -> httpx.Response:
+        req_headers: dict[str, str] = {}
+        if self.config.api_key:
+            req_headers["Authorization"] = f"Bearer {self.config.api_key}"
+        form_data: dict[str, str] = {
+            "model": model_to_use,
+            "response_format": "json",
+            "temperature": "0",
+        }
+        if language_hint in ("ar", "en"):
+            form_data["language"] = language_hint
+        req = httpx.Request(
+            "POST",
+            self._client.base_url.join("audio/transcriptions"),
+            headers=req_headers,
+            data=form_data,
+            files={"file": (f"voice.{ext}", audio_bytes, clean_mime)},
+        )
+        try:
+            response = self._client.send(req)
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError(f"{self.name} audio transcription timed out") from exc
+        except httpx.TransportError as exc:
+            raise LLMUnavailableError(f"{self.name} is unreachable: {type(exc).__name__}") from exc
+        if response.status_code == 429 or response.status_code >= 500:
+            details: dict[str, Any] = {"status": response.status_code}
+            retry_after = _retry_after_seconds(response.headers.get("retry-after"))
+            if retry_after is not None:
+                details["retry_after"] = retry_after
+            raise LLMUnavailableError(f"{self.name} returned HTTP {response.status_code}", details=details)
+        return response
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str = "audio/webm",
+        language_hint: str | None = None,
+    ) -> str:
+        started = time.perf_counter()
+        clean_mime, ext = _normalize_audio_mime(mime_type)
+        stt_model = (self.config.stt_model or "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
+        used_model = stt_model
+        response, total_attempts = self._with_retries(
+            partial(
+                self._transcribe_once,
+                audio_bytes,
+                clean_mime=clean_mime,
+                ext=ext,
+                model_to_use=stt_model,
+                language_hint=language_hint,
+            )
+        )
+        if stt_model == "whisper-large-v3-turbo" and response.status_code in (400, 404):
+            used_model = "whisper-1"
+            response, extra_attempts = self._with_retries(
+                partial(
+                    self._transcribe_once,
+                    audio_bytes,
+                    clean_mime=clean_mime,
+                    ext=ext,
+                    model_to_use=used_model,
+                    language_hint=language_hint,
+                )
+            )
+            total_attempts += extra_attempts
+        if response.status_code >= 400:
+            raise LLMRequestError(
+                f"{self.name} rejected audio transcription with HTTP {response.status_code}",
+                details={"status": response.status_code, "body": redact(response.text)[:300]},
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise LLMUnavailableError(f"{self.name} returned a non-JSON transcription response") from exc
+        if not isinstance(data, dict):
+            raise LLMUnavailableError(f"{self.name} returned an unexpected transcription payload")
+        transcript = str(data.get("text") or "").strip()
+        latency = int((time.perf_counter() - started) * 1000)
+        self._log_call("stt", Completion(text=transcript, model=used_model), latency, total_attempts)
+        return transcript
 
 # ===========================================================================
 # Ollama Provider
@@ -771,6 +898,17 @@ def default_responder(messages: list[ChatMessage], schema_name: str | None) -> s
                 "analysis_confidence": 0.1,
             }
         )
+    if schema_name == "voice_task_draft":
+        return json.dumps(
+            {
+                "title": "Implement Engineered Sprint Deliverable",
+                "description": "Deliver the requested engineering specification with full validation and automated test coverage.",
+                "estimated_hours": 16.0,
+                "complexity": "medium",
+                "priority": "high",
+                "target_deadline": "2026-12-29",
+            }
+        )
     return "Mock explanation generated without a language model."
 
 
@@ -806,6 +944,7 @@ class MockLLMProvider(LLMProvider):
         responses: Sequence[Scripted] | None = None,
         *,
         chat_responses: Sequence[ChatScripted] | None = None,
+        scripted_transcripts: Sequence[str | Exception] | None = None,
         model: str = "mock-model",
         healthy: bool = True,
         tool_calling: bool | None = True,
@@ -814,11 +953,13 @@ class MockLLMProvider(LLMProvider):
         super().__init__(LLMConfig(provider="mock", model=model, max_retries=1), sleep=lambda _s: None)
         self._responses: list[Scripted] = list(responses) if responses else [default_responder]
         self._chat_responses: list[ChatScripted] = list(chat_responses) if chat_responses else [default_chat]
+        self._scripted_transcripts: list[str | Exception] = list(scripted_transcripts or [])
         self._healthy = healthy
         self._tool_calling = tool_calling
         self._structured = structured_output
         self.calls: list[dict[str, Any]] = []
         self.chat_calls: list[dict[str, Any]] = []
+        self.stt_calls: list[dict[str, Any]] = []
 
     def _complete(
         self, messages: list[ChatMessage], *, json_schema: dict[str, Any] | None, schema_name: str | None
@@ -850,6 +991,23 @@ class MockLLMProvider(LLMProvider):
 
     def health_check(self) -> ProviderHealth:
         return ProviderHealth(ok=self._healthy, provider=self.name, model=self.config.model, latency_ms=0)
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        *,
+        mime_type: str = "audio/webm",
+        language_hint: str | None = None,
+    ) -> str:
+        self.stt_calls.append(
+            {"size": len(audio_bytes), "mime_type": mime_type, "language_hint": language_hint}
+        )
+        if not self._scripted_transcripts:
+            raise LLMNotConfiguredError("Audio transcription is not supported by this provider")
+        item = self._scripted_transcripts.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
 # ===========================================================================
 # LangChain BaseChatModel Adapter
@@ -1061,6 +1219,7 @@ def llm_config_from_settings(settings: Settings) -> LLMConfig:
         model=settings.llm_model or "",
         base_url=settings.llm_base_url,
         api_key=settings.llm_api_key.get_secret_value() if settings.llm_api_key else None,
+        stt_model=settings.llm_stt_model,
         temperature=settings.llm_temperature,
         timeout_seconds=settings.llm_timeout_seconds,
         max_retries=settings.llm_max_retries,

@@ -31,6 +31,7 @@ from app.domain import (
     ProposedSchedule,
     ProposedSlot,
     RecommendationStatus,
+    RequiredSkill,
     RunErrorRecord,
     SkillRequirementInput,
     StoredRecommendation,
@@ -177,6 +178,64 @@ class TaskSpecification(ApiModel):
         data["required_skills"] = tuple(self.required_skills)
         data["required_certifications"] = tuple(self.required_certifications)
         return TaskInput(**data)
+
+
+SkillRequirement = RequiredSkill
+
+
+class VoiceTaskIntakeRequest(ApiModel):
+    audio_base64: str | None = Field(default=None, max_length=12_000_000)
+    audio_mime_type: str = Field(default="audio/webm", max_length=120)
+    transcript: str | None = Field(default=None, max_length=8_000)
+    language_hint: Literal["ar", "en", "auto"] | None = "auto"
+    reference_date: date | None = None
+
+
+class VoiceTaskIntakeResponse(ApiModel):
+    transcript: str
+    detected_language: Literal["ar", "en"]
+    transcription_source: Literal["whisper", "browser", "text"]
+    enhancement_source: Literal["llm", "deterministic"]
+    title: str
+    description: str
+    estimated_hours: float
+    complexity: TaskComplexity
+    priority: TaskPriority
+    target_deadline: date
+    required_skills: list[SkillRequirement] = Field(default_factory=list)
+
+
+class TaskAutofillRequest(ApiModel):
+    title: str | None = Field(default=None, max_length=300)
+    description: str | None = Field(default=None, max_length=8000)
+    estimated_hours: float | None = Field(default=None, gt=0, le=500)
+    complexity: TaskComplexity | None = None
+    priority: TaskPriority | None = None
+    exclude_titles: list[str] = Field(default_factory=list, max_length=20)
+    reference_date: date | None = None
+
+    @field_validator("complexity", "priority", mode="before")
+    @classmethod
+    def _normalize_optional_enum(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or None
+        return value
+
+
+class TaskAutofillResponse(ApiModel):
+    mode: Literal["database_template", "complete_partial"]
+    source_database: str
+    source_adapter: Literal["native", "adaptive"]
+    enhancement_source: Literal["llm", "deterministic"]
+    title: str
+    description: str
+    estimated_hours: float
+    complexity: TaskComplexity
+    priority: TaskPriority
+    target_deadline: date
+    required_skills: list[SkillRequirement] = Field(default_factory=list)
+    context_summary: str | None = None
 
 
 class RecommendationRequest(ApiModel):
@@ -1454,3 +1513,53 @@ class ExclusionExplanationOut(ToolOutput):
     eligible: bool
     reasons: list[ExclusionOut]
     summary: str
+
+
+# database inspection
+class TableFilter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    column: str = Field(min_length=1, max_length=128, description="Exact non-sensitive column name")
+    op: Literal["eq", "contains"] = Field(
+        default="eq",
+        description="Filter operator: 'eq' (exact match) or 'contains' (case-insensitive substring)",
+    )
+    value: str | int | float | bool = Field(description="Scalar filter value")
+
+
+class MappedConceptSchemaOut(ToolOutput):
+    concept: str
+    table: str
+    confidence: float
+    columns: dict[str, str] = Field(default_factory=dict)
+    notes: str = ""
+
+
+class UnmappedTableSchemaOut(ToolOutput):
+    table: str
+    columns: list[str] = Field(default_factory=list)
+    foreign_keys: list[str] = Field(default_factory=list)
+
+
+class DatabaseSchemaOut(ToolOutput):
+    adapter_kind: str
+    dialect: str
+    read_only: bool
+    schemas_scanned: list[str] = Field(default_factory=list)
+    mapped_concepts: list[MappedConceptSchemaOut] = Field(default_factory=list)
+    missing_concepts: list[str] = Field(default_factory=list)
+    fallback_notes: list[str] = Field(default_factory=list)
+    total_tables: int = 0
+    unmapped_tables_count: int = 0
+    unmapped_tables: list[UnmappedTableSchemaOut] = Field(default_factory=list)
+
+
+class TableRecordsOut(ToolOutput):
+    table: str
+    columns: list[str] = Field(default_factory=list)
+    redacted_columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    returned: int = 0
+    limit: int = 10
+    truncated: bool = False
+    tenant_scoped: bool = False

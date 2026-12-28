@@ -7,7 +7,7 @@ Given a task and execution window, SprintMatch AI analyses technical requirement
 ## Key Architecture Properties
 
 - **Deterministic Core:** Availability, workload capacity, eligibility gates, and 7-criterion weighted scoring live in pure Python (`app/engine.py`, `app/analyzer.py`) under versioned policies (`app/domain.py`). Same inputs always yield identical rankings.
-- **Zero-Hallucination Dual-Plane Agent:** A compiled 18-node LangGraph `StateGraph` (`app/agent.py`) runs an optional LLM workforce research loop over 24 read-only database tools (`app/tools.py`), followed by direct PostgreSQL ingestion, deterministic evaluation, and independent final invariant checks before saving.
+- **Zero-Hallucination Dual-Plane Agent:** A compiled 18-node LangGraph `StateGraph` (`app/agent.py`) runs an optional LLM workforce research loop over 26 read-only database tools (`app/tools.py`, including bounded schema and redacted table-record inspection), followed by direct PostgreSQL ingestion, deterministic evaluation, and independent final invariant checks before saving.
 - **Provider-Independent LLM Integration:** Supports OpenAI-compatible APIs, Ollama, Mock, or `none` (pure deterministic mode) via `app/llm.py`.
 - **Adaptive Schema Discovery:** Connects natively to the bundled PostgreSQL schema (`app/database.py`) or adapts dynamically to external SQL databases via `app/discovery.py` and `app/adaptive.py`.
 
@@ -53,7 +53,7 @@ app/
   routes_db.py       Database studio & inspector REST router (/api/v1/database/*: connect, schema-mapping, remap, tables, SQL)
   analyzer.py        Task intelligence: LLM prompts, injection firewall, bilingual normalization/hints, semantic skill matcher, TaskAnalyzer
   engine.py          Deterministic core (capacity, calendar, SlotScheduler, performance, eligibility, 7-criterion scoring, explanations) & AppContainer/Services
-  tools.py           Agent tool plane: AgentContext/RunWorkspace/AgentLimits, AgentQueryService (24 read-only queries), ToolCallPolicy (7 gates), 24 @tool wrappers
+  tools.py           Agent tool plane: AgentContext/RunWorkspace/AgentLimits, AgentQueryService (26 read-only queries incl. schema/table inspection), ToolCallPolicy (7 gates), 26 @tool wrappers
   agent.py           Complete LangGraph 18-node StateGraph, state schema, CheckpointStore, AgentRuntime, RecommendationService & SSE streaming
   llm.py             Provider-independent LLM clients (OpenAI-compatible, Ollama, Mock), usage metering, and ProviderChatModel (native + JSON plan)
   database.py        Native PostgreSQL engine/session factories, SQLAlchemy Base + 24 ORM models, 7 SQL repositories, and SqlAlchemyUnitOfWork

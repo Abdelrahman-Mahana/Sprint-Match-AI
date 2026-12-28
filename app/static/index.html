@@ -71,7 +71,7 @@
   </script>
 
   <!-- Custom Enterprise Design System -->
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 
 <body
@@ -148,35 +148,6 @@
             </button>
           </nav>
         </div>
-
-        <!-- Quick Scenarios Shortcut Group -->
-        <div class="space-y-1 pt-4 border-t border-line">
-          <div class="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-ink-muted">
-            Quick Scenarios
-          </div>
-          <div class="space-y-0.5 text-[12px]">
-            <button type="button" onclick="quickLoadPreset('BACKEND-REFUND')"
-              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
-              <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span>
-              <span class="truncate">Payment Refund API</span>
-            </button>
-            <button type="button" onclick="quickLoadPreset('FRONTEND-ANALYTICS')"
-              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
-              <span class="w-1.5 h-1.5 rounded-full bg-success shrink-0"></span>
-              <span class="truncate">Analytics Dashboard</span>
-            </button>
-            <button type="button" onclick="quickLoadPreset('DEVOPS-K8S')"
-              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
-              <span class="w-1.5 h-1.5 rounded-full bg-warning shrink-0"></span>
-              <span class="truncate">K8s Multi-Region</span>
-            </button>
-            <button type="button" onclick="quickLoadPreset('AI-RAG')"
-              class="w-full px-2.5 py-1.5 rounded-lg text-ink-secondary hover:bg-subtle hover:text-ink transition-colors flex items-center gap-2.5 cursor-pointer text-left">
-              <span class="w-1.5 h-1.5 rounded-full bg-ink-muted shrink-0"></span>
-              <span class="truncate">Compliance RAG Agent</span>
-            </button>
-          </div>
-        </div>
       </div>
 
       <!-- Sidebar Footer: Live DB Status + Profile + Theme -->
@@ -245,7 +216,7 @@
             class="ui-field w-full max-w-[210px] sm:max-w-xs md:max-w-sm rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs">
             <i class="fa-solid fa-magnifying-glass text-ink-muted text-[11px] shrink-0"></i>
             <input type="text" id="odooOmniSearch" oninput="handleOmniSearch()"
-              placeholder="Filter presets or candidates..."
+              placeholder="Search candidates or tasks..."
               class="w-full bg-transparent border-none outline-none text-xs text-ink placeholder:text-ink-muted min-w-0">
             <button type="button" id="omniSearchClearBtn" onclick="clearOmniSearch()"
               class="hidden text-ink-muted hover:text-ink p-0.5 cursor-pointer shrink-0" title="Clear search">
@@ -265,7 +236,7 @@
       <!-- ================= CARD 1: UNIFIED TASK SPECIFICATION CONSOLE ================= -->
       <article class="panel rounded-xl overflow-hidden divide-y divide-line">
 
-        <!-- Header & Preset Selector -->
+        <!-- Header -->
         <div class="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             <span
@@ -279,65 +250,6 @@
               <p class="text-xs text-ink-secondary mt-0.5">Define the engineering deliverable — SprintMatch extracts skills, checks live capacity, and ranks candidates.</p>
             </div>
           </div>
-
-          <div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
-            <label for="taskPresetSelect"
-              class="text-xs font-medium text-ink-muted whitespace-nowrap shrink-0">Template</label>
-            <select id="taskPresetSelect" onchange="onPresetChange()"
-              class="ui-field rounded-lg px-3 py-1.5 text-xs font-medium w-full sm:w-64 cursor-pointer">
-              <optgroup label="Core Backend &amp; Distributed Systems">
-                <option value="BACKEND-REFUND" selected>Payment Refund API Engine (FastAPI, PostgreSQL, Redis, Kafka)</option>
-                <option value="BACKEND-STREAM">Kafka Ledger Event Streamer (Kafka, Microservices, Python)</option>
-                <option value="BACKEND-WEBHOOK">Third-Party Webhook Dispatcher (FastAPI, Redis, Circuit Breaker)</option>
-              </optgroup>
-              <optgroup label="Frontend &amp; Web Experience">
-                <option value="FRONTEND-ANALYTICS">Financial Analytics Dashboard (React, Next.js, TypeScript)</option>
-                <option value="FRONTEND-CHECKOUT">Multi-Step Checkout State Flow (Next.js, Tailwind CSS)</option>
-              </optgroup>
-              <optgroup label="Mobile Systems &amp; Edge">
-                <option value="MOBILE-BIOMETRIC">Merchant Biometrics &amp; Vault (Flutter, Dart, Secure Storage)</option>
-                <option value="MOBILE-OFFLINE">Offline-First POS Sync Layer (Flutter, Local SQLite, Sync)</option>
-              </optgroup>
-              <optgroup label="Cloud, DevOps &amp; SRE">
-                <option value="DEVOPS-K8S">Multi-Region Kubernetes Failover (Kubernetes, Terraform, AWS)</option>
-                <option value="DEVOPS-CICD">Hardened GitOps CI/CD Pipeline (Docker, CI/CD, Linux &amp; Bash)</option>
-              </optgroup>
-              <optgroup label="Enterprise ERP &amp; Odoo">
-                <option value="ODOO-COMMISSION">Odoo 17 Sales Commission Module (Odoo, Python, PostgreSQL)</option>
-                <option value="ODOO-INVENTORY">Multi-Warehouse Inventory Automation (Odoo 17, ERP Workflows)</option>
-              </optgroup>
-              <optgroup label="Quality Engineering &amp; Testing (SDET)">
-                <option value="QA-PLAYWRIGHT">E2E Regression Automation Suite (Playwright, Python, CI/CD)</option>
-                <option value="QA-CYPRESS">Component &amp; Contract Testing (Cypress, TypeScript, React)</option>
-              </optgroup>
-              <optgroup label="AI, Machine Learning &amp; Data">
-                <option value="AI-RAG">Autonomous Compliance RAG Agent (LangChain, Machine Learning, Python)</option>
-                <option value="DATA-POSTGRES">PostgreSQL Ledger Optimization &amp; Partitioning (PostgreSQL, DBA)</option>
-              </optgroup>
-              <optgroup label="Custom Task">
-                <option value="CUSTOM">Blank Form (Custom Specification)</option>
-              </optgroup>
-            </select>
-          </div>
-        </div>
-
-        <!-- Quick-Start Template Pills -->
-        <div class="px-6 py-2.5 bg-subtle/40 flex items-center gap-1.5 overflow-x-auto sm:flex-wrap no-scrollbar" id="quickPresetPills">
-          <span class="text-[11px] font-medium text-ink-muted mr-1 shrink-0">Presets:</span>
-          <button type="button" data-preset="BACKEND-REFUND" onclick="quickLoadPreset('BACKEND-REFUND')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-accent-soft text-accent-ink border border-accent/25 transition-colors cursor-pointer shrink-0">Backend API</button>
-          <button type="button" data-preset="FRONTEND-ANALYTICS" onclick="quickLoadPreset('FRONTEND-ANALYTICS')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">Frontend UI</button>
-          <button type="button" data-preset="MOBILE-BIOMETRIC" onclick="quickLoadPreset('MOBILE-BIOMETRIC')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">Mobile Flutter</button>
-          <button type="button" data-preset="DEVOPS-K8S" onclick="quickLoadPreset('DEVOPS-K8S')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">Cloud DevOps</button>
-          <button type="button" data-preset="ODOO-COMMISSION" onclick="quickLoadPreset('ODOO-COMMISSION')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">Odoo ERP</button>
-          <button type="button" data-preset="AI-RAG" onclick="quickLoadPreset('AI-RAG')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">AI / RAG</button>
-          <button type="button" data-preset="CUSTOM" onclick="quickLoadPreset('CUSTOM')"
-            class="quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0">Blank</button>
         </div>
 
         <!-- Form Fields Body -->
@@ -346,19 +258,19 @@
             <label for="taskTitleInput" class="text-xs font-semibold text-ink flex flex-wrap items-center justify-between gap-2">
               <span>Task Title <span class="text-[11px] font-normal text-ink-muted">(optional)</span></span>
             </label>
-            <input type="text" id="taskTitleInput" placeholder="Leave blank to infer from description, or enter a concise title..."
-              value="Build High-Throughput Idempotent Payment Refund API Engine"
+            <input type="text" id="taskTitleInput" oninput="markTaskFormManualEdit()"
+              placeholder="Enter a concise task title, or click Auto-Fill Details to generate one from the database..."
               class="ui-field w-full rounded-lg px-3.5 py-2.5 text-sm font-semibold">
           </div>
 
           <div class="space-y-1.5">
             <label for="taskDescInput" class="text-xs font-semibold text-ink flex items-center justify-between gap-2">
               <span>Task Description &amp; Technical Requirements</span>
-              <span id="taskDescCounter" class="text-[11px] font-mono text-ink-muted font-normal tabular-nums">40 words · 296 chars</span>
+              <span id="taskDescCounter" class="text-[11px] font-mono text-ink-muted font-normal tabular-nums">0 words · 0 chars</span>
             </label>
-            <textarea id="taskDescInput" rows="4" oninput="updateTaskDescCounter()"
+            <textarea id="taskDescInput" rows="4" oninput="updateTaskDescCounter(); markTaskFormManualEdit()"
               placeholder="Describe scope, stack, and constraints in English or Arabic — omitted parameters are inferred automatically..."
-              class="ui-field w-full rounded-lg p-3.5 text-[13px] leading-relaxed font-sans resize-y">Design and expose an asynchronous, idempotent REST endpoint using FastAPI and Python to process full and partial payment refunds. Persist transaction ledgers in PostgreSQL with atomic row-level locks, publish state-change events to Kafka, and implement Redis-backed idempotency caching.</textarea>
+              class="ui-field w-full rounded-lg p-3.5 text-[13px] leading-relaxed font-sans resize-y"></textarea>
             <div id="smartSkillsPreviewStrip" class="hidden flex items-center gap-1.5 flex-wrap pt-1"></div>
           </div>
 
@@ -368,7 +280,7 @@
                 Estimated Effort
               </label>
               <div class="relative mt-1.5">
-                <input type="number" id="taskHoursInput" step="1" min="1" max="500" value="16" placeholder="Auto"
+                <input type="number" id="taskHoursInput" step="1" min="1" max="500" placeholder="Auto"
                   class="ui-field w-full rounded-lg px-3 py-2 pr-14 text-xs font-mono font-medium tabular-nums">
                 <span class="absolute right-3 top-2 text-[11px] text-ink-muted pointer-events-none">hours</span>
               </div>
@@ -380,10 +292,10 @@
               </label>
               <select id="taskComplexityInput"
                 class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
-                <option value="">Auto-detect</option>
+                <option value="" selected>Auto-detect</option>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
-                <option value="high" selected>High</option>
+                <option value="high">High</option>
                 <option value="critical">Critical</option>
               </select>
             </div>
@@ -394,10 +306,10 @@
               </label>
               <select id="taskPriorityInput"
                 class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium cursor-pointer">
-                <option value="">Auto-detect</option>
+                <option value="" selected>Auto-detect</option>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
-                <option value="high" selected>High</option>
+                <option value="high">High</option>
                 <option value="urgent">Urgent</option>
               </select>
             </div>
@@ -406,15 +318,101 @@
               <label for="taskDeadlineInput" class="text-xs font-semibold text-ink-secondary block">
                 Target Deadline
               </label>
-              <input type="date" id="taskDeadlineInput" value="2026-11-26"
+              <input type="date" id="taskDeadlineInput"
                 class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium tabular-nums cursor-pointer">
             </div>
           </div>
         </div>
 
+        <!-- Inline Voice Studio Bar (Hidden When Idle) -->
+        <div id="voiceCaptureBar" class="voice-capture-bar px-6 py-3 hidden" role="region" aria-label="Voice dictation capture studio">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <!-- Left: Live Status Indicator & Monospace Timer -->
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span id="voiceCaptureDot" class="voice-rec-dot" aria-hidden="true"></span>
+              <span id="voiceCaptureStatusText" class="text-xs font-medium text-ink truncate">Listening — speak naturally in Arabic or English</span>
+              <span id="voiceTimer" class="font-mono text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md bg-surface border border-line text-ink shrink-0">00:00</span>
+            </div>
+
+            <!-- Center: 12-Bar Real-Time Web Audio Equalizer -->
+            <div class="flex items-center justify-start lg:justify-center shrink-0">
+              <div id="voiceWaveform" class="voice-waveform" aria-hidden="true">
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+                <span class="voice-wave-bar"></span>
+              </div>
+            </div>
+
+            <!-- Right: Language Hint Segmented Pill + Cancel + Done & Enhance -->
+            <div class="flex items-center flex-wrap gap-2 shrink-0">
+              <div id="voiceLangHint" class="voice-lang-group" role="group" aria-label="Spoken language hint">
+                <button type="button" id="voiceLangAuto" data-lang="auto" onclick="setVoiceLanguageHint('auto')"
+                  class="voice-lang-btn is-active" title="Auto-detect Arabic, English, or mixed technical speech">Auto</button>
+                <button type="button" id="voiceLangAr" data-lang="ar" onclick="setVoiceLanguageHint('ar')"
+                  class="voice-lang-btn" title="Arabic speech (translates &amp; enhances to English specification)">AR</button>
+                <button type="button" id="voiceLangEn" data-lang="en" onclick="setVoiceLanguageHint('en')"
+                  class="voice-lang-btn" title="English speech">EN</button>
+              </div>
+
+              <button type="button" id="btnVoiceCancel" onclick="cancelVoiceDictation()"
+                class="btn-ghost px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer">
+                Cancel
+              </button>
+
+              <button type="button" id="btnVoiceFinish" onclick="finishVoiceDictation()"
+                class="btn-primary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+                <i class="fa-solid fa-check text-[10px]"></i>
+                <span>Done &amp; Enhance</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Live Interim Browser Speech Preview (RTL/LTR Auto-Directional) -->
+          <div id="voiceLivePreviewWrap" class="hidden pt-2 mt-2 border-t border-line/70 flex items-center gap-2">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-ink-muted shrink-0">Live</span>
+            <p id="voiceLivePreview" dir="auto" class="text-xs text-ink-secondary truncate flex-1 min-w-0"></p>
+          </div>
+        </div>
+
+        <!-- Post-Enhancement Transcript Confirmation Strip (Hidden Initially) -->
+        <div id="voiceTranscriptBanner" class="voice-transcript-banner px-6 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 hidden" role="status">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <i class="fa-solid fa-microphone text-[11px] text-accent-ink shrink-0" aria-hidden="true"></i>
+            <span class="text-[11px] font-semibold text-ink-secondary shrink-0">Heard:</span>
+            <span id="voiceTranscriptText" dir="auto" class="text-xs text-ink font-medium truncate min-w-0"></span>
+            <span id="voiceEnhancedBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-surface text-accent-ink border border-accent-border shrink-0">
+              <i class="fa-solid fa-check text-[9px]" aria-hidden="true"></i>
+              <span>Enhanced to English Spec</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="btnVoiceRerecord" onclick="reRecordVoiceDictation()"
+              class="btn-secondary px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              title="Record a new spoken task specification">
+              <i class="fa-solid fa-microphone text-[10px] text-accent"></i>
+              <span>Re-record</span>
+            </button>
+            <button type="button" id="btnVoiceBannerDismiss" onclick="dismissVoiceTranscriptBanner()"
+              class="text-ink-muted hover:text-ink p-1 rounded-md hover:bg-surface/80 transition-colors cursor-pointer"
+              title="Dismiss transcript confirmation" aria-label="Dismiss transcript confirmation">
+              <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+          </div>
+        </div>
+
         <!-- Flush Action Footer -->
         <div class="px-6 py-3.5 bg-subtle/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-wrap">
             <button type="button" onclick="runRecommendationAgent()" id="btnRunAgent"
               class="btn-primary w-full sm:w-auto px-4 py-2 font-semibold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer">
               <i class="fa-solid fa-play text-[11px]" id="agentBtnIcon"></i>
@@ -424,9 +422,17 @@
 
             <button type="button" onclick="smartFillTaskForm()" id="btnSmartFill"
               class="btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              title="Infer missing title, hours, complexity, priority &amp; required skills">
+              title="Auto-fill a realistic task from the connected database, or complete missing fields for your draft">
               <i class="fa-solid fa-bolt text-[11px] text-accent" id="smartFillIcon"></i>
-              <span>Auto-Fill Details</span>
+              <span id="smartFillLabel">Auto-Fill Details</span>
+            </button>
+
+            <button type="button" onclick="toggleVoiceDictation()" id="btnVoiceDictate"
+              class="btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              aria-pressed="false"
+              title="Speak in Arabic or English — AI drafts English title, specification, effort, priority &amp; deadline">
+              <i class="fa-solid fa-microphone text-[11px] text-accent" id="voiceDictateIcon"></i>
+              <span id="voiceDictateLabel">Voice Input</span>
             </button>
           </div>
 
@@ -974,34 +980,6 @@
           </div>
           <div class="text-xl sm:text-2xl font-bold text-ink font-mono" id="wfKpiTotalHours">--</div>
           <p class="text-[11px] text-ink-muted truncate" id="wfKpiAvgHours">Monthly timesheet volume</p>
-        </div>
-      </div>
-
-      <!-- Collapsible Team Load Overview Grid -->
-      <div id="wfTeamLoadPanel" hidden class="hidden panel rounded-xl overflow-hidden divide-y divide-line">
-        <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-surface select-none">
-          <div class="flex items-center gap-2 flex-wrap min-w-0">
-            <i class="fa-solid fa-layer-group text-xs text-accent"></i>
-            <h3 class="text-xs font-bold text-ink uppercase tracking-wider">Team Load Overview</h3>
-            <span id="wfTeamLoadCountBadge"
-              class="px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-semibold tabular-nums">0 Teams</span>
-            <span id="wfTeamSaturatedBadge" hidden
-              class="hidden px-2 py-0.5 rounded-md bg-warning-soft text-warning-ink border border-warning/30 text-[10px] font-mono font-semibold tabular-nums"></span>
-            <button type="button" id="wfTeamActiveFilterBadge" hidden onclick="selectWorkforceTeamFilter('ALL')"
-              class="hidden px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent-border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              title="Clear team filter">
-              <span id="wfTeamActiveFilterText"></span>
-              <i class="fa-solid fa-xmark text-[9px]"></i>
-            </button>
-          </div>
-          <button type="button" id="wfTeamLoadToggleBtn" onclick="toggleWfTeamLoadPanel()"
-            class="px-2.5 py-1 rounded-lg text-ink-muted hover:text-ink hover:bg-subtle transition-colors text-xs flex items-center gap-1.5 cursor-pointer">
-            <span id="wfTeamLoadToggleText" class="text-[11px] font-medium uppercase tracking-wide">Collapse</span>
-            <i id="wfTeamLoadChevron" class="fa-solid fa-chevron-up text-[10px] transition-transform duration-200"></i>
-          </button>
-        </div>
-        <div id="wfTeamLoadBody" class="p-4 bg-subtle/25">
-          <div id="wfTeamLoadGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
         </div>
       </div>
 
@@ -2106,122 +2084,14 @@
       const API_BASE = window.location.origin;
       let API_KEY = localStorage.getItem('sprintmatch_api_key') || 'dev-manager-key';
 
+      // ================= DATABASE-AWARE AUTO-FILL STATE =================
+      let lastAutoFilledSignature = null;
+      let autoFillSeenTitles = [];
+      let autoFillHighlightTimeout = null;
 
-      // ================= PRESETS CONFIGURATION =================
-      const TASK_PRESETS = {
-        'BACKEND-REFUND': {
-          title: 'Build High-Throughput Idempotent Payment Refund API Engine',
-          desc: 'Design and expose an asynchronous, idempotent REST endpoint using FastAPI and Python to process full and partial payment refunds. Persist transaction ledgers in PostgreSQL with atomic row-level locks, publish state-change events to Kafka, and implement Redis-backed idempotency caching.',
-          hours: 16,
-          complexity: 'high',
-          priority: 'high'
-        },
-        'BACKEND-STREAM': {
-          title: 'Real-Time Kafka Event Streaming Pipeline for Financial Ledgers',
-          desc: 'Architect a distributed event consumer in Python and FastAPI to ingest high-volume transaction events from Apache Kafka. Ensure exactly-once processing semantics, update balance ledgers in PostgreSQL, and cache hot account balances in Redis with sub-millisecond read latency.',
-          hours: 20,
-          complexity: 'critical',
-          priority: 'urgent'
-        },
-        'BACKEND-WEBHOOK': {
-          title: 'Asynchronous Webhook Dispatcher for Third-Party ERP Synchronization',
-          desc: 'Implement a resilient, asynchronous webhook delivery engine using FastAPI, Redis queueing, and Python. Features exponential backoff retries, dead-letter auditing in PostgreSQL, HMAC-SHA256 payload signatures, and circuit breakers for external banking endpoints.',
-          hours: 16,
-          complexity: 'high',
-          priority: 'high'
-        },
-        'FRONTEND-ANALYTICS': {
-          title: 'Build Real-Time Financial Analytics Dashboard & Visualizations',
-          desc: 'Develop a responsive enterprise analytics dashboard using React, Next.js, and TypeScript. Implement interactive transaction volume charts, failure rate heatmaps, Tailwind CSS styling, dark mode support, and WebSocket integration for real-time live metrics streaming.',
-          hours: 12,
-          complexity: 'medium',
-          priority: 'high'
-        },
-        'FRONTEND-CHECKOUT': {
-          title: 'Design Modular Multi-Step Checkout Experience with State Machine',
-          desc: 'Refactor the merchant checkout flow using Next.js, TypeScript, and React. Build a resilient client-side state machine with validation, accessible UI components with Tailwind CSS, cross-browser compatibility, and localized Arabic/English RTL layout support.',
-          hours: 14,
-          complexity: 'medium',
-          priority: 'medium'
-        },
-        'MOBILE-BIOMETRIC': {
-          title: 'Implement Merchant Biometric Authentication & Secure Storage',
-          desc: 'Build a production-grade biometric authentication module (Face ID / Fingerprint) in Flutter using Dart. Integrate encrypted secure key storage, biometric session renegotiation, offline token caching, and robust error fallback flows for iOS and Android.',
-          hours: 14,
-          complexity: 'medium',
-          priority: 'high'
-        },
-        'MOBILE-OFFLINE': {
-          title: 'Offline-First POS Transaction Queue & Synchronization Engine',
-          desc: 'Implement an offline-first transaction synchronization layer in Flutter using Dart. Queue merchant POS payments locally in an encrypted database during network loss, and synchronize idempotently with core backend APIs once connectivity is restored.',
-          hours: 18,
-          complexity: 'high',
-          priority: 'urgent'
-        },
-        'DEVOPS-K8S': {
-          title: 'Architect Active-Passive Multi-Region Kubernetes Failover with Terraform',
-          desc: 'Implement automated active-passive cross-region cluster failover on AWS using Terraform and Kubernetes. Configure ingress controllers, automated DNS failover via Route 53, cert-manager SSL renewals, and zero-downtime blue/green deployment pipelines.',
-          hours: 24,
-          complexity: 'critical',
-          priority: 'urgent'
-        },
-        'DEVOPS-CICD': {
-          title: 'Hardened GitOps CI/CD Pipeline with Automated Security Scanning',
-          desc: 'Construct an enterprise-grade GitHub Actions CI/CD deployment pipeline using Docker, Linux & Bash, and Kubernetes. Integrate automated container vulnerability scanning with Trivy, static code quality gates, and automated canary deployments.',
-          hours: 12,
-          complexity: 'medium',
-          priority: 'high'
-        },
-        'ODOO-COMMISSION': {
-          title: 'Develop Custom Odoo 17 Sales Commission & Payroll Tier Module',
-          desc: 'Build a custom Odoo 17 ERP enterprise module in Python with PostgreSQL optimization. Create tiered automated commission calculation engines linked to sales invoices, manager approval workflows, automated journal entries, and custom QWeb PDF reporting.',
-          hours: 20,
-          complexity: 'high',
-          priority: 'high'
-        },
-        'ODOO-INVENTORY': {
-          title: 'Automate Multi-Warehouse Inventory Reordering & Stock Synchronization',
-          desc: 'Customize Odoo 17 inventory and procurement engine to automate replenishment rules across regional warehouses. Implement real-time stock reservations, PostgreSQL query optimization for large stock valuation tables, and ERP webhook listeners.',
-          hours: 16,
-          complexity: 'high',
-          priority: 'medium'
-        },
-        'QA-PLAYWRIGHT': {
-          title: 'Automated End-to-End Regression Test Suite with Playwright',
-          desc: 'Develop a comprehensive, parallelized end-to-end regression automation suite using Playwright and Python. Cover critical merchant checkout flows, webhook deliveries, payment refunds, edge-case network latency simulations, and integrate into CI/CD pipelines.',
-          hours: 16,
-          complexity: 'medium',
-          priority: 'high'
-        },
-        'QA-CYPRESS': {
-          title: 'Component & Contract Testing Suite with Cypress for React SPA',
-          desc: 'Author resilient component and integration tests in Cypress and TypeScript covering the React web app. Mock backend REST API responses, test responsive mobile breakpoints, and verify WCAG 2.1 AA accessibility standards in automated pull request checks.',
-          hours: 10,
-          complexity: 'low',
-          priority: 'medium'
-        },
-        'AI-RAG': {
-          title: 'Autonomous RAG Retrieval Agent for Merchant Policy Compliance',
-          desc: 'Build an enterprise Retrieval-Augmented Generation (RAG) assistant using LangChain and Python. Ingest compliance documentation, generate vector embeddings, integrate semantic search with re-ranking, and implement prompt injection defenses for customer query handling.',
-          hours: 18,
-          complexity: 'high',
-          priority: 'high'
-        },
-        'DATA-POSTGRES': {
-          title: 'PostgreSQL Query Optimization, Indexing & Partitioning for Scale',
-          desc: 'Analyze slow transaction query execution plans (EXPLAIN ANALYZE) on a 50M-row PostgreSQL ledger table. Design composite B-Tree and BRIN indexes, implement declarative table partitioning by month, and eliminate connection pool exhaustion under peak load.',
-          hours: 10,
-          complexity: 'high',
-          priority: 'urgent'
-        },
-        'CUSTOM': {
-          title: '',
-          desc: '',
-          hours: '',
-          complexity: '',
-          priority: ''
-        }
-      };
+      function markTaskFormManualEdit() {
+        lastAutoFilledSignature = null;
+      }
 
       function escapeHtml(str) {
         return String(str ?? '')
@@ -2241,55 +2111,57 @@
         counterEl.innerText = `${words} word${words === 1 ? '' : 's'} · ${val.length} chars`;
       }
 
-      function onPresetChange() {
-        const key = document.getElementById('taskPresetSelect').value;
-        const preset = TASK_PRESETS[key] || TASK_PRESETS['CUSTOM'];
-
-        const titleEl = document.getElementById('taskTitleInput');
-        const descEl = document.getElementById('taskDescInput');
-        const hoursEl = document.getElementById('taskHoursInput');
-        const compEl = document.getElementById('taskComplexityInput');
-        const prioEl = document.getElementById('taskPriorityInput');
-        const previewEl = document.getElementById('smartSkillsPreviewStrip');
-
-        if (titleEl) titleEl.value = preset.title;
-        if (descEl) descEl.value = preset.desc;
-        if (hoursEl) hoursEl.value = preset.hours;
-        if (compEl) compEl.value = preset.complexity;
-        if (prioEl) prioEl.value = preset.priority;
-        if (previewEl) previewEl.classList.add('hidden');
-
-        updateQuickPresetPillStyles(key);
-        updateTaskDescCounter();
-        showToast(key === 'CUSTOM' ? 'Adaptive blank mode ready' : `Loaded ${key} template`, 'info');
+      function highlightAutoFilledFields(fields) {
+        const validFields = fields.filter(Boolean);
+        if (validFields.length === 0) return;
+        validFields.forEach(el => {
+          el.classList.remove('voice-field-populated');
+          void el.offsetWidth;
+          el.classList.add('voice-field-populated');
+        });
+        if (autoFillHighlightTimeout) {
+          clearTimeout(autoFillHighlightTimeout);
+        }
+        autoFillHighlightTimeout = setTimeout(() => {
+          validFields.forEach(el => el.classList.remove('voice-field-populated'));
+          autoFillHighlightTimeout = null;
+        }, 900);
       }
 
       function resetTaskForm() {
+        if (typeof voiceDictationState !== 'undefined' && voiceDictationState.status === 'recording') {
+          cancelVoiceDictation();
+        }
+        dismissVoiceTranscriptBanner();
+
+        lastAutoFilledSignature = null;
+        autoFillSeenTitles = [];
+
         const titleEl = document.getElementById('taskTitleInput');
         const descEl = document.getElementById('taskDescInput');
         const hoursEl = document.getElementById('taskHoursInput');
         const compEl = document.getElementById('taskComplexityInput');
         const prioEl = document.getElementById('taskPriorityInput');
         const deadlineEl = document.getElementById('taskDeadlineInput');
-        const presetEl = document.getElementById('taskPresetSelect');
         const previewEl = document.getElementById('smartSkillsPreviewStrip');
 
         if (titleEl) titleEl.value = '';
         if (descEl) descEl.value = '';
-        if (hoursEl) hoursEl.value = '';
+        if (hoursEl) {
+          hoursEl.step = '1';
+          hoursEl.value = '';
+        }
         if (compEl) compEl.value = '';
         if (prioEl) prioEl.value = '';
         if (deadlineEl) deadlineEl.value = '';
-        if (presetEl) presetEl.value = 'CUSTOM';
         if (previewEl) {
           previewEl.innerHTML = '';
           previewEl.classList.add('hidden');
         }
 
-        updateQuickPresetPillStyles('CUSTOM');
         updateTaskDescCounter();
         unassignCurrentDeveloper();
-        showToast('Form cleared — describe a task and AI will complete the rest.', 'info');
+        showToast('Form cleared — describe a task or click Auto-Fill Details.', 'info');
       }
 
       async function smartFillTaskForm() {
@@ -2298,63 +2170,821 @@
         const hoursEl = document.getElementById('taskHoursInput');
         const compEl = document.getElementById('taskComplexityInput');
         const prioEl = document.getElementById('taskPriorityInput');
+        const deadlineEl = document.getElementById('taskDeadlineInput');
         const btn = document.getElementById('btnSmartFill');
         const icon = document.getElementById('smartFillIcon');
+        const label = document.getElementById('smartFillLabel');
 
         const titleVal = titleEl?.value?.trim() || '';
         const descVal = descEl?.value?.trim() || '';
-        if (!titleVal && !descVal) {
-          showToast('Type at least a brief title or description first', 'warn');
-          (descEl || titleEl)?.focus();
-          return;
-        }
+        const hoursVal = hoursEl?.value?.trim() || '';
+        const compVal = compEl?.value || '';
+        const prioVal = prioEl?.value || '';
+
+        const wantsFreshDbTemplate =
+          (!titleVal && !descVal) ||
+          (lastAutoFilledSignature !== null && `${titleVal}|||${descVal}` === lastAutoFilledSignature);
 
         if (btn) btn.disabled = true;
         if (icon) icon.className = 'fa-solid fa-spinner fa-spin text-[11px]';
+        if (label) label.textContent = 'Auto-Filling...';
 
         try {
-          const rawHours = parseFloat(hoursEl?.value);
-          const payload = {
-            title: titleVal,
-            description: descVal || null,
-            estimated_hours: Number.isFinite(rawHours) && rawHours > 0 ? rawHours : null,
-            complexity: compEl?.value || null,
-            priority: prioEl?.value || null,
-            auto_complete: true
-          };
-          const res = await fetch(`${API_BASE}/api/v1/tasks/analyze`, {
+          const referenceDate = resolveVoiceReferenceDate();
+          const rawHours = parseFloat(hoursVal);
+          const payload = wantsFreshDbTemplate
+            ? {
+                exclude_titles: autoFillSeenTitles.slice(-10),
+                reference_date: referenceDate,
+              }
+            : {
+                title: titleVal || null,
+                description: descVal || null,
+                estimated_hours: Number.isFinite(rawHours) && rawHours > 0 ? rawHours : null,
+                complexity: compVal || null,
+                priority: prioVal || null,
+                reference_date: referenceDate,
+              };
+
+          const res = await fetch(`${API_BASE}/api/v1/tasks/autofill`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const analysis = await res.json();
-          const reqs = analysis.requirements;
-          if (!reqs) {
-            showToast('Could not infer skills yet — add a few technical keywords.', 'warn');
-            return;
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
           }
-          if (titleEl && !titleVal && reqs.title) titleEl.value = reqs.title;
-          if (hoursEl && !hoursEl.value && reqs.estimated_hours) hoursEl.value = Math.round(reqs.estimated_hours);
-          if (compEl && !compEl.value && reqs.complexity) compEl.value = reqs.complexity;
-          if (prioEl && !prioEl.value && reqs.priority) prioEl.value = reqs.priority;
+
+          const parsedHours = Number(data.estimated_hours);
+          const formattedHours =
+            Number.isFinite(parsedHours) && parsedHours > 0
+              ? (Number.isInteger(parsedHours) ? parsedHours : Number(parsedHours.toFixed(1)))
+              : null;
+
+          if (data.mode === 'database_template') {
+            dismissVoiceTranscriptBanner();
+
+            const nextTitle = typeof data.title === 'string' ? data.title : '';
+            const nextDesc = typeof data.description === 'string' ? data.description : '';
+
+            if (titleEl) titleEl.value = nextTitle;
+            if (descEl) descEl.value = nextDesc;
+            updateTaskDescCounter();
+
+            if (hoursEl && formattedHours !== null) {
+              hoursEl.step = Number.isInteger(formattedHours) ? '1' : '0.5';
+              hoursEl.value = formattedHours;
+            }
+            if (compEl && data.complexity) compEl.value = String(data.complexity).toLowerCase();
+            if (prioEl && data.priority) prioEl.value = String(data.priority).toLowerCase();
+            if (deadlineEl && data.target_deadline) {
+              deadlineEl.value = String(data.target_deadline).slice(0, 10);
+            }
+
+            lastAutoFilledSignature = `${nextTitle.trim()}|||${nextDesc.trim()}`;
+            if (nextTitle) {
+              if (autoFillSeenTitles.includes(nextTitle)) {
+                autoFillSeenTitles = [nextTitle];
+              } else {
+                autoFillSeenTitles.push(nextTitle);
+                if (autoFillSeenTitles.length > 10) {
+                  autoFillSeenTitles = autoFillSeenTitles.slice(-10);
+                }
+              }
+            }
+
+            highlightAutoFilledFields([titleEl, descEl, hoursEl, compEl, prioEl, deadlineEl]);
+            showToast(`Auto-filled from "${data.source_database || 'connected'}" database`, 'success');
+          } else {
+            const filledFields = [];
+            if (titleEl && !titleVal && data.title) {
+              titleEl.value = data.title;
+              filledFields.push(titleEl);
+            }
+            if (descEl && !descVal && data.description) {
+              descEl.value = data.description;
+              filledFields.push(descEl);
+            }
+            if (hoursEl && !hoursVal && formattedHours !== null) {
+              hoursEl.step = Number.isInteger(formattedHours) ? '1' : '0.5';
+              hoursEl.value = formattedHours;
+              filledFields.push(hoursEl);
+            }
+            if (compEl && !compVal && data.complexity) {
+              compEl.value = String(data.complexity).toLowerCase();
+              filledFields.push(compEl);
+            }
+            if (prioEl && !prioVal && data.priority) {
+              prioEl.value = String(data.priority).toLowerCase();
+              filledFields.push(prioEl);
+            }
+            if (deadlineEl && !deadlineEl.value && data.target_deadline) {
+              deadlineEl.value = String(data.target_deadline).slice(0, 10);
+              filledFields.push(deadlineEl);
+            }
+            updateTaskDescCounter();
+            highlightAutoFilledFields(filledFields);
+            showToast('Missing fields & skills completed!', 'success');
+          }
 
           const previewEl = document.getElementById('smartSkillsPreviewStrip');
           if (previewEl) {
-            const skills = reqs.required_skills || [];
+            const skills = Array.isArray(data.required_skills) ? data.required_skills : [];
             if (skills.length > 0) {
               previewEl.innerHTML = '<span class="text-[10px] font-semibold text-ink-muted mr-1">Detected Skills:</span>' +
                 skills.map(s => `<span class="px-2 py-0.5 rounded-md text-[10px] font-mono ${s.mandatory ? 'bg-accent-soft text-accent-ink border border-accent/25 font-semibold' : 'bg-subtle text-ink-secondary border border-line'}">${escapeHtml(s.skill_name)}</span>`).join('');
               previewEl.classList.remove('hidden');
+            } else {
+              previewEl.innerHTML = '';
+              previewEl.classList.add('hidden');
             }
           }
-          showToast('Missing fields & skills completed by AI!', 'success');
         } catch (err) {
           showToast(`Auto-fill failed: ${err.message}`, 'error');
         } finally {
           if (btn) btn.disabled = false;
           if (icon) icon.className = 'fa-solid fa-bolt text-[11px] text-accent';
+          if (label) label.textContent = 'Auto-Fill Details';
         }
+      }
+
+      // ================= VOICE DICTATION & BILINGUAL INTAKE CONTROLLER =================
+      const VOICE_MAX_DURATION_SECONDS = 120;
+      const VOICE_WAVE_PROFILE = [0.40, 0.58, 0.78, 0.92, 0.70, 1.00, 0.86, 0.96, 0.72, 0.82, 0.60, 0.42];
+
+      const voiceDictationState = {
+        status: 'idle', // 'idle' | 'starting' | 'recording' | 'enhancing'
+        langHint: 'auto', // 'auto' | 'ar' | 'en'
+        mediaStream: null,
+        mediaRecorder: null,
+        recordedMimeType: 'audio/webm',
+        audioChunks: [],
+        audioContext: null,
+        analyserNode: null,
+        rafId: null,
+        timerInterval: null,
+        startedAtMs: 0,
+        recognition: null,
+        committedTranscript: '',
+        interimTranscript: '',
+        seededTranscript: null,
+        highlightTimeout: null
+      };
+
+      function getVoiceRecognitionLocale(hint) {
+        return hint === 'en' ? 'en-US' : 'ar-EG';
+      }
+
+      function setVoiceLanguageHint(lang) {
+        const normalized = (lang === 'ar' || lang === 'en') ? lang : 'auto';
+        const prevLocale = getVoiceRecognitionLocale(voiceDictationState.langHint);
+        const nextLocale = getVoiceRecognitionLocale(normalized);
+        voiceDictationState.langHint = normalized;
+
+        const container = document.getElementById('voiceLangHint');
+        if (container) {
+          container.querySelectorAll('.voice-lang-btn').forEach(btn => {
+            const isMatch = btn.getAttribute('data-lang') === normalized;
+            btn.classList.toggle('is-active', isMatch);
+            btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+          });
+        }
+
+        if (voiceDictationState.status === 'recording' && voiceDictationState.recognition && prevLocale !== nextLocale) {
+          try {
+            if (voiceDictationState.interimTranscript) {
+              voiceDictationState.committedTranscript = [voiceDictationState.committedTranscript, voiceDictationState.interimTranscript]
+                .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+              voiceDictationState.interimTranscript = '';
+            }
+            const activeRec = voiceDictationState.recognition;
+            voiceDictationState.recognition = null;
+            activeRec.onend = null;
+            activeRec.onerror = null;
+            activeRec.stop();
+          } catch (_) {
+            // Ignore browser SpeechRecognition restart errors
+          }
+          startVoiceSpeechPreview();
+        }
+      }
+
+      function updateVoiceLivePreviewDisplay() {
+        const wrapEl = document.getElementById('voiceLivePreviewWrap');
+        const previewEl = document.getElementById('voiceLivePreview');
+        if (!wrapEl || !previewEl) return;
+
+        const text = (voiceDictationState.seededTranscript || [voiceDictationState.committedTranscript, voiceDictationState.interimTranscript].filter(Boolean).join(' '))
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (text) {
+          previewEl.textContent = text;
+          wrapEl.classList.remove('hidden');
+        } else {
+          previewEl.textContent = '';
+          wrapEl.classList.add('hidden');
+        }
+      }
+
+      function seedVoiceTranscript(transcriptText) {
+        const cleaned = typeof transcriptText === 'string' ? transcriptText.trim() : '';
+        voiceDictationState.seededTranscript = cleaned || null;
+        updateVoiceLivePreviewDisplay();
+      }
+
+      function syncVoiceDictateUi(mode) {
+        const btn = document.getElementById('btnVoiceDictate');
+        const icon = document.getElementById('voiceDictateIcon');
+        const label = document.getElementById('voiceDictateLabel');
+        const bar = document.getElementById('voiceCaptureBar');
+        const dot = document.getElementById('voiceCaptureDot');
+        const statusText = document.getElementById('voiceCaptureStatusText');
+        const btnCancel = document.getElementById('btnVoiceCancel');
+        const btnFinish = document.getElementById('btnVoiceFinish');
+        const langGroup = document.getElementById('voiceLangHint');
+
+        if (mode === 'recording') {
+          if (btn) {
+            btn.disabled = false;
+            btn.setAttribute('aria-pressed', 'true');
+            btn.className = 'btn-voice-recording w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer';
+          }
+          if (icon) icon.className = 'voice-rec-dot';
+          if (label) label.textContent = 'Stop & Enhance';
+          if (bar) bar.classList.remove('hidden');
+          if (dot) dot.className = 'voice-rec-dot';
+          if (statusText) statusText.textContent = 'Listening — speak naturally in Arabic or English';
+          if (btnCancel) btnCancel.disabled = false;
+          if (btnFinish) btnFinish.disabled = false;
+          if (langGroup) langGroup.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        } else if (mode === 'enhancing') {
+          if (btn) {
+            btn.disabled = true;
+            btn.setAttribute('aria-pressed', 'false');
+            btn.className = 'btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer';
+          }
+          if (icon) icon.className = 'fa-solid fa-spinner fa-spin text-[11px] text-accent';
+          if (label) label.textContent = 'Enhancing to English...';
+          if (dot) dot.className = 'fa-solid fa-spinner fa-spin text-xs text-accent shrink-0';
+          if (statusText) statusText.textContent = 'Transcribing & drafting English specification...';
+          if (btnCancel) btnCancel.disabled = true;
+          if (btnFinish) btnFinish.disabled = true;
+          if (langGroup) langGroup.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        } else {
+          if (btn) {
+            btn.disabled = false;
+            btn.setAttribute('aria-pressed', 'false');
+            btn.className = 'btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer';
+          }
+          if (icon) icon.className = 'fa-solid fa-microphone text-[11px] text-accent';
+          if (label) label.textContent = 'Voice Input';
+          if (bar) bar.classList.add('hidden');
+          if (btnCancel) btnCancel.disabled = false;
+          if (btnFinish) btnFinish.disabled = false;
+          if (langGroup) langGroup.querySelectorAll('button').forEach(b => { b.disabled = false; });
+          const wrapEl = document.getElementById('voiceLivePreviewWrap');
+          const previewEl = document.getElementById('voiceLivePreview');
+          if (wrapEl) wrapEl.classList.add('hidden');
+          if (previewEl) previewEl.textContent = '';
+        }
+      }
+
+      function formatVoiceTimer(totalSeconds) {
+        const clamped = Math.max(0, Math.min(VOICE_MAX_DURATION_SECONDS, Math.floor(totalSeconds)));
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      function resetVoiceWaveformBars() {
+        const waveformEl = document.getElementById('voiceWaveform');
+        if (!waveformEl) return;
+        waveformEl.classList.remove('voice-waveform-fallback');
+        waveformEl.querySelectorAll('.voice-wave-bar').forEach(bar => {
+          bar.style.height = '5px';
+          bar.style.opacity = '0.72';
+        });
+      }
+
+      function startVoiceAudioEqualizer(stream) {
+        const waveformEl = document.getElementById('voiceWaveform');
+        if (!waveformEl) return;
+        const bars = Array.from(waveformEl.querySelectorAll('.voice-wave-bar'));
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+
+        if (!AudioCtx || bars.length === 0) {
+          waveformEl.classList.add('voice-waveform-fallback');
+          return;
+        }
+
+        try {
+          const ctx = new AudioCtx();
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.76;
+          source.connect(analyser);
+
+          voiceDictationState.audioContext = ctx;
+          voiceDictationState.analyserNode = analyser;
+          waveformEl.classList.remove('voice-waveform-fallback');
+
+          const freqBins = new Uint8Array(analyser.frequencyBinCount);
+          const timeBins = new Uint8Array(analyser.fftSize);
+
+          const renderFrame = () => {
+            if (voiceDictationState.status !== 'recording' || !voiceDictationState.analyserNode) return;
+            analyser.getByteFrequencyData(freqBins);
+            analyser.getByteTimeDomainData(timeBins);
+
+            let sumSq = 0;
+            for (let i = 0; i < timeBins.length; i++) {
+              const centered = (timeBins[i] - 128) / 128;
+              sumSq += centered * centered;
+            }
+            const rms = Math.min(1, Math.sqrt(sumSq / timeBins.length) * 2.6);
+
+            for (let i = 0; i < bars.length; i++) {
+              const binIdx = Math.min(freqBins.length - 1, 1 + i);
+              const binNorm = freqBins[binIdx] / 255;
+              const profileWeight = VOICE_WAVE_PROFILE[i % VOICE_WAVE_PROFILE.length];
+              const energy = Math.min(1, (binNorm * 0.55) + (rms * profileWeight * 0.65));
+              const heightPx = Math.round(4 + (energy * 16));
+              bars[i].style.height = `${heightPx}px`;
+              bars[i].style.opacity = (0.55 + (energy * 0.45)).toFixed(2);
+            }
+
+            voiceDictationState.rafId = requestAnimationFrame(renderFrame);
+          };
+
+          voiceDictationState.rafId = requestAnimationFrame(renderFrame);
+        } catch (_) {
+          waveformEl.classList.add('voice-waveform-fallback');
+        }
+      }
+
+      function startVoiceSpeechPreview() {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec || voiceDictationState.status !== 'recording') return;
+
+        try {
+          const recognition = new SpeechRec();
+          const finalizedIndices = new Set();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.lang = getVoiceRecognitionLocale(voiceDictationState.langHint);
+
+          recognition.onresult = (event) => {
+            if (voiceDictationState.status !== 'recording') return;
+            let currentInterim = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const res = event.results[i];
+              const segment = (res[0] && res[0].transcript) ? res[0].transcript.trim() : '';
+              if (!segment) continue;
+              if (res.isFinal) {
+                if (!finalizedIndices.has(i)) {
+                  finalizedIndices.add(i);
+                  voiceDictationState.committedTranscript = [voiceDictationState.committedTranscript, segment]
+                    .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+                }
+              } else {
+                currentInterim += (currentInterim ? ' ' : '') + segment;
+              }
+            }
+            voiceDictationState.interimTranscript = currentInterim.trim();
+            updateVoiceLivePreviewDisplay();
+          };
+
+          recognition.onerror = () => {
+            // Silent fallback: MediaRecorder + server Whisper STT remains active
+          };
+
+          recognition.onend = () => {
+            if (voiceDictationState.status === 'recording' && voiceDictationState.recognition === recognition) {
+              try {
+                finalizedIndices.clear();
+                recognition.start();
+              } catch (_) {
+                // Ignore if browser disallows auto-restart
+              }
+            }
+          };
+
+          voiceDictationState.recognition = recognition;
+          recognition.start();
+        } catch (_) {
+          voiceDictationState.recognition = null;
+        }
+      }
+
+      function stopVoiceSpeechAndTimers() {
+        if (voiceDictationState.timerInterval) {
+          clearInterval(voiceDictationState.timerInterval);
+          voiceDictationState.timerInterval = null;
+        }
+        if (voiceDictationState.rafId) {
+          cancelAnimationFrame(voiceDictationState.rafId);
+          voiceDictationState.rafId = null;
+        }
+        if (voiceDictationState.recognition) {
+          const rec = voiceDictationState.recognition;
+          voiceDictationState.recognition = null;
+          try {
+            rec.onend = null;
+            rec.onerror = null;
+            rec.onresult = null;
+            rec.stop();
+          } catch (_) {
+            // Ignore
+          }
+        }
+      }
+
+      function stopVoiceMediaRecorder() {
+        return new Promise((resolve) => {
+          const recorder = voiceDictationState.mediaRecorder;
+          voiceDictationState.mediaRecorder = null;
+          if (!recorder || recorder.state === 'inactive') {
+            resolve();
+            return;
+          }
+
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          };
+
+          const safetyTimeout = setTimeout(done, 600);
+          recorder.addEventListener('stop', () => {
+            clearTimeout(safetyTimeout);
+            done();
+          }, { once: true });
+
+          try {
+            if (recorder.state === 'recording' && typeof recorder.requestData === 'function') {
+              recorder.requestData();
+            }
+          } catch (_) {
+            // Ignore requestData quirks
+          }
+
+          try {
+            recorder.stop();
+          } catch (_) {
+            clearTimeout(safetyTimeout);
+            done();
+          }
+        });
+      }
+
+      function releaseVoiceMediaStreamAndAudioContext() {
+        if (voiceDictationState.mediaStream) {
+          try {
+            voiceDictationState.mediaStream.getTracks().forEach(track => track.stop());
+          } catch (_) {
+            // Ignore
+          }
+          voiceDictationState.mediaStream = null;
+        }
+        voiceDictationState.analyserNode = null;
+        if (voiceDictationState.audioContext) {
+          const ctx = voiceDictationState.audioContext;
+          voiceDictationState.audioContext = null;
+          try {
+            ctx.close().catch(() => {});
+          } catch (_) {
+            // Ignore
+          }
+        }
+        resetVoiceWaveformBars();
+      }
+
+      function encodeVoiceBlobBase64(blob) {
+        return new Promise((resolve, reject) => {
+          if (!blob || blob.size === 0) {
+            resolve(null);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const raw = typeof reader.result === 'string' ? reader.result : '';
+            const commaIdx = raw.indexOf(',');
+            resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : (raw || null));
+          };
+          reader.onerror = () => reject(reader.error || new Error('Failed to read recorded audio'));
+          reader.readAsDataURL(blob);
+        });
+      }
+
+      function resolveVoiceReferenceDate() {
+        const asOfRaw = document.getElementById('asOfInput')?.value?.trim() || '';
+        if (/^\d{4}-\d{2}-\d{2}/.test(asOfRaw)) {
+          return asOfRaw.slice(0, 10);
+        }
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+      }
+
+      async function toggleVoiceDictation() {
+        if (voiceDictationState.status === 'starting' || voiceDictationState.status === 'enhancing') {
+          return;
+        }
+        if (voiceDictationState.status === 'recording') {
+          await finishVoiceDictation();
+          return;
+        }
+        await startVoiceDictation();
+      }
+
+      async function startVoiceDictation() {
+        if (voiceDictationState.status !== 'idle') return;
+
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function' || typeof MediaRecorder === 'undefined') {
+          showToast('Microphone permission denied — allow mic access in your browser settings', 'error');
+          syncVoiceDictateUi('idle');
+          return;
+        }
+
+        voiceDictationState.status = 'starting';
+        voiceDictationState.audioChunks = [];
+        voiceDictationState.committedTranscript = '';
+        voiceDictationState.interimTranscript = '';
+        voiceDictationState.seededTranscript = null;
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true
+            }
+          });
+
+          const preferredTypes = [
+            'audio/webm;codecs=opus',
+            'audio/webm',
+            'audio/mp4',
+            'audio/ogg'
+          ];
+          const supportedMime = (typeof MediaRecorder.isTypeSupported === 'function')
+            ? (preferredTypes.find(t => MediaRecorder.isTypeSupported(t)) || '')
+            : '';
+
+          let recorder = null;
+          try {
+            recorder = supportedMime
+              ? new MediaRecorder(stream, { mimeType: supportedMime, audioBitsPerSecond: 48000 })
+              : new MediaRecorder(stream);
+          } catch (_) {
+            recorder = supportedMime ? new MediaRecorder(stream, { mimeType: supportedMime }) : new MediaRecorder(stream);
+          }
+
+          voiceDictationState.mediaStream = stream;
+          voiceDictationState.mediaRecorder = recorder;
+          voiceDictationState.recordedMimeType = recorder.mimeType || supportedMime || 'audio/webm';
+
+          recorder.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0) {
+              voiceDictationState.audioChunks.push(event.data);
+            }
+          };
+
+          recorder.start(250);
+          voiceDictationState.status = 'recording';
+          voiceDictationState.startedAtMs = Date.now();
+
+          dismissVoiceTranscriptBanner();
+          const timerEl = document.getElementById('voiceTimer');
+          if (timerEl) timerEl.textContent = '00:00';
+          updateVoiceLivePreviewDisplay();
+          syncVoiceDictateUi('recording');
+
+          startVoiceAudioEqualizer(stream);
+          startVoiceSpeechPreview();
+
+          voiceDictationState.timerInterval = setInterval(() => {
+            if (voiceDictationState.status !== 'recording') return;
+            const elapsedSec = (Date.now() - voiceDictationState.startedAtMs) / 1000;
+            if (timerEl) timerEl.textContent = formatVoiceTimer(elapsedSec);
+            if (elapsedSec >= VOICE_MAX_DURATION_SECONDS) {
+              showToast('2:00 voice limit reached — enhancing specification now...', 'info');
+              finishVoiceDictation();
+            }
+          }, 250);
+        } catch (err) {
+          stopVoiceSpeechAndTimers();
+          releaseVoiceMediaStreamAndAudioContext();
+          voiceDictationState.mediaRecorder = null;
+          voiceDictationState.audioChunks = [];
+          voiceDictationState.status = 'idle';
+          syncVoiceDictateUi('idle');
+
+          const isPermissionDenied = !err || err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || err.name === 'SecurityError';
+          const msg = isPermissionDenied
+            ? 'Microphone permission denied — allow mic access in your browser settings'
+            : `Microphone unavailable — ${err.message || err.name || 'check audio input device'}`;
+          showToast(msg, 'error');
+        }
+      }
+
+      async function cancelVoiceDictation() {
+        if (voiceDictationState.status === 'idle' || voiceDictationState.status === 'enhancing') return;
+        voiceDictationState.status = 'idle';
+        stopVoiceSpeechAndTimers();
+        await stopVoiceMediaRecorder();
+        releaseVoiceMediaStreamAndAudioContext();
+        voiceDictationState.audioChunks = [];
+        voiceDictationState.committedTranscript = '';
+        voiceDictationState.interimTranscript = '';
+        voiceDictationState.seededTranscript = null;
+        syncVoiceDictateUi('idle');
+      }
+
+      async function finishVoiceDictation(overrideTranscript) {
+        const explicitOverride = (typeof overrideTranscript === 'string' && overrideTranscript.trim())
+          ? overrideTranscript.trim()
+          : null;
+
+        if (voiceDictationState.status !== 'recording' && !explicitOverride && !voiceDictationState.seededTranscript) {
+          return;
+        }
+
+        voiceDictationState.status = 'enhancing';
+        stopVoiceSpeechAndTimers();
+        syncVoiceDictateUi('enhancing');
+
+        const seededText = explicitOverride || voiceDictationState.seededTranscript;
+        const browserTranscript = seededText || [voiceDictationState.committedTranscript, voiceDictationState.interimTranscript]
+          .filter(Boolean)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        await stopVoiceMediaRecorder();
+        releaseVoiceMediaStreamAndAudioContext();
+
+        const mimeType = voiceDictationState.recordedMimeType || 'audio/webm';
+        const chunks = voiceDictationState.audioChunks.slice();
+        voiceDictationState.audioChunks = [];
+        voiceDictationState.committedTranscript = '';
+        voiceDictationState.interimTranscript = '';
+        voiceDictationState.seededTranscript = null;
+
+        try {
+          let audioBase64 = null;
+          let resolvedMime = mimeType;
+          if (!seededText && chunks.length > 0) {
+            const audioBlob = new Blob(chunks, { type: mimeType });
+            resolvedMime = audioBlob.type || mimeType || 'audio/webm';
+            audioBase64 = await encodeVoiceBlobBase64(audioBlob);
+          }
+
+          if (!audioBase64 && !browserTranscript) {
+            showToast('No speech captured — speak near your microphone and try again.', 'warn');
+            return;
+          }
+
+          const payload = {
+            audio_base64: audioBase64 || null,
+            audio_mime_type: resolvedMime || 'audio/webm',
+            transcript: browserTranscript || null,
+            language_hint: voiceDictationState.langHint || 'auto',
+            reference_date: resolveVoiceReferenceDate()
+          };
+
+          const res = await fetch(`${API_BASE}/api/v1/tasks/voice-intake`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-API-Key': API_KEY
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (!res.ok) {
+            let errDetail = `HTTP ${res.status}`;
+            try {
+              const errJson = await res.json();
+              errDetail = errJson?.error?.message || errJson?.detail || errDetail;
+            } catch (_) {
+              // Keep HTTP status fallback
+            }
+            throw new Error(errDetail);
+          }
+
+          const data = await res.json();
+          applyVoiceIntakePayload(data);
+          showToast('Voice task enhanced & populated in English', 'success');
+        } catch (err) {
+          showToast(`Voice enhancement failed: ${err.message || 'Unable to process audio'}`, 'error');
+        } finally {
+          voiceDictationState.status = 'idle';
+          syncVoiceDictateUi('idle');
+        }
+      }
+
+      function applyVoiceIntakePayload(data) {
+        if (!data || typeof data !== 'object') return;
+
+        lastAutoFilledSignature = null;
+
+        const titleEl = document.getElementById('taskTitleInput');
+        const descEl = document.getElementById('taskDescInput');
+        const hoursEl = document.getElementById('taskHoursInput');
+        const compEl = document.getElementById('taskComplexityInput');
+        const prioEl = document.getElementById('taskPriorityInput');
+        const deadlineEl = document.getElementById('taskDeadlineInput');
+        const previewEl = document.getElementById('smartSkillsPreviewStrip');
+
+        if (titleEl && typeof data.title === 'string') {
+          titleEl.value = data.title;
+        }
+
+        if (descEl && typeof data.description === 'string') {
+          descEl.value = data.description;
+          descEl.dispatchEvent(new Event('input', { bubbles: true }));
+          updateTaskDescCounter();
+        }
+
+        if (hoursEl && data.estimated_hours !== undefined && data.estimated_hours !== null) {
+          const parsedHours = Number(data.estimated_hours);
+          if (Number.isFinite(parsedHours) && parsedHours > 0) {
+            const formattedHours = Number.isInteger(parsedHours) ? parsedHours : Number(parsedHours.toFixed(1));
+            hoursEl.step = Number.isInteger(formattedHours) ? '1' : '0.5';
+            hoursEl.value = formattedHours;
+          }
+        }
+
+        if (compEl && data.complexity) {
+          compEl.value = String(data.complexity).toLowerCase();
+        }
+
+        if (prioEl && data.priority) {
+          prioEl.value = String(data.priority).toLowerCase();
+        }
+
+        if (deadlineEl && data.target_deadline) {
+          deadlineEl.value = String(data.target_deadline).slice(0, 10);
+        }
+
+        if (previewEl) {
+          const skills = Array.isArray(data.required_skills) ? data.required_skills : [];
+          if (skills.length > 0) {
+            previewEl.innerHTML = '<span class="text-[10px] font-semibold text-ink-muted mr-1">Detected Skills:</span>' +
+              skills.map(s => `<span class="px-2 py-0.5 rounded-md text-[10px] font-mono ${s.mandatory ? 'bg-accent-soft text-accent-ink border border-accent/25 font-semibold' : 'bg-subtle text-ink-secondary border border-line'}">${escapeHtml(s.skill_name)}</span>`).join('');
+            previewEl.classList.remove('hidden');
+          } else {
+            previewEl.innerHTML = '';
+            previewEl.classList.add('hidden');
+          }
+        }
+
+        const populatedFields = [titleEl, descEl, hoursEl, compEl, prioEl, deadlineEl].filter(Boolean);
+        populatedFields.forEach(el => {
+          el.classList.remove('voice-field-populated');
+          void el.offsetWidth;
+          el.classList.add('voice-field-populated');
+        });
+        if (voiceDictationState.highlightTimeout) {
+          clearTimeout(voiceDictationState.highlightTimeout);
+        }
+        voiceDictationState.highlightTimeout = setTimeout(() => {
+          populatedFields.forEach(el => el.classList.remove('voice-field-populated'));
+          voiceDictationState.highlightTimeout = null;
+        }, 900);
+
+        const bannerEl = document.getElementById('voiceTranscriptBanner');
+        const transcriptTextEl = document.getElementById('voiceTranscriptText');
+        const heardRaw = typeof data.transcript === 'string' ? data.transcript.trim() : '';
+        if (bannerEl && transcriptTextEl && heardRaw) {
+          transcriptTextEl.textContent = `"${heardRaw}"`;
+          transcriptTextEl.title = heardRaw;
+          bannerEl.classList.remove('hidden');
+        }
+      }
+
+      function dismissVoiceTranscriptBanner() {
+        const bannerEl = document.getElementById('voiceTranscriptBanner');
+        const transcriptTextEl = document.getElementById('voiceTranscriptText');
+        if (bannerEl) bannerEl.classList.add('hidden');
+        if (transcriptTextEl) {
+          transcriptTextEl.textContent = '';
+          transcriptTextEl.removeAttribute('title');
+        }
+      }
+
+      function reRecordVoiceDictation() {
+        dismissVoiceTranscriptBanner();
+        startVoiceDictation();
       }
 
       // ================= MANUAL ASSIGN MODAL CONTROLLER =================
@@ -2523,28 +3153,6 @@
         }
       }
 
-      function updateQuickPresetPillStyles(activeKey) {
-        document.querySelectorAll('.quick-preset-pill').forEach(btn => {
-          const isMatch = btn.getAttribute('data-preset') === activeKey;
-          btn.className = isMatch
-            ? 'quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-accent-soft text-accent-ink border border-accent/25 transition-colors cursor-pointer shrink-0'
-            : 'quick-preset-pill px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface text-ink-secondary border border-line hover:bg-hover hover:text-ink transition-colors cursor-pointer shrink-0';
-        });
-      }
-
-      function quickLoadPreset(presetKey) {
-        if (currentMainView !== 'form') {
-          switchMainView('form');
-        }
-        const sel = document.getElementById('taskPresetSelect');
-        if (sel) {
-          sel.value = presetKey;
-          onPresetChange();
-        }
-        updateQuickPresetPillStyles(presetKey);
-        toggleMobileSidebar(false);
-      }
-
       function saveSettings() {
         const key = document.getElementById('configApiKey').value.trim();
         if (key) {
@@ -2578,7 +3186,7 @@
             iconBase: 'fa-solid fa-crosshairs text-xs w-4 text-center shrink-0',
             title: 'Task Allocation Studio',
             subtitle: 'Deterministic skill verification & sprint capacity matching',
-            searchPlaceholder: 'Filter presets or excluded candidates...'
+            searchPlaceholder: 'Search candidates or tasks...'
           },
           {
             id: 'topNavWorkforce',
@@ -4799,11 +5407,9 @@
 
       // ================= WORKFORCE & CAPACITY LOGIC =================
       let currentWorkforceAttendanceList = [];
-      let currentWorkforceTeamsLoad = [];
       let currentWorkforceViewMode = 'cards';
       let currentWfStatusFilter = 'ALL';
       let currentWfTeamFilter = 'ALL';
-      let isWfTeamLoadCollapsed = false;
 
       function setWorkforceViewMode(mode) {
         currentWorkforceViewMode = mode;
@@ -4859,34 +5465,15 @@
 
         try {
           let list = [];
-          const asOfVal = document.getElementById('asOfInput')?.value?.trim();
-          const teamsLoadUrl = asOfVal
-            ? `${API_BASE}/api/v1/workforce/teams/load?as_of=${encodeURIComponent(asOfVal)}`
-            : `${API_BASE}/api/v1/workforce/teams/load`;
-
           try {
-            const [res, teamsRes] = await Promise.all([
-              fetch(`${API_BASE}/api/v1/workforce/attendance-stats`, {
-                headers: { 'X-API-Key': API_KEY }
-              }),
-              fetch(teamsLoadUrl, {
-                headers: { 'X-API-Key': API_KEY }
-              }).catch(() => null)
-            ]);
+            const res = await fetch(`${API_BASE}/api/v1/workforce/attendance-stats`, {
+              headers: { 'X-API-Key': API_KEY }
+            });
             if (res && res.ok) {
               list = await res.json();
             }
-            if (teamsRes && teamsRes.ok) {
-              const teamsPayload = await teamsRes.json();
-              currentWorkforceTeamsLoad = Array.isArray(teamsPayload?.teams)
-                ? teamsPayload.teams
-                : (Array.isArray(teamsPayload) ? teamsPayload : []);
-            } else {
-              currentWorkforceTeamsLoad = [];
-            }
           } catch (netErr) {
             console.warn('Backend attendance stats unavailable, falling back:', netErr);
-            currentWorkforceTeamsLoad = [];
           }
 
           if (!list || list.length === 0) {
@@ -4932,8 +5519,7 @@
 
           updateWorkforceKpiSummary(list);
           populateWorkforceDeptDropdown(list);
-          populateWorkforceTeamDropdown(list, currentWorkforceTeamsLoad);
-          renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
+          populateWorkforceTeamDropdown(list);
           filterWorkforceAttendance();
 
           if (forceRefresh) {
@@ -4958,6 +5544,8 @@
         const totalAttendanceRows = list.reduce((sum, e) => sum + (e.monthly_days_present || 0), 0);
         const avgDays = total > 0 ? (totalAttendanceRows / total).toFixed(1) : '0.0';
         const totalHrs = list.reduce((sum, e) => sum + (e.monthly_hours_worked || 0), 0);
+        const periodLabel = (list.find(e => e.attendance_period) || {}).attendance_period || '';
+        const isHistorical = Boolean(periodLabel && periodLabel !== 'Last 30 days');
 
         const totalEl = document.getElementById('wfKpiTotalStaff');
         const deptSummaryEl = document.getElementById('wfKpiDeptSummary');
@@ -4973,9 +5561,17 @@
         if (availEl) availEl.innerText = `${availCount}`;
         if (availCapEl) availCapEl.innerText = `${Math.round(totalAvailCap)}h total sprint capacity (click to filter)`;
         if (avgDaysEl) avgDaysEl.innerText = `${avgDays} Days`;
-        if (attSummaryEl) attSummaryEl.innerText = `${totalAttendanceRows} attendance records logged`;
+        if (attSummaryEl) {
+          attSummaryEl.innerText = isHistorical
+            ? `${totalAttendanceRows} days · ${periodLabel}`
+            : `${totalAttendanceRows} attendance records logged`;
+        }
         if (totalHrsEl) totalHrsEl.innerText = `${totalHrs.toFixed(1)} h`;
-        if (avgHrsEl) avgHrsEl.innerText = `Timesheet volume from database`;
+        if (avgHrsEl) {
+          avgHrsEl.innerText = isHistorical
+            ? `Logged hours · ${periodLabel}`
+            : `Timesheet volume from database`;
+        }
       }
 
       function populateWorkforceDeptDropdown(list) {
@@ -4996,16 +5592,13 @@
         }
       }
 
-      function populateWorkforceTeamDropdown(list, teamsLoad = []) {
+      function populateWorkforceTeamDropdown(list) {
         const teamSelect = document.getElementById('wfTeamFilter');
         if (!teamSelect) return;
         const prev = currentWfTeamFilter || teamSelect.value || 'ALL';
         const teamSet = new Set();
         (list || []).forEach(e => {
           if (e.team_name) teamSet.add(e.team_name);
-        });
-        (teamsLoad || []).forEach(t => {
-          if (t.team_name) teamSet.add(t.team_name);
         });
         const teams = Array.from(teamSet).sort();
 
@@ -5025,137 +5618,10 @@
         }
       }
 
-      function toggleWfTeamLoadPanel() {
-        isWfTeamLoadCollapsed = !isWfTeamLoadCollapsed;
-        const bodyEl = document.getElementById('wfTeamLoadBody');
-        const txtEl = document.getElementById('wfTeamLoadToggleText');
-        const chevEl = document.getElementById('wfTeamLoadChevron');
-        if (bodyEl) bodyEl.classList.toggle('hidden', isWfTeamLoadCollapsed);
-        if (txtEl) txtEl.innerText = isWfTeamLoadCollapsed ? 'Expand' : 'Collapse';
-        if (chevEl) chevEl.classList.toggle('rotate-180', isWfTeamLoadCollapsed);
-      }
-
-      function selectWorkforceTeamFilter(teamName) {
-        const normalized = (!teamName || teamName === 'ALL' || currentWfTeamFilter === teamName)
-          ? 'ALL'
-          : teamName;
-        currentWfTeamFilter = normalized;
-        const teamSelect = document.getElementById('wfTeamFilter');
-        if (teamSelect) {
-          teamSelect.value = Array.from(teamSelect.options).some(o => o.value === normalized) ? normalized : 'ALL';
-        }
-        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
-        filterWorkforceAttendance();
-      }
-
       function onWfTeamDropdownChange() {
         const val = document.getElementById('wfTeamFilter')?.value || 'ALL';
         currentWfTeamFilter = val;
-        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
         filterWorkforceAttendance();
-      }
-
-      function renderWorkforceTeamLoadOverview(teams) {
-        const panel = document.getElementById('wfTeamLoadPanel');
-        const grid = document.getElementById('wfTeamLoadGrid');
-        const countBadge = document.getElementById('wfTeamLoadCountBadge');
-        const satBadge = document.getElementById('wfTeamSaturatedBadge');
-        const activeFilterBtn = document.getElementById('wfTeamActiveFilterBadge');
-        const activeFilterTxt = document.getElementById('wfTeamActiveFilterText');
-        if (!panel || !grid) return;
-
-        if (!Array.isArray(teams) || teams.length === 0) {
-          panel.classList.add('hidden');
-          panel.hidden = true;
-          grid.innerHTML = '';
-          return;
-        }
-
-        panel.classList.remove('hidden');
-        panel.hidden = false;
-
-        if (countBadge) countBadge.innerText = `${teams.length} Team${teams.length === 1 ? '' : 's'}`;
-        const satCount = teams.filter(t => Boolean(t.is_saturated)).length;
-        if (satBadge) {
-          if (satCount > 0) {
-            satBadge.innerText = `${satCount} Saturated`;
-            satBadge.classList.remove('hidden');
-            satBadge.hidden = false;
-          } else {
-            satBadge.classList.add('hidden');
-            satBadge.hidden = true;
-          }
-        }
-
-        if (activeFilterBtn && activeFilterTxt) {
-          const hasActiveTeam = currentWfTeamFilter && currentWfTeamFilter !== 'ALL';
-          activeFilterTxt.innerText = hasActiveTeam ? `Filtered: ${currentWfTeamFilter}` : '';
-          activeFilterBtn.classList.toggle('hidden', !hasActiveTeam);
-          activeFilterBtn.hidden = !hasActiveTeam;
-        }
-
-        grid.innerHTML = '';
-        teams.forEach(t => {
-          const teamName = t.team_name || 'Team';
-          const deptName = t.department_name || 'Engineering';
-          const isSelected = currentWfTeamFilter !== 'ALL' && currentWfTeamFilter === teamName;
-          const isSat = Boolean(t.is_saturated);
-          const utilPct = _normalizeUtilizationPct(t.utilization, t.committed_hours, t.available_work_hours);
-          const utilStr = utilPct !== null ? `${utilPct}%` : '--';
-          const memberCount = t.member_count ?? ((t.available_count || 0) + (t.partially_available_count || 0) + (t.busy_count || 0) + (t.unavailable_count || 0));
-          const busyCount = t.busy_count ?? 0;
-          const availCount = t.available_count ?? 0;
-          const freeCap = Number(t.free_capacity_hours ?? 0).toFixed(1);
-          const commHrs = Number(t.committed_hours ?? 0).toFixed(1);
-          const workHrs = Number(t.available_work_hours ?? 0).toFixed(1);
-          const activeTasks = t.active_tasks_count ?? 0;
-          const nextFree = t.earliest_free_slot_start ? formatShortDateTime(t.earliest_free_slot_start) : 'Available now';
-
-          const barColor = (utilPct !== null && utilPct >= 95)
-            ? 'bg-danger'
-            : isSat
-              ? 'bg-warning'
-              : 'bg-accent-solid';
-
-          const cardBtn = document.createElement('button');
-          cardBtn.type = 'button';
-          cardBtn.onclick = () => selectWorkforceTeamFilter(teamName);
-          cardBtn.className = `team-load-card ${isSat ? 'team-load-card-saturated' : ''} ${isSelected ? 'team-load-card-active' : ''} rounded-lg p-3.5 text-left space-y-2.5 cursor-pointer w-full`;
-          cardBtn.title = isSelected ? `Click to clear ${teamName} filter` : `Click to filter staff by ${teamName}`;
-
-          cardBtn.innerHTML = `
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="font-bold text-xs text-ink truncate">${escapeHtml(teamName)}</div>
-                <div class="text-[10px] text-ink-muted truncate">${escapeHtml(deptName)}</div>
-              </div>
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums shrink-0 ${isSat ? 'bg-warning-soft text-warning-ink border border-warning/30' : 'bg-success-soft text-success-ink border border-success/25'}">
-                ${isSat ? 'Saturated' : `${freeCap}h Free`}
-              </span>
-            </div>
-
-            <div class="space-y-1">
-              <div class="flex items-center justify-between text-[11px] font-mono tabular-nums">
-                <span class="text-ink-secondary">Utilization</span>
-                <span class="font-bold ${isSat ? 'text-warning-ink' : 'text-ink'}">${escapeHtml(utilStr)} <span class="text-[10px] font-normal text-ink-muted">(${commHrs}h/${workHrs}h)</span></span>
-              </div>
-              <div class="workload-progress-track">
-                <div class="workload-progress-fill ${barColor}" style="width: ${utilPct !== null ? Math.min(100, Math.max(0, utilPct)) : 0}%;"></div>
-              </div>
-            </div>
-
-            <div class="pt-1.5 border-t border-line flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-ink-secondary">
-              <span>${busyCount}/${memberCount} busy · ${availCount} avail</span>
-              <span>${activeTasks} task${activeTasks === 1 ? '' : 's'}</span>
-            </div>
-
-            <div class="flex items-center justify-between gap-1.5 text-[10px] font-mono tabular-nums text-ink-muted">
-              <span class="flex items-center gap-1"><i class="fa-regular fa-clock text-[9px]"></i><span>Next free:</span></span>
-              <span class="text-ink-secondary font-medium truncate">${escapeHtml(nextFree)}</span>
-            </div>
-          `;
-          grid.appendChild(cardBtn);
-        });
       }
 
       function setWorkforceStatusFilter(status) {
@@ -5273,7 +5739,6 @@
         if (omniEl && currentMainView === 'workforce') omniEl.value = '';
         currentWfStatusFilter = 'ALL';
         currentWfTeamFilter = 'ALL';
-        renderWorkforceTeamLoadOverview(currentWorkforceTeamsLoad);
         filterWorkforceAttendance();
       }
 
@@ -5346,13 +5811,20 @@
           const initials = (emp.full_name || 'EM').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
           const st = _wfStatusStyle(emp.availability_status);
 
+          const isHistorical = Boolean(emp.attendance_period && emp.attendance_period !== 'Last 30 days');
           const totalDays = emp.monthly_total_working_days || 22;
           const daysPresent = emp.monthly_days_present || 0;
           const daysPct = Math.min(100, Math.round((daysPresent / totalDays) * 100));
+          const daysDisplay = isHistorical && daysPresent > totalDays
+            ? `${daysPresent} <span class="text-ink-muted font-normal">d recorded</span>`
+            : `${daysPresent} <span class="text-ink-muted font-normal">/ ${totalDays} d (${daysPct}%)</span>`;
 
           const expHours = emp.monthly_expected_hours || 154;
           const hrsWorked = emp.monthly_hours_worked || 0;
           const hoursPct = Math.min(100, Math.round((hrsWorked / expHours) * 100));
+          const hoursDisplay = isHistorical && hrsWorked > expHours
+            ? `${hrsWorked} <span class="text-ink-muted font-normal">h recorded</span>`
+            : `${hrsWorked} <span class="text-ink-muted font-normal">/ ${expHours} h (${hoursPct}%)</span>`;
 
           const card = document.createElement('div');
           card.style.setProperty('--stagger', `${Math.min(idx * 20, 240)}ms`);
@@ -5413,7 +5885,7 @@
                   <div class="flex items-center justify-between text-[11px] mb-1">
                     <span class="text-ink-secondary">Attendance:</span>
                     <span class="font-mono font-medium text-ink text-xs">
-                      ${daysPresent} <span class="text-ink-muted font-normal">/ ${totalDays} d (${daysPct}%)</span>
+                      ${daysDisplay}
                     </span>
                   </div>
                   <div class="w-full bg-subtle rounded-full h-1.5 overflow-hidden">
@@ -5425,7 +5897,7 @@
                   <div class="flex items-center justify-between text-[11px] mb-1">
                     <span class="text-ink-secondary">Logged Hours:</span>
                     <span class="font-mono font-medium text-ink text-xs">
-                      ${hrsWorked} <span class="text-ink-muted font-normal">/ ${expHours} h (${hoursPct}%)</span>
+                      ${hoursDisplay}
                     </span>
                   </div>
                   <div class="w-full bg-subtle rounded-full h-1.5 overflow-hidden">
@@ -5513,11 +5985,11 @@
             </td>
             <td class="px-4 py-3 font-mono text-xs">
               <span class="font-bold text-ink">${emp.monthly_days_present}</span>
-              <span class="text-ink-muted text-[11px]">/ ${emp.monthly_total_working_days || 22} d</span>
+              <span class="text-ink-muted text-[11px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd recorded' : `/ ${emp.monthly_total_working_days || 22} d`}</span>
             </td>
             <td class="px-4 py-3 font-mono text-xs">
               <span class="font-bold text-ink">${emp.monthly_hours_worked}</span>
-              <span class="text-ink-muted text-[11px]">/ ${emp.monthly_expected_hours || 154} h</span>
+              <span class="text-ink-muted text-[11px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h recorded' : `/ ${emp.monthly_expected_hours || 154} h`}</span>
             </td>
             <td class="px-4 py-3 text-right">
               <div class="flex items-center justify-end gap-1.5">
@@ -6382,7 +6854,7 @@
           return;
         }
 
-        // Form / Results view: filter excluded candidates if visible, else highlight matching Quick-Fill pill
+        // Form / Results view: filter excluded candidates if visible
         const resultsEl = document.getElementById('recommendationResultsSection');
         if (resultsEl && !resultsEl.classList.contains('hidden')) {
           const exInput = document.getElementById('excludedSearch');
@@ -6390,16 +6862,6 @@
             exInput.value = searchEl?.value || '';
             filterExcludedCandidates();
           }
-        } else if (q) {
-          document.querySelectorAll('.quick-preset-pill').forEach(btn => {
-            const match = btn.innerText.toLowerCase().includes(q) || (btn.getAttribute('data-preset') || '').toLowerCase().includes(q);
-            btn.classList.toggle('ring-2', match);
-            btn.classList.toggle('ring-accent/40', match);
-          });
-        } else {
-          document.querySelectorAll('.quick-preset-pill').forEach(btn => {
-            btn.classList.remove('ring-2', 'ring-accent/40');
-          });
         }
       }
 
@@ -6426,10 +6888,14 @@
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+          lastAutoFilledSignature = null;
+          autoFillSeenTitles = [];
           showToast('Schema re-discovered cleanly!', 'success');
-          await loadDatabaseTables();
-          await fetchEmployeesCache();
-          await fetchTasks();
+          await Promise.allSettled([
+            loadDatabaseTables(),
+            fetchEmployeesCache(),
+            fetchTasks()
+          ]);
         } catch (err) {
           showToast(`Re-discovery error: ${err.message}`, 'error');
         }
@@ -7405,7 +7871,7 @@
 
           const data = await res.json();
           btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-vial-circle-check text-xs text-success"></i><span>Test Connection (اختبار الاتصال)</span>';
+          btn.innerHTML = '<i class="fa-solid fa-vial-circle-check text-xs text-success"></i><span>Test Connection</span>';
 
           if (data.ok) {
             const tablesList = (data.tables_found || []).slice(0, 8).join(', ');
@@ -7442,7 +7908,7 @@
           }
         } catch (e) {
           btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-vial-circle-check text-xs text-success"></i><span>Test Connection (اختبار الاتصال)</span>';
+          btn.innerHTML = '<i class="fa-solid fa-vial-circle-check text-xs text-success"></i><span>Test Connection</span>';
           if (feedback) {
             feedback.className = 'rounded-lg p-3.5 text-xs bg-danger-soft border border-danger/30 text-danger-ink';
             feedback.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1"></i> Network error: ${escapeHtml(e.message)}`;
@@ -7453,6 +7919,7 @@
       async function applyDatabaseConnection() {
         const payload = getDbPayload();
         const btn = document.getElementById('btnApplyDbConnection');
+        const defaultBtnHtml = '<i class="fa-solid fa-plug-circle-check text-xs"></i><span>Connect &amp; Apply</span>';
 
         if (!payload.database_url && !payload.host) {
           showToast('Please specify a database to connect to', 'warn');
@@ -7473,23 +7940,26 @@
           });
 
           const data = await res.json();
-          btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-plug-circle-check text-xs"></i><span>Connect &amp; Apply (اتصال وتطبيق)</span>';
 
           if (res.ok && data.ok) {
+            lastAutoFilledSignature = null;
+            autoFillSeenTitles = [];
             showToast(`Successfully connected to database "${data.database}"!`, 'success');
             toggleModal('databaseConnectionModal');
 
             const healthText = document.getElementById('healthText');
             if (healthText) healthText.innerText = `${data.database} Connected`;
 
-            await checkHealth();
-            await fetchEmployeesCache();
-            await fetchTasks();
-            await loadDatabaseTables();
+            const refreshes = [
+              checkHealth(),
+              fetchEmployeesCache(),
+              fetchTasks(),
+              loadDatabaseTables(),
+            ];
             if (typeof loadWorkforceAttendanceData === 'function') {
-              await loadWorkforceAttendanceData();
+              refreshes.push(loadWorkforceAttendanceData());
             }
+            await Promise.allSettled(refreshes);
           } else {
             showToast(data.detail || data.message || 'Failed to switch database', 'error');
             const feedback = document.getElementById('dbTestFeedbackBox');
@@ -7500,9 +7970,10 @@
             }
           }
         } catch (e) {
-          btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-plug-circle-check text-xs"></i><span>Connect &amp; Apply (اتصال وتطبيق)</span>';
           showToast(`Connection error: ${e.message}`, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = defaultBtnHtml;
         }
       }
 
@@ -7514,12 +7985,6 @@
           if (icon) icon.className = 'fa-solid fa-sun text-warning text-xs';
         }
 
-        const deadlineEl = document.getElementById('taskDeadlineInput');
-        if (deadlineEl) {
-          const targetDate = new Date();
-          targetDate.setDate(targetDate.getDate() + 5);
-          deadlineEl.value = targetDate.toISOString().split('T')[0];
-        }
         updateTaskDescCounter();
 
         const modalIds = ['editEmployeeModal', 'addEmployeeModal', 'editTableRowModal', 'addTableRowModal', 'manualAssignModal', 'databaseConnectionModal', 'settingsModal'];

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import logging
 import uuid
@@ -11,16 +13,19 @@ from collections.abc import AsyncIterator, Iterator
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.agent import RecommendationService, runtime_for, sse
+from app.analyzer import enhance_voice_task, generate_db_task_template
 from app.core import (
     ApiKeyAuthenticator,
     AuthenticationError,
@@ -78,7 +83,7 @@ from app.domain import (
     WindowPreset,
 )
 from app.engine import AppContainer, RequestContext, Services
-from app.llm import ProviderCapabilities
+from app.llm import LLMError, LLMUnavailableError, ProviderCapabilities
 from app.schemas import (
     AgentHealthOut,
     AgentRunOut,
@@ -99,6 +104,8 @@ from app.schemas import (
     RecommendationResponse,
     RunErrorOut,
     ScheduleSlotInput,
+    TaskAutofillRequest,
+    TaskAutofillResponse,
     TaskOutcomeRequest,
     TaskPage,
     TaskProgressOut,
@@ -109,6 +116,8 @@ from app.schemas import (
     TeamWorkloadMemberOut,
     TeamWorkloadMemberTaskOut,
     ToolExecutionOut,
+    VoiceTaskIntakeRequest,
+    VoiceTaskIntakeResponse,
     WorkforceAnalysisOut,
     WorkforceAnalysisRequest,
 )
@@ -1062,6 +1071,176 @@ def list_tasks(
     return TaskPage(items=list(page.items), total=page.total, limit=page.limit, offset=page.offset)
 
 
+_MAX_VOICE_AUDIO_BYTES = 8 * 1024 * 1024
+
+
+def _decode_voice_audio_base64(audio_base64: str | None) -> bytes | None:
+    if audio_base64 is None:
+        return None
+    raw = audio_base64.strip()
+    if not raw:
+        return None
+    if raw.startswith("data:"):
+        header_end = raw.find(",")
+        if header_end == -1:
+            raise InputValidationError("Malformed data URI in audio_base64")
+        raw = raw[header_end + 1 :].strip()
+    if not raw:
+        return None
+    compact = "".join(raw.split())
+    padded = compact + ("=" * (-len(compact) % 4))
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise InputValidationError("Invalid base64 audio payload") from exc
+    if len(decoded) > _MAX_VOICE_AUDIO_BYTES:
+        raise InputValidationError("Decoded audio exceeds maximum allowed size of 8 MB")
+    return decoded or None
+
+
+@tasks_router.post(
+    "/voice-intake",
+    response_model=VoiceTaskIntakeResponse,
+    dependencies=[Depends(rate_limited)],
+    summary="Transcribe spoken Arabic/English voice audio or transcript and draft an English task specification",
+)
+def voice_task_intake(
+    body: VoiceTaskIntakeRequest,
+    ctx: Viewer,
+    svc: ServicesDep,
+    container: ContainerDep,
+) -> VoiceTaskIntakeResponse:
+    audio_bytes = _decode_voice_audio_base64(body.audio_base64)
+    fallback_transcript = (body.transcript or "").strip()
+
+    if audio_bytes is None and not fallback_transcript:
+        raise InputValidationError("Provide audio_base64 or transcript")
+
+    resolved_transcript = ""
+    transcription_source: Any = "browser"
+
+    if audio_bytes is not None:
+        stt_error: LLMError | None = None
+        if container.llm is not None:
+            try:
+                stt_text = container.llm.transcribe_audio(
+                    audio_bytes,
+                    mime_type=body.audio_mime_type,
+                    language_hint=body.language_hint,
+                )
+                resolved_transcript = stt_text.strip()
+                if resolved_transcript:
+                    transcription_source = "whisper"
+            except LLMError as exc:
+                stt_error = exc
+
+        if not resolved_transcript:
+            if fallback_transcript:
+                resolved_transcript = fallback_transcript
+                transcription_source = "browser"
+            elif container.llm is None:
+                raise LLMUnavailableError(
+                    "Speech-to-text provider is not configured and no fallback transcript was supplied"
+                )
+            elif stt_error is not None:
+                raise LLMUnavailableError(
+                    f"Audio transcription failed ({stt_error.code}) and no fallback transcript was supplied"
+                ) from stt_error
+            else:
+                raise InputValidationError("No speech could be transcribed from the provided audio")
+    else:
+        resolved_transcript = fallback_transcript
+        transcription_source = "browser"
+
+    skill_catalog = svc.uow.tasks.get_skill_catalog(ctx.company.id)
+    enhanced = enhance_voice_task(
+        resolved_transcript,
+        skill_catalog=skill_catalog,
+        scoring_config=container.config,
+        llm=container.llm,
+        reference_date=body.reference_date,
+    )
+    return VoiceTaskIntakeResponse(
+        transcription_source=transcription_source,
+        **enhanced,
+    )
+
+
+def _resolve_source_database_name(container: AppContainer, fallback_name: str) -> str:
+    with contextlib.suppress(Exception):
+        url_str = container.settings.database_url.get_secret_value()
+        url_obj = make_url(url_str)
+        raw_db = (url_obj.database or "").strip()
+        if raw_db and raw_db != ":memory:":
+            if url_obj.get_backend_name() == "sqlite":
+                return Path(raw_db).stem or raw_db
+            return raw_db
+    return fallback_name or "sprintmatch"
+
+
+@tasks_router.post(
+    "/autofill",
+    response_model=TaskAutofillResponse,
+    dependencies=[Depends(rate_limited)],
+    summary="Auto-fill a realistic English task template from the connected database or complete missing fields",
+)
+def autofill_task(
+    body: TaskAutofillRequest,
+    ctx: Viewer,
+    svc: ServicesDep,
+    container: ContainerDep,
+) -> TaskAutofillResponse:
+    source_adapter: Literal["native", "adaptive"] = (
+        "adaptive" if getattr(container, "adapter_kind", "native") == "adaptive" else "native"
+    )
+    source_database = _resolve_source_database_name(container, ctx.company.name)
+
+    skill_catalog = svc.uow.tasks.get_skill_catalog(ctx.company.id)
+    has_partial_text = bool((body.title or "").strip() or (body.description or "").strip())
+
+    sample_tasks: tuple[TaskRecord, ...] = ()
+    departments: list[str] = []
+    job_titles: list[str] = []
+
+    if not has_partial_text:
+        tasks_page = svc.uow.tasks.list_tasks(ctx.company.id, limit=25)
+        sample_tasks = tasks_page.items
+        employees_page = svc.uow.employees.list_employees(ctx.company.id, limit=50)
+        departments = list(
+            dict.fromkeys(
+                e.department_name.strip()
+                for e in employees_page.items
+                if e.department_name and e.department_name.strip()
+            )
+        )
+        job_titles = list(
+            dict.fromkeys(
+                e.job_title.strip()
+                for e in employees_page.items
+                if e.job_title and e.job_title.strip()
+            )
+        )
+
+    result = generate_db_task_template(
+        source_database=source_database,
+        source_adapter=source_adapter,
+        skill_catalog=skill_catalog,
+        sample_tasks=sample_tasks,
+        departments=departments,
+        job_titles=job_titles,
+        title=body.title,
+        description=body.description,
+        estimated_hours=body.estimated_hours,
+        complexity=body.complexity,
+        priority=body.priority,
+        exclude_titles=body.exclude_titles,
+        reference_date=body.reference_date,
+        scoring_config=container.config,
+        llm=container.llm,
+    )
+    return TaskAutofillResponse(**result)
+
+
 @tasks_router.post("/analyze", response_model=TaskAnalysis, dependencies=[Depends(rate_limited)])
 def analyze_task(body: TaskSpecification, ctx: Manager, svc: ServicesDep) -> TaskAnalysis:
     analysis = svc.tasks.analyze(ctx.company, body.to_task_input(), persist=True)
@@ -1364,20 +1543,27 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
     if not employees:
         return []
     emp_ids = [e.id for e in employees]
+    attendance_since = now - timedelta(days=30)
     workforce_map = svc.uow.workforce.get_workforce_data(
         ctx.company.id,
         emp_ids,
         window_start=window.start,
         window_end=window.end,
-        attendance_since=now - timedelta(days=30),
+        attendance_since=attendance_since,
     )
-    avail_map = svc.workforce.availability(ctx.company, emp_ids, window, now)
+    horizon = max(
+        [window.end, *(a.planned_end for d in workforce_map.values() for a in d.assignments if a.planned_end)]
+    )
+    holidays = svc.workforce.holidays(
+        ctx.company, attendance_since.date(), horizon.date() + timedelta(days=1)
+    )
+    avail_map = svc.workforce.calculate(workforce_map, window, now, holidays)
     outcomes_map = svc.uow.performance.get_outcomes(ctx.company.id, emp_ids)
 
-    out: list[dict[str, Any]] = []
+    sched_summary: dict[UUID, tuple[str, str, int, float, int, float]] = {}
+    daily_hours_map: dict[UUID, float] = {}
     for emp in employees:
         wf = workforce_map.get(emp.id)
-        avail = avail_map.get(emp.id)
         sched = wf.schedule if wf else ()
         if sched:
             sample = sched[0]
@@ -1388,7 +1574,13 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
             daily_hours = round(
                 max(
                     0.0,
-                    (sample.end_time.hour * 60 + sample.end_time.minute - sample.start_time.hour * 60 - sample.start_time.minute - brk)
+                    (
+                        sample.end_time.hour * 60
+                        + sample.end_time.minute
+                        - sample.start_time.hour * 60
+                        - sample.start_time.minute
+                        - brk
+                    )
                     / 60.0,
                 ),
                 1,
@@ -1396,9 +1588,39 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
             weekly_hours = round(daily_hours * workdays_count, 1)
         else:
             st, et, brk, daily_hours, workdays_count, weekly_hours = "09:00", "17:00", 60, 7.0, 5, 35.0
+        sched_summary[emp.id] = (st, et, brk, daily_hours, workdays_count, weekly_hours)
+        daily_hours_map[emp.id] = daily_hours
 
-        days_present = len(wf.attendance) if wf else 0
-        leaves_count = len(wf.leaves) if wf else 0
+    summary_fn = getattr(svc.uow.workforce, "get_attendance_summary_stats", None)
+    att_summary = (
+        summary_fn(emp_ids, as_of=now, daily_hours_by_emp=daily_hours_map)
+        if callable(summary_fn)
+        else None
+    )
+    days_present_map: dict[UUID, int] = att_summary["days_present"] if isinstance(att_summary, dict) else {}
+    hours_worked_map: dict[UUID, float] = att_summary["hours_worked"] if isinstance(att_summary, dict) else {}
+    leave_days_map: dict[UUID, int] = att_summary["leave_days"] if isinstance(att_summary, dict) else {}
+    attendance_period: str = (
+        str(att_summary["attendance_period"])
+        if isinstance(att_summary, dict) and att_summary.get("attendance_period")
+        else "Last 30 days"
+    )
+
+    out: list[dict[str, Any]] = []
+    for emp in employees:
+        wf = workforce_map.get(emp.id)
+        avail = avail_map.get(emp.id)
+        st, et, brk, daily_hours, workdays_count, weekly_hours = sched_summary[emp.id]
+
+        if isinstance(att_summary, dict):
+            days_present = int(days_present_map.get(emp.id, 0))
+            hours_worked = round(float(hours_worked_map.get(emp.id, 0.0)), 1)
+            leaves_count = int(leave_days_map.get(emp.id, 0))
+        else:
+            days_present = len({a.work_date for a in wf.attendance}) if wf else 0
+            hours_worked = round(days_present * daily_hours, 1)
+            leaves_count = len(wf.leaves) if wf else 0
+
         committed = round((avail.committed_work_hours + avail.other_commitment_hours) if avail else 0.0, 1)
         avail_cap = round(avail.available_capacity_hours if avail else weekly_hours, 1)
         status_val = avail.status.value if avail else "AVAILABLE"
@@ -1434,10 +1656,11 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
                 "utilization_rate": round(committed / weekly_hours, 2) if weekly_hours > 0 else 0.0,
                 "monthly_days_present": days_present,
                 "monthly_total_working_days": 22,
-                "monthly_hours_worked": round(days_present * daily_hours, 1),
+                "monthly_hours_worked": hours_worked,
                 "monthly_expected_hours": round(22 * daily_hours, 1),
                 "monthly_leave_days": leaves_count,
-                "attendance_rate": round(days_present / 22, 2),
+                "attendance_rate": round(min(1.0, days_present / 22), 2),
+                "attendance_period": attendance_period,
                 "completed_tasks_count": len(emp_outcomes),
                 "average_quality_score": avg_quality,
             }

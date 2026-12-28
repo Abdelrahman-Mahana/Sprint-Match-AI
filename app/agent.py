@@ -369,7 +369,7 @@ class CheckpointStore:
 # Workforce Research Prompts
 # ===========================================================================
 
-RESEARCH_PROMPT_VERSION = "research-1.2.0"
+RESEARCH_PROMPT_VERSION = "research-1.3.0"
 
 RESEARCH_SYSTEM = """You are the workforce research assistant of SprintMatch AI, an advisory system that helps a \
 project manager staff Scrum tasks. Gather evidence about employees relevant to the task below, using ONLY the \
@@ -388,6 +388,10 @@ get_employee_past_tasks or get_employee_profile, availability, workload, perform
 candidates in the target specialty appear busy, call get_team_workload, get_employee_active_tasks, and \
 get_task_progress_history to inspect in-flight progress percentages, near-completion tasks, blockers, and free \
 shift blocks.
+- When connected to an adapted or unfamiliar database, or when relevant domain evidence lives in custom or \
+unmapped tables (such as certifications, custom attributes, or client/project notes), call \
+inspect_database_schema to see mapped coverage and unmapped tables, then inspect_table_records to read \
+bounded, redacted samples from relevant tables.
 - Employees are identified by employee codes such as EMP-001.
 
 When you have enough evidence, reply WITHOUT calling tools, with ONE JSON object and nothing else:
@@ -396,10 +400,18 @@ When you have enough evidence, reply WITHOUT calling tools, with ONE JSON object
 
 
 def research_messages(
-    task: dict[str, Any], description: str | None, window: dict[str, Any], limits: dict[str, int]
+    task: dict[str, Any],
+    description: str | None,
+    window: dict[str, Any],
+    limits: dict[str, int],
+    *,
+    database: dict[str, Any] | None = None,
 ) -> list[SystemMessage | HumanMessage]:
     safe = (description or "").replace("<task>", "(task)").replace("</task>", "(/task)")[:4000]
-    brief = json.dumps({"task": task, "execution_window": window}, ensure_ascii=False, default=str)
+    payload: dict[str, Any] = {"task": task, "execution_window": window}
+    if database:
+        payload["database"] = database
+    brief = json.dumps(payload, ensure_ascii=False, default=str)
     prompt_limits = {"tool_rounds": max(1, int(limits.get("max_rounds", 2)) - 1), **limits}
     return [
         SystemMessage(content=RESEARCH_SYSTEM.format(**prompt_limits)),
@@ -830,7 +842,38 @@ def _initial_messages(state: State, ctx: AgentContext) -> list[BaseMessage]:
         "max_calls": ctx.limits.max_tool_calls,
         "max_profiles": ctx.limits.max_profile_expansions,
     }
-    return list(research_messages(brief, task_input.get("description"), state["execution_window"], limits))
+    database_ctx: dict[str, Any] | None = None
+    if getattr(ctx.container, "adapter_kind", "native") == "adaptive":
+        mapping = getattr(ctx.container, "schema_mapping", None)
+        mapped_concepts = mapping.available_concepts() if mapping is not None else []
+        unmapped_count: int | None = None
+        desc_fn = getattr(ctx.container.uow_factory, "describe_data_source", None)
+        if callable(desc_fn):
+            try:
+                info = desc_fn()
+                unmapped = info.get("unmapped_tables") if isinstance(info, dict) else None
+                if isinstance(unmapped, list):
+                    unmapped_count = len(unmapped)
+            except Exception as exc:
+                logger.debug("describe_data_source failed while building research brief: %s", exc)
+        if unmapped_count is None and mapping is not None:
+            unmapped_attr = getattr(mapping, "unmapped_tables", None)
+            if isinstance(unmapped_attr, list):
+                unmapped_count = len(unmapped_attr)
+        database_ctx = {
+            "adapter": "adaptive",
+            "mapped_concepts": list(mapped_concepts),
+            "unmapped_tables_count": unmapped_count if unmapped_count is not None else 0,
+        }
+    return list(
+        research_messages(
+            brief,
+            task_input.get("description"),
+            state["execution_window"],
+            limits,
+            database=database_ctx,
+        )
+    )
 
 
 @traced("workforce_research_agent")

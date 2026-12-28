@@ -1,4 +1,4 @@
-"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 24 LangGraph @tool definitions."""
+"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 26 LangGraph @tool definitions."""
 
 from __future__ import annotations
 
@@ -7,17 +7,20 @@ import contextvars
 import hashlib
 import json
 import logging
+import math
+import re
 import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -29,9 +32,14 @@ from langgraph.prebuilt import ToolNode, ToolRuntime
 from langgraph.prebuilt.tool_node import ToolCallRequest, ToolInvocationError
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import exc as sa_exc
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from app.analyzer import TaskAnalyzer
 from app.core import (
+    DataSourceUnavailableError,
     IncompleteDataError,
     InputValidationError,
     NotFoundError,
@@ -99,6 +107,7 @@ from app.schemas import (
     CompletedTaskToolOut,
     CredentialOut,
     CriterionOut,
+    DatabaseSchemaOut,
     DependencyOut,
     EligibilityOut,
     EmployeeActiveTasksOut,
@@ -116,6 +125,7 @@ from app.schemas import (
     FreeBlockOut,
     LeaveOut,
     LeavesOut,
+    MappedConceptSchemaOut,
     MatchedPastTaskToolOut,
     OutcomeOut,
     ProjectRoleOut,
@@ -130,6 +140,8 @@ from app.schemas import (
     SimilarTasksOut,
     SkillOut,
     SprintOut,
+    TableFilter,
+    TableRecordsOut,
     TaskDetailsOut,
     TaskProgressHistoryItemOut,
     TaskProgressHistoryOut,
@@ -140,6 +152,7 @@ from app.schemas import (
     TeamWorkloadOut,
     ToolAvailabilityOut,
     ToolPerformanceOut,
+    UnmappedTableSchemaOut,
     WorkloadItemOut,
     WorkloadOut,
 )
@@ -286,6 +299,180 @@ class AgentContext:
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MAX_RANGE_DAYS = 62
+_SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,127}$")
+_SENSITIVE_COLUMN_RE = re.compile(
+    r"(?:password|passwd|secret|token|api_key|hash|salt|ssn|salary|compensation|bank|iban|card|cvv|private_key)",
+    re.IGNORECASE,
+)
+_MAX_CELL_CHARS = 300
+_MAX_DEFAULT_COLUMNS = 30
+_EXCLUDED_SCHEMAS = frozenset({"pg_catalog", "information_schema", "pg_toast", "agent_checkpoints"})
+_EXCLUDED_TABLES = frozenset({"spatial_ref_sys", "information_schema"})
+_EXCLUDED_TABLE_PREFIXES = ("alembic_", "pg_", "sqlite_", "agent_checkpoints.")
+
+_NATIVE_CONCEPT_TABLES: tuple[tuple[str, str], ...] = (
+    ("employees", "employees"),
+    ("skills", "skills"),
+    ("employee_skills", "employee_skills"),
+    ("departments", "departments"),
+    ("teams", "teams"),
+    ("tasks", "tasks"),
+    ("task_assignments", "task_assignments"),
+    ("projects", "projects"),
+    ("companies", "companies"),
+    ("leaves", "leave_records"),
+    ("attendance", "attendance_records"),
+    ("work_schedule", "work_schedule_days"),
+    ("holidays", "calendar_holidays"),
+    ("project_members", "project_members"),
+    ("task_required_skills", "task_required_skills"),
+    ("sprints", "sprints"),
+    ("task_outcomes", "task_outcomes"),
+    ("timesheets", "timesheet_entries"),
+)
+
+# Indirect tenant scoping predicates for native SprintMatch child tables that lack a direct company_id column.
+_NATIVE_INDIRECT_TENANT_SCOPE: dict[str, tuple[str, str]] = {
+    "employee_skills": ("employee_id", 'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id'),
+    "employee_experiences": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "employee_credentials": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "work_schedule_days": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "attendance_records": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "leave_records": ("employee_id", 'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id'),
+    "task_assignments": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "task_schedule_slots": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "timesheet_entries": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "employee_commitments": (
+        "employee_id",
+        'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "task_outcomes": ("employee_id", 'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id'),
+    "project_members": ("employee_id", 'SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id'),
+    "task_required_skills": ("task_id", 'SELECT "id" FROM "tasks" WHERE "company_id" = :_tenant_company_id'),
+    "task_dependencies": ("task_id", 'SELECT "id" FROM "tasks" WHERE "company_id" = :_tenant_company_id'),
+    "teams": ("department_id", 'SELECT "id" FROM "departments" WHERE "company_id" = :_tenant_company_id'),
+    "sprints": ("project_id", 'SELECT "id" FROM "projects" WHERE "company_id" = :_tenant_company_id'),
+    "agent_execution_logs": (
+        "recommendation_id",
+        'SELECT "id" FROM "recommendation_runs" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "agent_tool_executions": (
+        "recommendation_id",
+        'SELECT "id" FROM "recommendation_runs" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "agent_run_errors": (
+        "recommendation_id",
+        'SELECT "id" FROM "recommendation_runs" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "recommendation_candidates": (
+        "recommendation_id",
+        'SELECT "id" FROM "recommendation_runs" WHERE "company_id" = :_tenant_company_id',
+    ),
+    "employee_skill_evidence": (
+        "employee_skill_id",
+        'SELECT "id" FROM "employee_skills" WHERE "employee_id" IN '
+        '(SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id)',
+    ),
+    "employee_experience_skills": (
+        "experience_id",
+        'SELECT "id" FROM "employee_experiences" WHERE "employee_id" IN '
+        '(SELECT "id" FROM "employees" WHERE "company_id" = :_tenant_company_id)',
+    ),
+}
+
+
+def _is_excluded_table(schema_name: str | None, table_name: str) -> bool:
+    sch = (schema_name or "").strip().lower()
+    if sch and (sch in _EXCLUDED_SCHEMAS or sch.startswith("pg_")):
+        return True
+    tbl = table_name.strip().lower()
+    if not tbl or tbl in _EXCLUDED_TABLES:
+        return True
+    return tbl.startswith(_EXCLUDED_TABLE_PREFIXES)
+
+
+def _quote_ident_safe(identifier: str, dialect: str | None = None) -> str:
+    if not _SAFE_IDENT.match(identifier):
+        raise InputValidationError(f"Invalid SQL identifier: {identifier[:60]!r}")
+    if (dialect or "").lower().startswith(("mysql", "mariadb")):
+        return f"`{identifier}`"
+    return f'"{identifier}"'
+
+
+def _quote_table_safe(table_ref: str, dialect: str | None = None) -> str:
+    import app.discovery as discovery_mod
+
+    fn = getattr(discovery_mod, "quote_table", None)
+    if callable(fn):
+        try:
+            return str(fn(table_ref, dialect))
+        except Exception as exc:
+            raise InputValidationError(f"Invalid table name: {table_ref[:80]!r}") from exc
+    parts = table_ref.split(".")
+    if not 1 <= len(parts) <= 2 or not all(_SAFE_IDENT.match(p) for p in parts):
+        raise InputValidationError(f"Invalid table name: {table_ref[:80]!r}")
+    return ".".join(_quote_ident_safe(p, dialect) for p in parts)
+
+
+def _truncate_text(value: str) -> str:
+    cleaned = redact(value)
+    if len(cleaned) > _MAX_CELL_CHARS:
+        return cleaned[: _MAX_CELL_CHARS - 3] + "..."
+    return cleaned
+
+
+def _sanitize_cell(value: Any) -> Any:
+    if value is None or isinstance(value, bool | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Decimal):
+        f = float(value)
+        return f if math.isfinite(f) else None
+    if isinstance(value, datetime | date | dt_time):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, bytes | bytearray | memoryview):
+        return f"<binary:{len(value)} bytes>"
+    if isinstance(value, str):
+        return _truncate_text(value)
+    if isinstance(value, list | tuple):
+        sanitized = [_sanitize_cell(v) for v in value[:25]]
+        serialized = json.dumps(sanitized, ensure_ascii=False, default=str)
+        if len(serialized) > _MAX_CELL_CHARS:
+            return _truncate_text(serialized)
+        return sanitized
+    if isinstance(value, dict):
+        sanitized_dict = {
+            _truncate_text(str(k)): _sanitize_cell(v) for k, v in list(value.items())[:25]
+        }
+        serialized = json.dumps(sanitized_dict, ensure_ascii=False, default=str)
+        if len(serialized) > _MAX_CELL_CHARS:
+            return _truncate_text(serialized)
+        return sanitized_dict
+    return _truncate_text(str(value))
 
 
 def _summary(e: Employee) -> EmployeeSummaryOut:
@@ -362,6 +549,8 @@ class AgentQueryService:
         current_requirements: TaskRequirements | None = None,
         current_task_code: str | None = None,
         current_window: ExecutionWindow | None = None,
+        adapter_kind: str = "native",
+        schema_mapping: Any | None = None,
     ) -> None:
         if analyzer.llm is not None:  # pragma: no cover - guarded by the container
             raise ValueError("tool queries must use the deterministic analyzer (no nested LLM calls)")
@@ -374,6 +563,15 @@ class AgentQueryService:
         self.current_requirements = current_requirements
         self.current_task_code = current_task_code
         self.current_window = current_window
+        uow_mapping = getattr(self.uow, "mapping", None)
+        if schema_mapping is None and uow_mapping is not None:
+            schema_mapping = uow_mapping
+        if adapter_kind == "native" and (
+            hasattr(self.uow, "describe_data_source") or uow_mapping is not None
+        ):
+            adapter_kind = "adaptive"
+        self.adapter_kind = adapter_kind
+        self.schema_mapping = schema_mapping
         self.pipeline = RecommendationPipeline(services, company)
         self.tz = ZoneInfo(company.timezone)
 
@@ -1316,6 +1514,517 @@ class AgentQueryService:
             summary=summary,
         )
 
+    # read-only database schema & table inspection
+    def _active_connection(self) -> tuple[Connection, str]:
+        session = getattr(self.uow, "session", None)
+        if session is not None:
+            try:
+                conn = session.connection()
+            except sa_exc.SQLAlchemyError as exc:
+                raise DataSourceUnavailableError("Database connection unavailable") from exc
+            dialect = str(getattr(getattr(conn, "dialect", None), "name", "") or "unknown")
+            return conn, dialect
+        conn = getattr(self.uow, "connection", None)
+        if conn is not None:
+            dialect = str(getattr(getattr(conn, "dialect", None), "name", "") or "unknown")
+            return conn, dialect
+        raise ToolExecutionError("Active database unit of work does not expose a SQL connection")
+
+    def _live_catalog(
+        self, conn: Connection, dialect: str
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str], str | None]:
+        """Inspect non-system tables/views, columns, and foreign keys on the active read-only connection."""
+        tables_cols: dict[str, list[str]] = {}
+        tables_fks: dict[str, list[str]] = defaultdict(list)
+
+        if dialect == "postgresql":
+            try:
+                current_schema = str(conn.execute(text("SELECT current_schema()")).scalar() or "public")
+                col_rows = conn.execute(
+                    text(
+                        """
+                        SELECT
+                            n.nspname AS schema_name,
+                            c.relname AS table_name,
+                            a.attname AS column_name
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_attribute a ON a.attrelid = c.oid
+                        WHERE c.relkind IN ('r', 'p', 'v', 'm')
+                          AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                          AND n.nspname NOT LIKE 'pg!_%' ESCAPE '!'
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY n.nspname, c.relname, a.attnum
+                        """
+                    )
+                ).mappings()
+                schemas_seen: set[str] = set()
+                for row in col_rows:
+                    sch = str(row["schema_name"])
+                    tbl = str(row["table_name"])
+                    if _is_excluded_table(sch, tbl):
+                        continue
+                    schemas_seen.add(sch)
+                    key = tbl if sch == current_schema else f"{sch}.{tbl}"
+                    tables_cols.setdefault(key, []).append(str(row["column_name"]))
+
+                fk_rows = conn.execute(
+                    text(
+                        """
+                        SELECT
+                            ns.nspname AS src_schema,
+                            cs.relname AS src_table,
+                            a_src.attname AS src_column,
+                            nt.nspname AS ref_schema,
+                            ct.relname AS ref_table,
+                            a_ref.attname AS ref_column
+                        FROM pg_constraint con
+                        JOIN pg_class cs ON cs.oid = con.conrelid
+                        JOIN pg_namespace ns ON ns.oid = cs.relnamespace
+                        JOIN pg_class ct ON ct.oid = con.confrelid
+                        JOIN pg_namespace nt ON nt.oid = ct.relnamespace
+                        JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY
+                            AS k(src_attnum, ref_attnum, ord) ON TRUE
+                        JOIN pg_attribute a_src ON a_src.attrelid = cs.oid AND a_src.attnum = k.src_attnum
+                        JOIN pg_attribute a_ref ON a_ref.attrelid = ct.oid AND a_ref.attnum = k.ref_attnum
+                        WHERE con.contype = 'f'
+                          AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                          AND ns.nspname NOT LIKE 'pg!_%' ESCAPE '!'
+                        ORDER BY ns.nspname, cs.relname, con.conname, k.ord
+                        """
+                    )
+                ).mappings()
+                for row in fk_rows:
+                    src_sch = str(row["src_schema"])
+                    src_tbl = str(row["src_table"])
+                    if _is_excluded_table(src_sch, src_tbl):
+                        continue
+                    src_key = src_tbl if src_sch == current_schema else f"{src_sch}.{src_tbl}"
+                    if src_key not in tables_cols:
+                        continue
+                    ref_sch = str(row["ref_schema"])
+                    ref_tbl = str(row["ref_table"])
+                    ref_key = ref_tbl if ref_sch == current_schema else f"{ref_sch}.{ref_tbl}"
+                    tables_fks[src_key].append(f"{row['src_column']} -> {ref_key}.{row['ref_column']}")
+            except sa_exc.SQLAlchemyError as exc:
+                raise DataSourceUnavailableError("Failed inspecting PostgreSQL schema catalog") from exc
+
+            schemas_scanned = sorted(schemas_seen) if schemas_seen else [current_schema]
+            return tables_cols, dict(tables_fks), schemas_scanned, current_schema
+
+        try:
+            insp = sa_inspect(conn)
+            default_schema = insp.default_schema_name or ("main" if dialect == "sqlite" else None)
+            names = list(insp.get_table_names())
+            try:
+                for view_name in insp.get_view_names():
+                    if view_name not in names:
+                        names.append(view_name)
+            except Exception as exc:
+                logger.debug("View inspection skipped for dialect %s: %s", dialect, exc)
+            for tbl in sorted(names):
+                if _is_excluded_table(None, tbl):
+                    continue
+                cols = [str(c["name"]) for c in insp.get_columns(tbl)]
+                if not cols:
+                    continue
+                tables_cols[tbl] = cols
+                try:
+                    for fk in insp.get_foreign_keys(tbl):
+                        ref_tbl = str(fk.get("referred_table") or "")
+                        if not ref_tbl or _is_excluded_table(None, ref_tbl):
+                            continue
+                        constrained = fk.get("constrained_columns") or []
+                        referred = fk.get("referred_columns") or []
+                        for src_col, ref_col in zip(constrained, referred, strict=False):
+                            tables_fks[tbl].append(f"{src_col} -> {ref_tbl}.{ref_col}")
+                except Exception as exc:
+                    logger.debug("FK inspection skipped for %s: %s", tbl, exc)
+        except sa_exc.SQLAlchemyError as exc:
+            raise DataSourceUnavailableError("Failed inspecting database schema catalog") from exc
+
+        schemas_scanned = [default_schema] if default_schema else []
+        return tables_cols, dict(tables_fks), schemas_scanned, default_schema
+
+    def _resolve_live_table(
+        self, conn: Connection, dialect: str, table_ref: str
+    ) -> tuple[str, str | None, str, list[str]]:
+        """Validate ``table_ref`` against the live non-system catalog; return (canonical, schema, table, cols)."""
+        raw = table_ref.strip()
+        if not raw:
+            raise InputValidationError("table must not be empty")
+        parts = raw.split(".")
+        if not 1 <= len(parts) <= 2 or not all(_SAFE_IDENT.match(p) for p in parts):
+            raise InputValidationError(f"Invalid table name: {raw[:80]!r}")
+        schema_part: str | None = parts[0] if len(parts) == 2 else None
+        table_part = parts[-1]
+        if _is_excluded_table(schema_part, table_part):
+            raise InputValidationError(f"Table {raw!r} is a system table and cannot be inspected")
+
+        if dialect == "postgresql":
+            try:
+                current_schema = str(conn.execute(text("SELECT current_schema()")).scalar() or "public")
+                target_schema = schema_part or current_schema
+                if _is_excluded_table(target_schema, table_part):
+                    raise InputValidationError(f"Table {raw!r} is a system table and cannot be inspected")
+                rows = conn.execute(
+                    text(
+                        """
+                        SELECT a.attname AS column_name
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_attribute a ON a.attrelid = c.oid
+                        WHERE n.nspname = :schema_name
+                          AND c.relname = :table_name
+                          AND c.relkind IN ('r', 'p', 'v', 'm')
+                          AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                          AND n.nspname NOT LIKE 'pg!_%' ESCAPE '!'
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY a.attnum
+                        """
+                    ),
+                    {"schema_name": target_schema, "table_name": table_part},
+                ).scalars()
+                cols = [str(c) for c in rows]
+            except InputValidationError:
+                raise
+            except sa_exc.SQLAlchemyError as exc:
+                raise DataSourceUnavailableError("Failed validating table against PostgreSQL catalog") from exc
+            if not cols:
+                raise InputValidationError(f"Table {raw!r} does not exist in the inspectable catalog")
+            canonical = table_part if target_schema == current_schema else f"{target_schema}.{table_part}"
+            return canonical, target_schema, table_part, cols
+
+        try:
+            insp = sa_inspect(conn)
+            query_schema: str | None = None
+            if schema_part is not None:
+                if dialect == "sqlite":
+                    if schema_part != "main":
+                        raise InputValidationError(f"Unknown schema {schema_part!r} on SQLite database")
+                else:
+                    available_schemas = set(insp.get_schema_names())
+                    if schema_part not in available_schemas:
+                        raise InputValidationError(f"Schema {schema_part!r} not found")
+                    query_schema = schema_part
+            valid_names = set(insp.get_table_names(schema=query_schema))
+            try:
+                valid_names.update(insp.get_view_names(schema=query_schema))
+            except Exception as exc:
+                logger.debug("View lookup skipped for dialect %s: %s", dialect, exc)
+            if table_part not in valid_names:
+                raise InputValidationError(f"Table {raw!r} does not exist in the inspectable catalog")
+            cols = [str(c["name"]) for c in insp.get_columns(table_part, schema=query_schema)]
+        except InputValidationError:
+            raise
+        except sa_exc.SQLAlchemyError as exc:
+            raise DataSourceUnavailableError("Failed validating table against database catalog") from exc
+
+        if not cols:
+            raise InputValidationError(f"Table {raw!r} has no inspectable columns")
+        canonical = table_part if schema_part in (None, "main") else f"{schema_part}.{table_part}"
+        return canonical, schema_part, table_part, cols
+
+    def inspect_database_schema(
+        self,
+        *,
+        include_unmapped_tables: bool = True,
+        max_unmapped_tables: int = 15,
+        table_filter: str | None = None,
+    ) -> DatabaseSchemaOut:
+        if not isinstance(max_unmapped_tables, int) or isinstance(max_unmapped_tables, bool) or not 1 <= max_unmapped_tables <= 50:
+            raise InputValidationError("max_unmapped_tables must be between 1 and 50")
+
+        conn, dialect = self._active_connection()
+        tables_cols, tables_fks, live_schemas, current_schema = self._live_catalog(conn, dialect)
+
+        source_info: dict[str, Any] = {}
+        describe_fn = getattr(self.uow, "describe_data_source", None)
+        if callable(describe_fn):
+            raw_desc = describe_fn()
+            if isinstance(raw_desc, dict):
+                source_info = raw_desc
+        elif self.schema_mapping is not None:
+            cov_fn = getattr(self.schema_mapping, "coverage_summary", None)
+            if callable(cov_fn):
+                raw_cov = cov_fn()
+                if isinstance(raw_cov, dict):
+                    source_info = raw_cov
+
+        adapter_kind = str(source_info.get("adapter_kind") or self.adapter_kind or "native")
+        resolved_dialect = str(source_info.get("dialect") or dialect or "unknown")
+        read_only = bool(
+            source_info.get("read_only")
+            or getattr(self.uow, "is_read_only", False)
+            or getattr(self.uow, "read_only", False)
+        )
+
+        mapped_concepts: list[MappedConceptSchemaOut] = []
+        missing_concepts: list[str] = []
+        fallback_notes: list[str] = [str(n) for n in (source_info.get("fallback_notes") or []) if n]
+
+        raw_mapped = source_info.get("mapped_concepts")
+        if isinstance(raw_mapped, dict):
+            for concept, info in raw_mapped.items():
+                if not isinstance(info, dict) or not info.get("table"):
+                    continue
+                cols_raw = info.get("columns") or {}
+                mapped_concepts.append(
+                    MappedConceptSchemaOut(
+                        concept=str(concept),
+                        table=str(info["table"]),
+                        confidence=float(info.get("confidence", 0.0)),
+                        columns={str(k): str(v) for k, v in cols_raw.items() if v is not None},
+                        notes=str(info.get("notes") or ""),
+                    )
+                )
+            missing_concepts = [str(c) for c in (source_info.get("missing_concepts") or [])]
+        elif self.schema_mapping is not None:
+            from app.discovery import CONCEPTS
+
+            for concept in CONCEPTS:
+                tm = getattr(self.schema_mapping, concept, None)
+                if tm is not None and tm.actual_table:
+                    mapped_concepts.append(
+                        MappedConceptSchemaOut(
+                            concept=concept,
+                            table=str(tm.actual_table),
+                            confidence=float(tm.confidence),
+                            columns={
+                                str(df): str(cm.actual_column)
+                                for df, cm in tm.columns.items()
+                                if cm.actual_column is not None
+                            },
+                            notes=str(tm.notes or ""),
+                        )
+                    )
+                else:
+                    missing_concepts.append(concept)
+        else:
+            for concept, native_table in _NATIVE_CONCEPT_TABLES:
+                if native_table in tables_cols:
+                    mapped_concepts.append(
+                        MappedConceptSchemaOut(
+                            concept=concept,
+                            table=native_table,
+                            confidence=1.0,
+                            columns={c: c for c in tables_cols[native_table]},
+                            notes="native schema",
+                        )
+                    )
+                else:
+                    missing_concepts.append(concept)
+
+        mapped_table_names: set[str] = set()
+        for mc in mapped_concepts:
+            mapped_table_names.add(mc.table)
+            if current_schema and mc.table.startswith(f"{current_schema}."):
+                mapped_table_names.add(mc.table[len(current_schema) + 1 :])
+
+        all_unmapped = [t for t in sorted(tables_cols) if t not in mapped_table_names]
+
+        # Prioritize tables that reference a mapped domain table via foreign key, then sort alphabetically.
+        def _references_mapped(tbl: str) -> bool:
+            for fk_desc in tables_fks.get(tbl, ()):
+                if " -> " not in fk_desc:
+                    continue
+                target = fk_desc.split(" -> ", 1)[1].rsplit(".", 1)[0]
+                if target in mapped_table_names:
+                    return True
+            return False
+
+        all_unmapped.sort(key=lambda t: (0 if _references_mapped(t) else 1, t))
+
+        clean_filter = (table_filter or "").strip().lower()
+        filtered_unmapped = (
+            [t for t in all_unmapped if clean_filter in t.lower()] if clean_filter else all_unmapped
+        )
+
+        unmapped_out: list[UnmappedTableSchemaOut] = []
+        if include_unmapped_tables:
+            for tbl in filtered_unmapped[:max_unmapped_tables]:
+                unmapped_out.append(
+                    UnmappedTableSchemaOut(
+                        table=tbl,
+                        columns=list(tables_cols[tbl]),
+                        foreign_keys=list(tables_fks.get(tbl, ())),
+                    )
+                )
+
+        schemas_scanned = list(
+            dict.fromkeys([*(str(s) for s in (source_info.get("schemas_scanned") or [])), *live_schemas])
+        )
+        return DatabaseSchemaOut(
+            adapter_kind=adapter_kind,
+            dialect=resolved_dialect,
+            read_only=read_only,
+            schemas_scanned=schemas_scanned,
+            mapped_concepts=mapped_concepts,
+            missing_concepts=missing_concepts,
+            fallback_notes=fallback_notes,
+            total_tables=len(tables_cols),
+            unmapped_tables_count=len(all_unmapped),
+            unmapped_tables=unmapped_out,
+        )
+
+    def inspect_table_records(
+        self,
+        table: str,
+        *,
+        columns: Sequence[str] | None = None,
+        filters: Sequence[TableFilter | dict[str, Any]] = (),
+        order_by: str | None = None,
+        order_dir: Literal["asc", "desc"] = "asc",
+        limit: int = 10,
+    ) -> TableRecordsOut:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 25:
+            raise InputValidationError("limit must be between 1 and 25")
+        if order_dir not in ("asc", "desc"):
+            raise InputValidationError("order_dir must be 'asc' or 'desc'")
+        if len(filters) > 5:
+            raise InputValidationError("At most 5 filters are allowed")
+
+        parsed_filters: list[TableFilter] = []
+        for raw_flt in filters:
+            if isinstance(raw_flt, TableFilter):
+                parsed_filters.append(raw_flt)
+            else:
+                try:
+                    parsed_filters.append(TableFilter.model_validate(raw_flt))
+                except ValidationError as exc:
+                    raise InputValidationError("Invalid table filter specification") from exc
+
+        conn, dialect = self._active_connection()
+        canonical_table, _schema_part, table_part, real_columns = self._resolve_live_table(
+            conn, dialect, table
+        )
+        real_col_set = set(real_columns)
+
+        if columns is not None and len(columns) > 0:
+            selected_cols = list(dict.fromkeys(columns))
+            if len(selected_cols) > 25:
+                raise InputValidationError("At most 25 columns may be selected")
+            for col in selected_cols:
+                if col not in real_col_set:
+                    raise InputValidationError(
+                        f"Unknown column {col!r} on table {canonical_table!r}"
+                    )
+        else:
+            selected_cols = list(real_columns[:_MAX_DEFAULT_COLUMNS])
+
+        for flt in parsed_filters:
+            if flt.column not in real_col_set:
+                raise InputValidationError(
+                    f"Unknown filter column {flt.column!r} on table {canonical_table!r}"
+                )
+            if _SENSITIVE_COLUMN_RE.search(flt.column):
+                raise InputValidationError(
+                    f"Filtering on sensitive column {flt.column!r} is not permitted"
+                )
+
+        if order_by is not None:
+            if order_by not in real_col_set:
+                raise InputValidationError(
+                    f"Unknown order_by column {order_by!r} on table {canonical_table!r}"
+                )
+            if _SENSITIVE_COLUMN_RE.search(order_by):
+                raise InputValidationError(
+                    f"Sorting on sensitive column {order_by!r} is not permitted"
+                )
+
+        safe_cols = [c for c in selected_cols if not _SENSITIVE_COLUMN_RE.search(c)]
+        redacted_cols = [c for c in selected_cols if _SENSITIVE_COLUMN_RE.search(c)]
+
+        q_table = _quote_table_safe(canonical_table, dialect)
+        select_expr = (
+            ", ".join(_quote_ident_safe(c, dialect) for c in safe_cols)
+            if safe_cols
+            else "1 AS _row_present"
+        )
+
+        where_clauses: list[str] = []
+        params: dict[str, Any] = {"_row_limit": limit + 1}
+        tenant_scoped = False
+
+        if self.adapter_kind == "native":
+            if "company_id" in real_col_set:
+                where_clauses.append(f"{_quote_ident_safe('company_id', dialect)} = :_tenant_company_id")
+                params["_tenant_company_id"] = str(self.company.id)
+                tenant_scoped = True
+            elif table_part == "companies" and "id" in real_col_set:
+                where_clauses.append(f"{_quote_ident_safe('id', dialect)} = :_tenant_company_id")
+                params["_tenant_company_id"] = str(self.company.id)
+                tenant_scoped = True
+            elif table_part in _NATIVE_INDIRECT_TENANT_SCOPE:
+                fk_col, subq = _NATIVE_INDIRECT_TENANT_SCOPE[table_part]
+                if fk_col in real_col_set:
+                    where_clauses.append(f"{_quote_ident_safe(fk_col, dialect)} IN ({subq})")
+                    params["_tenant_company_id"] = str(self.company.id)
+                    tenant_scoped = True
+
+        cast_type = "CHAR" if dialect.lower().startswith(("mysql", "mariadb")) else "TEXT"
+        for idx, flt in enumerate(parsed_filters):
+            q_col = _quote_ident_safe(flt.column, dialect)
+            pname = f"f_{idx}"
+            if flt.op == "eq":
+                where_clauses.append(f"{q_col} = :{pname}")
+                params[pname] = flt.value
+            else:
+                escaped = (
+                    str(flt.value)
+                    .replace("!", "!!")
+                    .replace("%", "!%")
+                    .replace("_", "!_")
+                )
+                where_clauses.append(
+                    f"LOWER(CAST({q_col} AS {cast_type})) LIKE LOWER(:{pname}) ESCAPE '!'"
+                )
+                params[pname] = f"%{escaped}%"
+
+        sql_parts = [f"SELECT {select_expr} FROM {q_table}"]  # noqa: S608 - identifiers validated against live catalog and quoted
+        if where_clauses:
+            sql_parts.append("WHERE " + " AND ".join(where_clauses))
+        if order_by is not None:
+            direction = "DESC" if order_dir == "desc" else "ASC"
+            sql_parts.append(f"ORDER BY {_quote_ident_safe(order_by, dialect)} {direction}")
+        sql_parts.append("LIMIT :_row_limit")
+
+        try:
+            raw_rows = list(conn.execute(text(" ".join(sql_parts)), params).mappings())
+        except sa_exc.DataError as exc:
+            raise InputValidationError("Filter value is not compatible with the column type") from exc
+        except (sa_exc.OperationalError, sa_exc.InterfaceError) as exc:
+            raise DataSourceUnavailableError("Database unavailable while inspecting table records") from exc
+        except sa_exc.SQLAlchemyError as exc:
+            raise InputValidationError("Unable to execute structured table query with given filters") from exc
+
+        truncated = len(raw_rows) > limit
+        rows_slice = raw_rows[:limit]
+        redacted_set = set(redacted_cols)
+
+        out_rows: list[dict[str, Any]] = []
+        for raw_row in rows_slice:
+            item: dict[str, Any] = {}
+            for col in selected_cols:
+                if col in redacted_set:
+                    item[col] = "[REDACTED]"
+                else:
+                    item[col] = _sanitize_cell(raw_row.get(col))
+            out_rows.append(item)
+
+        return TableRecordsOut(
+            table=canonical_table,
+            columns=selected_cols,
+            redacted_columns=redacted_cols,
+            rows=out_rows,
+            returned=len(out_rows),
+            limit=limit,
+            truncated=truncated,
+            tenant_scoped=tenant_scoped,
+        )
+
 
 logger = logging.getLogger(__name__)
 
@@ -1380,6 +2089,8 @@ def query_service(ctx: AgentContext, state: dict[str, Any], services: Any) -> Ag
         current_requirements=TaskRequirements.model_validate(req) if req else None,
         current_task_code=record.get("task_code"),
         current_window=ExecutionWindow.model_validate(window) if window else None,
+        adapter_kind=getattr(ctx.container, "adapter_kind", "native"),
+        schema_mapping=getattr(ctx.container, "schema_mapping", None),
     )
 
 
@@ -1455,6 +2166,11 @@ _SCALAR_RESULT_KEYS = (
     "eligible_count",
     "excluded_count",
     "found",
+    "table",
+    "adapter_kind",
+    "dialect",
+    "unmapped_tables_count",
+    "tenant_scoped",
 )
 
 
@@ -2099,10 +2815,96 @@ RECOMMENDATION_TOOLS = [
 ]
 
 # ===========================================================================
+# Read-Only Database Schema & Table Inspection Tools
+# ===========================================================================
+
+
+@tool("inspect_database_schema")
+def inspect_database_schema(
+    runtime: AgentRuntimeArg,
+    include_unmapped_tables: Annotated[
+        bool,
+        Field(description="Include non-system unmapped/custom tables with their columns and foreign keys"),
+    ] = True,
+    max_unmapped_tables: Annotated[
+        int, Field(description="Maximum unmapped tables to list (1-50)", ge=1, le=50)
+    ] = 15,
+    table_filter: Annotated[
+        str | None,
+        Field(description="Optional case-insensitive substring to filter unmapped table names", max_length=120),
+    ] = None,
+) -> str:
+    """Inspect the connected database's read-only schema coverage: adapter mode, dialect, mapped domain
+    concepts with table and column mappings, missing concepts, fallback notes, and custom or unmapped
+    tables with columns and foreign keys."""
+    return run_query(
+        runtime,
+        lambda q: q.inspect_database_schema(
+            include_unmapped_tables=include_unmapped_tables,
+            max_unmapped_tables=max_unmapped_tables,
+            table_filter=table_filter,
+        ),
+    )
+
+
+@tool("inspect_table_records")
+def inspect_table_records(
+    table: Annotated[
+        str,
+        Field(
+            description="Exact table name (or schema.table) validated from inspect_database_schema",
+            min_length=1,
+            max_length=160,
+        ),
+    ],
+    runtime: AgentRuntimeArg,
+    columns: Annotated[
+        list[str] | None,
+        Field(description="Optional subset of exact column names to return (max 25)", max_length=25),
+    ] = None,
+    filters: Annotated[
+        list[TableFilter],
+        Field(
+            description="Up to 5 exact ('eq') or substring ('contains') filters on non-sensitive columns",
+            max_length=5,
+        ),
+    ] = [],  # noqa: B006 - immutable default for the tool schema
+    order_by: Annotated[
+        str | None,
+        Field(description="Optional non-sensitive column name to sort results by", max_length=128),
+    ] = None,
+    order_dir: Literal["asc", "desc"] = "asc",
+    limit: Annotated[int, Field(description="Maximum rows to return (1-25)", ge=1, le=25)] = 10,
+) -> str:
+    """Read a bounded, read-only sample of rows (up to 25) from a validated non-system database table using
+    structured column filters and automatic redaction of sensitive columns. Use after inspect_database_schema
+    when relevant domain evidence lives in custom or unmapped tables."""
+    return run_query(
+        runtime,
+        lambda q: q.inspect_table_records(
+            table,
+            columns=columns,
+            filters=filters,
+            order_by=order_by,
+            order_dir=order_dir,
+            limit=limit,
+        ),
+    )
+
+
+DATABASE_TOOLS = [inspect_database_schema, inspect_table_records]
+
+# ===========================================================================
 # ToolNode Builder & Registry
 # ===========================================================================
 
-ALL_TOOLS: list[BaseTool] = [*EMPLOYEE_TOOLS, *WORKFORCE_TOOLS, *TASK_TOOLS, *RECOMMENDATION_TOOLS]
+ALL_TOOLS: list[BaseTool] = [
+    *EMPLOYEE_TOOLS,
+    *WORKFORCE_TOOLS,
+    *TASK_TOOLS,
+    *RECOMMENDATION_TOOLS,
+    *DATABASE_TOOLS,
+]
 TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in ALL_TOOLS)
 TOOL_NODE_NAME = "tool_execution"
 

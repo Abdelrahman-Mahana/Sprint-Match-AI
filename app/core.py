@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None
+    llm_stt_model: str = "whisper-large-v3-turbo"
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_timeout_seconds: float = Field(default=45.0, gt=0)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
@@ -123,6 +124,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("llm_stt_model", mode="before")
+    @classmethod
+    def _default_stt_model_if_empty(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "whisper-large-v3-turbo"
+        return value.strip() if isinstance(value, str) else value
 
     def secret_values(self) -> list[str]:
         """Values that must be redacted wherever they might appear in logs."""

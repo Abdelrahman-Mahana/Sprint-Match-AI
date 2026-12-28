@@ -1,0 +1,1342 @@
+{
+  "employees": {
+    "domain_concept": "employees",
+    "actual_table": "hr_employee",
+    "confidence": 0.872,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "employee_code": {
+        "domain_field": "employee_code",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "full_name": {
+        "domain_field": "full_name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "first_name": {
+        "domain_field": "first_name",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "last_name": {
+        "domain_field": "last_name",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "email": {
+        "domain_field": "email",
+        "actual_column": "work_email",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "job_title": {
+        "domain_field": "job_title",
+        "actual_column": "job_title",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "job_id": {
+        "domain_field": "job_id",
+        "actual_column": "job_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "hire_date": {
+        "domain_field": "hire_date",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "employment_status": {
+        "domain_field": "employment_status",
+        "actual_column": "active",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "department_id": {
+        "domain_field": "department_id",
+        "actual_column": "department_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "department_name": {
+        "domain_field": "department_name",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "team_id": {
+        "domain_field": "team_id",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "team_name": {
+        "domain_field": "team_name",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "company_id": {
+        "domain_field": "company_id",
+        "actual_column": "company_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "experience_years": {
+        "domain_field": "experience_years",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "timezone": {
+        "domain_field": "timezone",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "skills_text": {
+        "domain_field": "skills_text",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "bio": {
+        "domain_field": "bio",
+        "actual_column": "notes",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "weekly_hours": {
+        "domain_field": "weekly_hours",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "daily_hours": {
+        "domain_field": "daily_hours",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "rating": {
+        "domain_field": "rating",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "user_id": {
+        "domain_field": "user_id",
+        "actual_column": "user_id",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "skills": {
+    "domain_concept": "skills",
+    "actual_table": "hr_skill",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "name": {
+        "domain_field": "name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "category": {
+        "domain_field": "category",
+        "actual_column": "skill_type_id",
+        "confidence": 0.945,
+        "notes": ""
+      },
+      "aliases": {
+        "domain_field": "aliases",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "employee_skills": {
+    "domain_concept": "employee_skills",
+    "actual_table": "hr_employee_skill",
+    "confidence": 0.45,
+    "columns": {
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "employee_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "skill_id": {
+        "domain_field": "skill_id",
+        "actual_column": "skill_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "declared_level": {
+        "domain_field": "declared_level",
+        "actual_column": "skill_level_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "verification_status": {
+        "domain_field": "verification_status",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "effective_level": {
+        "domain_field": "effective_level",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "departments": {
+    "domain_concept": "departments",
+    "actual_table": "hr_department",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "name": {
+        "domain_field": "name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "company_id": {
+        "domain_field": "company_id",
+        "actual_column": "company_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "manager_id": {
+        "domain_field": "manager_id",
+        "actual_column": "manager_id",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "teams": {
+    "domain_concept": "teams",
+    "actual_table": "crm_team",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "name": {
+        "domain_field": "name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "department_id": {
+        "domain_field": "department_id",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "company_id": {
+        "domain_field": "company_id",
+        "actual_column": "company_id",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "tasks": {
+    "domain_concept": "tasks",
+    "actual_table": "project_task",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "task_code": {
+        "domain_field": "task_code",
+        "actual_column": "task_code",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "title": {
+        "domain_field": "title",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "description": {
+        "domain_field": "description",
+        "actual_column": "description",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "status": {
+        "domain_field": "status",
+        "actual_column": "state",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "priority": {
+        "domain_field": "priority",
+        "actual_column": "priority",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "complexity": {
+        "domain_field": "complexity",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "estimated_hours": {
+        "domain_field": "estimated_hours",
+        "actual_column": "allocated_hours",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "effective_hours": {
+        "domain_field": "effective_hours",
+        "actual_column": "effective_hours",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "remaining_estimated_hours": {
+        "domain_field": "remaining_estimated_hours",
+        "actual_column": "remaining_hours",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "planned_start": {
+        "domain_field": "planned_start",
+        "actual_column": "planned_date_begin",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "deadline": {
+        "domain_field": "deadline",
+        "actual_column": "date_deadline",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "acceptance_criteria": {
+        "domain_field": "acceptance_criteria",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "project_id": {
+        "domain_field": "project_id",
+        "actual_column": "project_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "company_id": {
+        "domain_field": "company_id",
+        "actual_column": "company_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "task_category": {
+        "domain_field": "task_category",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "assignee_id": {
+        "domain_field": "assignee_id",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "skills_text": {
+        "domain_field": "skills_text",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "progress_percent": {
+        "domain_field": "progress_percent",
+        "actual_column": "progress",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "started_at": {
+        "domain_field": "started_at",
+        "actual_column": "date_assign",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "completed_at": {
+        "domain_field": "completed_at",
+        "actual_column": "date_end",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "updated_at": {
+        "domain_field": "updated_at",
+        "actual_column": "write_date",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "is_blocked": {
+        "domain_field": "is_blocked",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "quality_score": {
+        "domain_field": "quality_score",
+        "actual_column": "rating_last_value",
+        "confidence": 0.963,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "task_assignments": {
+    "domain_concept": "task_assignments",
+    "actual_table": "project_task_user_rel",
+    "confidence": 0.445,
+    "columns": {
+      "task_id": {
+        "domain_field": "task_id",
+        "actual_column": "task_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "user_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "assignment_status": {
+        "domain_field": "assignment_status",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "allocated_hours": {
+        "domain_field": "allocated_hours",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "remaining_estimated_hours": {
+        "domain_field": "remaining_estimated_hours",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "planned_start": {
+        "domain_field": "planned_start",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "planned_end": {
+        "domain_field": "planned_end",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "progress_percent": {
+        "domain_field": "progress_percent",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "started_at": {
+        "domain_field": "started_at",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "assigned_at": {
+        "domain_field": "assigned_at",
+        "actual_column": "create_date",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "projects": {
+    "domain_concept": "projects",
+    "actual_table": "project_project",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "code": {
+        "domain_field": "code",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "name": {
+        "domain_field": "name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "description": {
+        "domain_field": "description",
+        "actual_column": "description",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "company_id": {
+        "domain_field": "company_id",
+        "actual_column": "company_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "manager_id": {
+        "domain_field": "manager_id",
+        "actual_column": "user_id",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "companies": {
+    "domain_concept": "companies",
+    "actual_table": "res_company",
+    "confidence": 1.0,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "code": {
+        "domain_field": "code",
+        "actual_column": "attendance_kiosk_key",
+        "confidence": 0.896,
+        "notes": ""
+      },
+      "name": {
+        "domain_field": "name",
+        "actual_column": "name",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "timezone": {
+        "domain_field": "timezone",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "leaves": {
+    "domain_concept": "leaves",
+    "actual_table": "hr_leave",
+    "confidence": 0.63,
+    "columns": {
+      "id": {
+        "domain_field": "id",
+        "actual_column": "id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "employee_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "start_date": {
+        "domain_field": "start_date",
+        "actual_column": "date_from",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "end_date": {
+        "domain_field": "end_date",
+        "actual_column": "date_to",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "status": {
+        "domain_field": "status",
+        "actual_column": "state",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "leave_type": {
+        "domain_field": "leave_type",
+        "actual_column": "holiday_status_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "hours": {
+        "domain_field": "hours",
+        "actual_column": "number_of_hours",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "days": {
+        "domain_field": "days",
+        "actual_column": "number_of_days",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "attendance": {
+    "domain_concept": "attendance",
+    "actual_table": "hr_attendance",
+    "confidence": 0.6,
+    "columns": {
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "employee_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "check_in": {
+        "domain_field": "check_in",
+        "actual_column": "check_in",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "check_out": {
+        "domain_field": "check_out",
+        "actual_column": "check_out",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "worked_hours": {
+        "domain_field": "worked_hours",
+        "actual_column": "worked_hours",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "date": {
+        "domain_field": "date",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "work_schedule": {
+    "domain_concept": "work_schedule",
+    "actual_table": "resource_calendar_attendance",
+    "confidence": 0.5,
+    "columns": {
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "calendar_id": {
+        "domain_field": "calendar_id",
+        "actual_column": "calendar_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "weekday": {
+        "domain_field": "weekday",
+        "actual_column": "dayofweek",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "start_time": {
+        "domain_field": "start_time",
+        "actual_column": "hour_from",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "end_time": {
+        "domain_field": "end_time",
+        "actual_column": "hour_to",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "break_minutes": {
+        "domain_field": "break_minutes",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "holidays": {
+    "domain_concept": "holidays",
+    "actual_table": null,
+    "confidence": 1.0,
+    "columns": {},
+    "notes": ""
+  },
+  "project_members": {
+    "domain_concept": "project_members",
+    "actual_table": "project_favorite_user_rel",
+    "confidence": 0.5,
+    "columns": {
+      "project_id": {
+        "domain_field": "project_id",
+        "actual_column": "project_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "user_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "role": {
+        "domain_field": "role",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "task_required_skills": {
+    "domain_concept": "task_required_skills",
+    "actual_table": "helpdesk_tag_helpdesk_ticket_rel",
+    "confidence": 0.5,
+    "columns": {
+      "task_id": {
+        "domain_field": "task_id",
+        "actual_column": "helpdesk_ticket_id",
+        "confidence": 0.91,
+        "notes": ""
+      },
+      "skill_id": {
+        "domain_field": "skill_id",
+        "actual_column": "helpdesk_tag_id",
+        "confidence": 0.923,
+        "notes": ""
+      },
+      "minimum_level": {
+        "domain_field": "minimum_level",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "mandatory": {
+        "domain_field": "mandatory",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      },
+      "weight": {
+        "domain_field": "weight",
+        "actual_column": null,
+        "confidence": 0.0,
+        "notes": "not found"
+      }
+    },
+    "notes": ""
+  },
+  "sprints": {
+    "domain_concept": "sprints",
+    "actual_table": null,
+    "confidence": 1.0,
+    "columns": {},
+    "notes": ""
+  },
+  "task_outcomes": {
+    "domain_concept": "task_outcomes",
+    "actual_table": null,
+    "confidence": 1.0,
+    "columns": {},
+    "notes": ""
+  },
+  "timesheets": {
+    "domain_concept": "timesheets",
+    "actual_table": "account_analytic_line",
+    "confidence": 0.63,
+    "columns": {
+      "task_id": {
+        "domain_field": "task_id",
+        "actual_column": "task_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "employee_id": {
+        "domain_field": "employee_id",
+        "actual_column": "employee_id",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "hours": {
+        "domain_field": "hours",
+        "actual_column": "unit_amount",
+        "confidence": 1.0,
+        "notes": ""
+      },
+      "work_date": {
+        "domain_field": "work_date",
+        "actual_column": "date",
+        "confidence": 1.0,
+        "notes": ""
+      }
+    },
+    "notes": ""
+  },
+  "source_db_url_masked": "postgresql+psycopg://odoo:***@localhost:5433/diwan",
+  "discovered_at": "2026-12-28T10:41:27.247329Z",
+  "discovery_version": "3.0",
+  "manually_reviewed": false,
+  "notes": "",
+  "dialect": "postgresql",
+  "schemas_scanned": [
+    "public"
+  ],
+  "unmapped_tables": [
+    "account_account",
+    "account_account_account_journal_rel",
+    "account_account_account_tag",
+    "account_account_tag",
+    "account_account_tag_account_move_line_rel",
+    "account_account_tag_account_tax_repartition_line_rel",
+    "account_account_tag_product_template_rel",
+    "account_account_tax_default_rel",
+    "account_analytic_account",
+    "account_analytic_applicability",
+    "account_analytic_distribution_model",
+    "account_analytic_plan",
+    "account_automatic_entry_wizard_account_move_line_rel",
+    "account_bank_statement",
+    "account_bank_statement_ir_attachment_rel",
+    "account_bank_statement_line",
+    "account_cash_rounding",
+    "account_financial_year_op",
+    "account_fiscal_position",
+    "account_fiscal_position_account",
+    "account_fiscal_position_res_country_state_rel",
+    "account_fiscal_position_tax",
+    "account_full_reconcile",
+    "account_group",
+    "account_incoterms",
+    "account_invoice_extract_words",
+    "account_invoice_transaction_rel",
+    "account_journal",
+    "account_journal_account_journal_group_rel",
+    "account_journal_account_reconcile_model_rel",
+    "account_journal_group",
+    "account_move",
+    "account_move_account_move_send_rel",
+    "account_move_line",
+    "account_move_line_account_tax_rel",
+    "account_move_reversal",
+    "account_move_reversal_move",
+    "account_move_reversal_new_move",
+    "account_move_send",
+    "account_move_send_res_partner_rel",
+    "account_partial_reconcile",
+    "account_payment",
+    "account_payment_account_bank_statement_line_rel",
+    "account_payment_method",
+    "account_payment_method_line",
+    "account_payment_register",
+    "account_payment_register_move_line_rel",
+    "account_payment_term",
+    "account_payment_term_line",
+    "account_reconcile_model",
+    "account_reconcile_model_line",
+    "account_reconcile_model_line_account_tax_rel",
+    "account_reconcile_model_partner_mapping",
+    "account_reconcile_model_res_partner_category_rel",
+    "account_reconcile_model_res_partner_rel",
+    "account_report_column",
+    "account_report_expression",
+    "account_report_external_value",
+    "account_report_line",
+    "account_report_section_rel",
+    "account_root",
+    "account_setup_bank_manual_config",
+    "account_tax",
+    "account_tax_filiation_rel",
+    "account_tax_group",
+    "account_tax_repartition_line",
+    "account_tax_sale_advance_payment_inv_rel",
+    "account_tax_sale_order_line_rel",
+    "account_tour_upload_bill",
+    "account_tour_upload_bill_email_confirm",
+    "account_tour_upload_bill_ir_attachments_rel",
+    "account_unreconcile",
+    "activity_attachment_rel",
+    "appointment_answer",
+    "appointment_answer_input",
+    "appointment_booking_line",
+    "appointment_invite",
+    "appointment_invite_appointment_resource_rel",
+    "appointment_invite_appointment_type_rel",
+    "appointment_invite_res_users_rel",
+    "appointment_manage_leaves",
+    "appointment_manage_leaves_appointment_resource_rel",
+    "appointment_onboarding_link",
+    "appointment_question",
+    "appointment_resource",
+    "appointment_resource_appointment_slot_rel",
+    "appointment_resource_linked_appointment_resource",
+    "appointment_slot",
+    "appointment_slot_res_users_rel",
+    "appointment_type",
+    "appointment_type_appointment_resource_rel",
+    "appointment_type_calendar_alarm_rel",
+    "appointment_type_country_rel",
+    "appointment_type_res_users_rel",
+    "auth_totp_device",
+    "badge_unlocked_definition_rel",
+    "barcode_nomenclature",
+    "barcode_rule",
+    "base_automation",
+    "base_automation_ir_model_fields_rel",
+    "base_automation_onchange_fields_rel",
+    "base_document_layout",
+    "base_import_mapping",
+    "base_import_module",
+    "base_language_export",
+    "base_language_install",
+    "base_language_install_website_rel",
+    "bus_bus",
+    "bus_presence",
+    "calendar_alarm",
+    "calendar_alarm_calendar_event_rel",
+    "calendar_attendee",
+    "calendar_booking",
+    "calendar_booking_line",
+    "calendar_booking_res_partner_rel",
+    "calendar_event",
+    "calendar_event_res_partner_rel",
+    "calendar_event_type",
+    "calendar_filters",
+    "calendar_provider_config",
+    "calendar_recurrence",
+    "change_password_own",
+    "change_password_user",
+    "crm_convert_lead_mass_lead_rel",
+    "crm_iap_lead_helpers",
+    "crm_iap_lead_industry",
+    "crm_iap_lead_industry_crm_iap_lead_mining_request_rel",
+    "crm_iap_lead_mining_request",
+    "crm_iap_lead_mining_request_crm_iap_lead_role_rel",
+    "crm_iap_lead_mining_request_crm_tag_rel",
+    "crm_iap_lead_mining_request_res_country_rel",
+    "crm_iap_lead_mining_request_res_country_state_rel",
+    "crm_iap_lead_role",
+    "crm_iap_lead_seniority",
+    "crm_lead",
+    "crm_lead2opportunity_partner",
+    "crm_lead2opportunity_partner_mass",
+    "crm_lead2opportunity_partner_mass_res_users_rel",
+    "crm_lead_convert2ticket",
+    "crm_lead_crm_lead2opportunity_partner_mass_rel",
+    "crm_lead_crm_lead2opportunity_partner_rel",
+    "crm_lead_crm_lead_lost_rel",
+    "crm_lead_lost",
+    "crm_lead_pls_update",
+    "crm_lead_pls_update_crm_lead_scoring_frequency_field_rel",
+    "crm_lead_scoring_frequency",
+    "crm_lead_scoring_frequency_field",
+    "crm_lead_website_visitor_rel",
+    "crm_lost_reason",
+    "crm_quotation_partner",
+    "crm_recurring_plan",
+    "crm_stage",
+    "crm_tag",
+    "crm_tag_rel",
+    "crm_team_member",
+    "decimal_precision",
+    "digest_digest",
+    "digest_digest_res_users_rel",
+    "digest_tip",
+    "digest_tip_res_users_rel",
+    "discuss_channel",
+    "discuss_channel_hr_department_rel",
+    "discuss_channel_member",
+    "discuss_channel_res_groups_rel",
+    "discuss_channel_rtc_session",
+    "discuss_gif_favorite",
+    "discuss_voice_metadata",
+    "email_template_attachment_rel",
+    "employee_category_rel",
+    "fetchmail_server",
+    "helpdesk_sla",
+    "helpdesk_sla_helpdesk_stage_rel",
+    "helpdesk_sla_helpdesk_tag_rel",
+    "helpdesk_sla_helpdesk_ticket_type_rel",
+    "helpdesk_sla_report_analysis",
+    "helpdesk_sla_res_partner_rel",
+    "helpdesk_sla_status",
+    "helpdesk_stage",
+    "helpdesk_stage_delete_wizard_helpdesk_team_rel",
+    "helpdesk_tag",
+    "helpdesk_team",
+    "helpdesk_team_res_users_rel",
+    "helpdesk_ticket",
+    "helpdesk_ticket_report_analysis",
+    "helpdesk_ticket_to_lead",
+    "helpdesk_ticket_type",
+    "hr_attendance_overtime",
+    "hr_contract_type",
+    "hr_department_hr_leave_mandatory_day_rel",
+    "hr_departure_reason",
+    "hr_employee_category",
+    "hr_employee_hr_leave_allocation_rel",
+    "hr_employee_hr_leave_rel",
+    "hr_employee_hr_skill_rel",
+    "hr_employee_public",
+    "hr_employee_skill_log",
+    "hr_holidays_cancel_leave",
+    "hr_job",
+    "hr_leave_accrual_level",
+    "hr_leave_accrual_plan",
+    "hr_leave_allocation",
+    "hr_leave_mandatory_day",
+    "hr_leave_report_calendar",
+    "hr_leave_type",
+    "hr_leave_type_res_users_rel",
+    "hr_resume_line",
+    "hr_resume_line_type",
+    "hr_skill_level",
+    "hr_skill_type",
+    "hr_work_location",
+    "iap_account",
+    "iap_account_info",
+    "iap_account_res_company_rel",
+    "ir_act_client",
+    "ir_act_report_xml",
+    "ir_act_server",
+    "ir_act_server_group_rel",
+    "ir_act_server_res_partner_rel",
+    "ir_act_server_webhook_field_rel",
+    "ir_act_url",
+    "ir_act_window",
+    "ir_act_window_group_rel",
+    "ir_act_window_view",
+    "ir_actions",
+    "ir_actions_todo",
+    "ir_asset",
+    "ir_attachment",
+    "ir_config_parameter",
+    "ir_cron",
+    "ir_cron_trigger",
+    "ir_default",
+    "ir_demo",
+    "ir_demo_failure",
+    "ir_exports",
+    "ir_exports_line",
+    "ir_filters",
+    "ir_logging",
+    "ir_mail_server",
+    "ir_model",
+    "ir_model_access",
+    "ir_model_constraint",
+    "ir_model_data",
+    "ir_model_fields",
+    "ir_model_fields_group_rel",
+    "ir_model_fields_selection",
+    "ir_model_inherit",
+    "ir_model_relation",
+    "ir_module_category",
+    "ir_module_module",
+    "ir_module_module_dependency",
+    "ir_module_module_exclusion",
+    "ir_profile",
+    "ir_property",
+    "ir_rule",
+    "ir_sequence",
+    "ir_sequence_date_range",
+    "ir_ui_menu",
+    "ir_ui_menu_group_rel",
+    "ir_ui_view",
+    "ir_ui_view_custom",
+    "ir_ui_view_group_rel",
+    "journal_account_control_rel",
+    "mail_activity",
+    "mail_activity_plan",
+    "mail_activity_plan_mail_activity_schedule_rel",
+    "mail_activity_plan_template",
+    "mail_activity_rel",
+    "mail_activity_schedule",
+    "mail_activity_todo_create",
+    "mail_activity_type",
+    "mail_activity_type_mail_template_rel",
+    "mail_alias",
+    "mail_alias_domain",
+    "mail_blacklist",
+    "mail_blacklist_remove",
+    "mail_compose_message",
+    "mail_compose_message_ir_attachments_rel",
+    "mail_compose_message_res_partner_rel",
+    "mail_followers",
+    "mail_followers_mail_message_subtype_rel",
+    "mail_gateway_allowed",
+    "mail_guest",
+    "mail_ice_server",
+    "mail_link_preview",
+    "mail_mail",
+    "mail_mail_res_partner_rel",
+    "mail_message",
+    "mail_message_reaction",
+    "mail_message_res_partner_rel",
+    "mail_message_res_partner_starred_rel",
+    "mail_message_schedule",
+    "mail_message_subtype",
+    "mail_message_translation",
+    "mail_notification",
+    "mail_notification_mail_resend_message_rel",
+    "mail_notification_web_push",
+    "mail_partner_device",
+    "mail_resend_message",
+    "mail_resend_partner",
+    "mail_shortcode",
+    "mail_template",
+    "mail_template_ir_actions_report_rel",
+    "mail_template_mail_template_reset_rel",
+    "mail_template_preview",
+    "mail_template_reset",
+    "mail_tracking_value",
+    "mail_wizard_invite",
+    "mail_wizard_invite_res_partner_rel",
+    "maintenance_equipment",
+    "maintenance_equipment_category",
+    "maintenance_request",
+    "maintenance_stage",
+    "maintenance_team",
+    "maintenance_team_users_rel",
+    "meeting_category_rel",
+    "merge_opportunity_rel",
+    "message_attachment_rel",
+    "microsoft_calendar_account_reset",
+    "microsoft_calendar_credentials",
+    "onboarding_onboarding",
+    "onboarding_onboarding_onboarding_onboarding_step_rel",
+    "onboarding_onboarding_step",
+    "onboarding_progress",
+    "onboarding_progress_onboarding_progress_step_rel",
+    "onboarding_progress_step",
+    "payment_capture_wizard_payment_transaction_rel",
+    "payment_country_rel",
+    "payment_currency_rel",
+    "payment_method",
+    "payment_method_payment_provider_rel",
+    "payment_method_res_country_rel",
+    "payment_method_res_currency_rel",
+    "payment_provider",
+    "payment_token",
+    "payment_transaction",
+    "phone_blacklist",
+    "phone_blacklist_remove",
+    "portal_share",
+    "portal_share_res_partner_rel",
+    "portal_wizard_res_partner_rel",
+    "portal_wizard_user",
+    "privacy_log",
+    "privacy_lookup_wizard_line",
+    "product_attr_exclusion_value_ids_rel",
+    "product_attribute",
+    "product_attribute_custom_value",
+    "product_attribute_product_template_rel",
+    "product_attribute_value",
+    "product_attribute_value_product_template_attribute_line_rel",
+    "product_category",
+    "product_document",
+    "product_label_layout",
+    "product_label_layout_product_product_rel",
+    "product_label_layout_product_template_rel",
+    "product_optional_rel",
+    "product_packaging",
+    "product_pricelist",
+    "product_pricelist_item",
+    "product_product",
+    "product_supplier_taxes_rel",
+    "product_supplierinfo",
+    "product_tag",
+    "product_tag_product_product_rel",
+    "product_tag_product_template_rel",
+    "product_taxes_rel",
+    "product_template",
+    "product_template_attribute_exclusion",
+    "product_template_attribute_line",
+    "product_template_attribute_value",
+    "product_template_attribute_value_sale_order_line_rel",
+    "product_variant_combination",
+    "project_collaborator",
+    "project_milestone",
+    "project_project_project_tags_rel",
+    "project_project_stage",
+    "project_share_wizard_res_partner_rel",
+    "project_tags",
+    "project_tags_project_task_rel",
+    "project_task_create_timesheet",
+    "project_task_recurrence",
+    "project_task_type",
+    "project_task_type_rel",
+    "project_update",
+    "rating_rating",
+    "rel_badge_auth_users",
+    "rel_modules_langexport",
+    "rel_server_actions",
+    "res_bank",
+    "res_company_users_rel",
+    "res_config",
+    "res_config_installer",
+    "res_config_settings",
+    "res_country",
+    "res_country_group",
+    "res_country_group_pricelist_rel",
+    "res_country_res_country_group_rel",
+    "res_country_state",
+    "res_currency",
+    "res_currency_rate",
+    "res_groups",
+    "res_groups_implied_rel",
+    "res_groups_report_rel",
+    "res_groups_spreadsheet_dashboard_rel",
+    "res_groups_users_rel",
+    "res_lang",
+    "res_lang_install_rel",
+    "res_partner",
+    "res_partner_autocomplete_sync",
+    "res_partner_bank",
+    "res_partner_category",
+    "res_partner_industry",
+    "res_partner_res_partner_category_rel",
+    "res_partner_title",
+    "res_users",
+    "res_users_apikeys",
+    "res_users_apikeys_description",
+    "res_users_deletion",
+    "res_users_identitycheck",
+    "res_users_log",
+    "res_users_settings",
+    "res_users_settings_volumes",
+    "res_users_studio_approval_rule_rel",
+    "resource_calendar",
+    "resource_calendar_leaves",
+    "resource_resource",
+    "rule_group_rel",
+    "sale_advance_payment_inv",
+    "sale_advance_payment_inv_sale_order_rel",
+    "sale_mass_cancel_orders",
+    "sale_order",
+    "sale_order_cancel",
+    "sale_order_discount",
+    "sale_order_line",
+    "sale_order_line_invoice_rel",
+    "sale_order_option",
+    "sale_order_tag_rel",
+    "sale_order_template",
+    "sale_order_template_line",
+    "sale_order_template_option",
+    "sale_order_transaction_rel",
+    "sms_composer",
+    "sms_resend",
+    "sms_resend_recipient",
+    "sms_sms",
+    "sms_template",
+    "sms_template_preview",
+    "sms_template_reset",
+    "sms_template_sms_template_reset_rel",
+    "sms_tracker",
+    "snailmail_letter",
+    "snailmail_letter_format_error",
+    "snailmail_letter_missing_required_fields",
+    "spreadsheet_dashboard",
+    "spreadsheet_dashboard_group",
+    "spreadsheet_dashboard_share",
+    "spreadsheet_revision",
+    "studio_approval_entry",
+    "studio_approval_request",
+    "studio_approval_rule",
+    "summary_emp_rel",
+    "task_dependencies_rel",
+    "team_favorite_user_rel",
+    "team_stage_auto_close_from_rel",
+    "team_stage_rel",
+    "theme_ir_asset",
+    "theme_ir_attachment",
+    "theme_ir_ui_view",
+    "theme_website_menu",
+    "theme_website_page",
+    "timer_timer",
+    "token_management",
+    "uom_category",
+    "uom_uom",
+    "utm_campaign",
+    "utm_medium",
+    "utm_source",
+    "utm_stage",
+    "utm_tag",
+    "utm_tag_rel",
+    "validate_account_move",
+    "voip_call",
+    "web_editor_converter_test",
+    "web_editor_converter_test_sub",
+    "web_tour_tour",
+    "website",
+    "website_configurator_feature",
+    "website_controller_page",
+    "website_lang_rel",
+    "website_menu",
+    "website_page",
+    "website_rewrite",
+    "website_robots",
+    "website_route",
+    "website_snippet_filter",
+    "website_track",
+    "website_visitor",
+    "wizard_ir_model_menu_create"
+  ],
+  "aux_lookups": {}
+}

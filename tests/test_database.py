@@ -445,3 +445,95 @@ def test_task_completion_auto_records_on_profile_and_allows_formal_review(
         reviewed_ct = next(ct for ct in reviewed_prof.completed_tasks if ct.task_code == "TMP-AUTO-DONE-1")
         assert reviewed_ct.quality_score == 94.0
         uow.rollback()
+
+
+def test_bulk_pg_metadata_matches_sqlalchemy_inspector(pg_engine: Engine) -> None:
+    from app.discovery import bulk_pg_foreign_key_graph, bulk_pg_metadata, bulk_pg_table_counts
+
+    inspector = inspect(pg_engine)
+    tables = {
+        t
+        for t in inspector.get_table_names()
+        if not t.startswith(("alembic_", "pg_", "sqlite_", "information_schema"))
+    }
+    with pg_engine.connect() as conn:
+        col_info, fk_info, pk_info = bulk_pg_metadata(conn, tables)
+        row_counts, col_counts = bulk_pg_table_counts(conn)
+        fk_graph = bulk_pg_foreign_key_graph(conn, tables)
+
+    for table in ("employees", "tasks", "task_assignments", "departments"):
+        assert table in tables
+        expected_cols = [c["name"] for c in inspector.get_columns(table)]
+        actual_cols = [c["name"] for c in col_info[table]]
+        assert actual_cols == expected_cols
+        assert col_counts[table] == len(expected_cols)
+
+        expected_pk = inspector.get_pk_constraint(table).get("constrained_columns", [])
+        assert pk_info.get(table, []) == expected_pk
+
+        expected_fk_refs = sorted(
+            {fk["referred_table"] for fk in inspector.get_foreign_keys(table) if fk.get("referred_table") in tables}
+        )
+        assert sorted(fk_graph[table]) == expected_fk_refs
+        actual_fk_refs = sorted({fk["referred_table"] for fk in fk_info.get(table, []) if fk["referred_table"] in tables})
+        assert actual_fk_refs == expected_fk_refs
+        assert table in row_counts
+
+
+def test_list_database_tables_uses_bulk_pg_path_for_raw_connection(
+    pg_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from pydantic import SecretStr
+
+    import app.routes_db as routes_db
+
+    saw_non_callable_connection_attr = False
+
+    class _RawConnectionUoW:
+        def __init__(self, conn):  # type: ignore[no-untyped-def]
+            self.connection = conn
+            self.engine = pg_engine
+
+    @contextmanager
+    def _uow_factory():  # type: ignore[no-untyped-def]
+        nonlocal saw_non_callable_connection_attr
+        with pg_engine.connect() as conn:
+            saw_non_callable_connection_attr = hasattr(conn, "connection") and not callable(
+                getattr(conn, "connection", None)
+            )
+            yield _RawConnectionUoW(conn)
+
+    real_inspect = routes_db.inspect
+
+    class _NoPerTableFallbackInspector:
+        def __init__(self, inner):  # type: ignore[no-untyped-def]
+            self._inner = inner
+
+        def get_foreign_keys(self, table_name: str, **kwargs):  # type: ignore[no-untyped-def]
+            pytest.fail(f"Unexpected per-table get_foreign_keys fallback for {table_name}")
+
+        def get_columns(self, table_name: str, **kwargs):  # type: ignore[no-untyped-def]
+            pytest.fail(f"Unexpected per-table get_columns fallback for {table_name}")
+
+        def __getattr__(self, name: str):  # type: ignore[no-untyped-def]
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(routes_db, "inspect", lambda bind: _NoPerTableFallbackInspector(real_inspect(bind)))
+
+    fake_container = SimpleNamespace(
+        uow_factory=_uow_factory,
+        settings=SimpleNamespace(database_url=SecretStr(pg_engine.url.render_as_string(hide_password=False))),
+        adapter_kind="adaptive",
+        schema_mapping=None,
+    )
+
+    result = routes_db.list_database_tables(fake_container)  # type: ignore[arg-type]
+
+    assert saw_non_callable_connection_attr is True
+    assert result["read_only"] is True
+    assert result["total_tables"] > 0
+    employees_entry = next(t for t in result["tables"] if t["table_name"] == "employees")
+    assert employees_entry["columns_count"] > 0
