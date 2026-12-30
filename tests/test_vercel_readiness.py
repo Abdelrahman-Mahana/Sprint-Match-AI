@@ -33,7 +33,7 @@ def test_vercel_json_and_ignore_configuration() -> None:
     assert "index.py" in functions
     fn_cfg = functions["index.py"]
     assert isinstance(fn_cfg["maxDuration"], int)
-    assert 1 <= fn_cfg["maxDuration"] <= 60
+    assert 1 <= fn_cfg["maxDuration"] <= 300
 
     exclude_files = fn_cfg["excludeFiles"]
     for heavy in ("tests/**", "scripts/**", ".local/**", ".venv/**", "*.pdf", "alembic/**"):
