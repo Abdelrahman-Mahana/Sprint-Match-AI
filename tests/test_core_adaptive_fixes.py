@@ -10,13 +10,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.adaptive import AdaptiveUnitOfWorkFactory
 from app.agent import AgentContext, RunWorkspace, eligibility_filter, save_recommendation
 from app.analyzer import TaskAnalyzer, generate_db_task_template
 from app.core import Settings
-from app.discovery import ReadOnlySourceError, SchemaDiscovery
+from app.discovery import (
+    _EXCLUDED_PG_SCHEMAS,
+    ReadOnlySourceError,
+    SchemaDiscovery,
+    is_excluded_pg_schema,
+)
 from app.domain import (
     AgentMode,
     AttendanceRecord,
@@ -903,5 +908,71 @@ def test_adaptive_attendance_summary_stats_today_presence_contract(tmp_path: Any
             assert nr["present_today"] is False
             assert nr["presence_status"] == "NO_RECORD"
             assert nr["last_attendance_date"] == "2026-12-20"
+    finally:
+        engine.dispose()
+
+
+# ===========================================================================
+# Fix 5: Supabase / restricted PG schema exclusion & resilient users bridge
+# ===========================================================================
+
+
+def test_excluded_pg_schemas_blocks_supabase_auth_and_prefers_public_res_users(
+    tmp_path: Any,
+) -> None:
+    # 1. Verify internal/managed cloud PG schemas are excluded
+    for schema in ("auth", "storage", "realtime", "vault", "extensions", "pgbouncer", "neon_auth"):
+        assert schema in _EXCLUDED_PG_SCHEMAS
+        assert is_excluded_pg_schema(schema) is True
+        assert is_excluded_pg_schema(f"{schema}.users") is True
+    assert is_excluded_pg_schema("public") is False
+    assert is_excluded_pg_schema("public.res_users") is False
+
+    # 2. Simulate catalog containing restricted auth.users + another schema's users + public res_users
+    engine, url = _create_odoo_like_db(tmp_path, "supabase_auth_filter.db")
+    try:
+        mapping = SchemaDiscovery(engine).discover(db_url_masked=url)
+        factory = AdaptiveUnitOfWorkFactory(engine, mapping)
+        with factory() as uow:
+            emp_repo = uow.employees
+            # Pre-seed catalog & column metadata as if PostgreSQL returned auth.users & extra.users
+            emp_repo._schema_meta_cache.catalog_tables = [
+                "auth.users",
+                "other_schema.users",
+                "res_users",
+                "hr_employee",
+            ]
+            emp_repo._schema_meta_cache.table_cols["auth.users"] = {"id": "id", "email": "email"}
+            emp_repo._schema_meta_cache.table_cols["other_schema.users"] = {
+                "id": "id",
+                "email": "email",
+            }
+            emp_repo._schema_meta_cache.table_cols["res_users"] = {"id": "id", "login": "login"}
+
+            queried_tables: list[str] = []
+            orig_run = __import__("app.adaptive", fromlist=["run"]).run
+
+            def _spy_run(conn: Any, sql: str, params: Any = None) -> list[dict[str, Any]]:
+                if '"auth"."users"' in sql:
+                    queried_tables.append("auth.users")
+                    raise AssertionError("auth.users must never be queried")
+                if '"other_schema"."users"' in sql:
+                    queried_tables.append("other_schema.users")
+                    # Simulate InsufficientPrivilege on another unprivileged schema
+                    raise OperationalError(sql, params or {}, Exception("permission denied for schema other_schema"))
+                if '"res_users"' in sql:
+                    queried_tables.append("res_users")
+                return orig_run(conn, sql, params)
+
+            with patch("app.adaptive.run", side_effect=_spy_run):
+                page = emp_repo.list_employees(COMPANY_ID, limit=20)
+
+            assert len(page.items) == 2
+            assert "auth.users" not in queried_tables
+            assert "auth.users" not in emp_repo._users_bridge_tables
+            assert "other_schema.users" not in emp_repo._users_bridge_tables
+            assert "res_users" in emp_repo._users_bridge_tables
+            # Same-schema res_users must be queried before other_schema.users
+            assert queried_tables.index("res_users") < queried_tables.index("other_schema.users")
     finally:
         engine.dispose()

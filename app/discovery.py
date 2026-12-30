@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -82,12 +83,47 @@ def dialect_of(engine: Engine) -> str:
     return engine.dialect.name
 
 
-_PG_EXCLUDED_SCHEMAS: tuple[str, ...] = (
-    "pg_catalog",
-    "information_schema",
-    "pg_toast",
-    "agent_checkpoints",
+_EXCLUDED_PG_SCHEMAS: frozenset[str] = frozenset(
+    {
+        "pg_catalog",
+        "information_schema",
+        "pg_toast",
+        "agent_checkpoints",
+        "auth",
+        "storage",
+        "realtime",
+        "vault",
+        "extensions",
+        "graphql",
+        "graphql_public",
+        "pgbouncer",
+        "supabase_migrations",
+        "supabase_functions",
+        "pgsodium",
+        "pgsodium_masks",
+        "net",
+        "cron",
+        "tiger",
+        "tiger_data",
+        "topology",
+        "neon_auth",
+    }
 )
+_PG_EXCLUDED_SCHEMAS: tuple[str, ...] = tuple(sorted(_EXCLUDED_PG_SCHEMAS))
+_EXCLUDED_PG_SCHEMAS_SQL: str = ", ".join(f"'{s}'" for s in _PG_EXCLUDED_SCHEMAS)
+
+
+def is_excluded_pg_schema(table_or_schema: str | None) -> bool:
+    """Return True when a schema name or 'schema.table' ref belongs to an excluded PG internal schema."""
+    if not table_or_schema:
+        return False
+    schema = table_or_schema.split(".", 1)[0] if "." in table_or_schema else table_or_schema
+    low = schema.lower()
+    return (
+        low in _EXCLUDED_PG_SCHEMAS
+        or low.startswith("pg_temp_")
+        or low.startswith("pg_toast_temp_")
+    )
 
 
 def bulk_pg_metadata(
@@ -99,15 +135,22 @@ def bulk_pg_metadata(
     """Fetch columns, foreign keys, and primary keys for PostgreSQL tables in 3 bulk queries.
 
     By default (``include_all_schemas=False``), scans base/partitioned tables in ``current_schema()``
-    with unqualified table names. When ``include_all_schemas=True``, scans all non-system user schemas
-    and views/materialized views, keeping ``current_schema()`` names unqualified and qualifying
-    other schemas as ``schema.table``.
+    with unqualified table names. When ``include_all_schemas=True``, scans all accessible non-system
+    user schemas and views/materialized views, keeping ``current_schema()`` names unqualified and
+    qualifying other schemas as ``schema.table``.
     """
     if include_all_schemas:
         schema_filter = (
-            "n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints') "
+            f"n.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL}) "
             "AND n.nspname NOT LIKE 'pg_temp_%' "
-            "AND n.nspname NOT LIKE 'pg_toast_temp_%'"
+            "AND n.nspname NOT LIKE 'pg_toast_temp_%' "
+            "AND has_schema_privilege(n.oid, 'USAGE')"
+        )
+        ref_schema_filter = (
+            f"n_ref.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL}) "
+            "AND n_ref.nspname NOT LIKE 'pg_temp_%' "
+            "AND n_ref.nspname NOT LIKE 'pg_toast_temp_%' "
+            "AND has_schema_privilege(n_ref.oid, 'USAGE')"
         )
         relkind_filter = "c.relkind IN ('r', 'p', 'v', 'm')"
         tname_expr = (
@@ -123,7 +166,11 @@ def bulk_pg_metadata(
             "ELSE n_ref.nspname || '.' || ref.relname END"
         )
     else:
-        schema_filter = "n.nspname = current_schema()"
+        schema_filter = "n.nspname = current_schema() AND has_schema_privilege(n.oid, 'USAGE')"
+        ref_schema_filter = (
+            f"n_ref.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL}) "
+            "AND has_schema_privilege(n_ref.oid, 'USAGE')"
+        )
         relkind_filter = "c.relkind IN ('r', 'p')"
         tname_expr = "c.relname"
         src_tname_expr = "src.relname"
@@ -143,6 +190,7 @@ def bulk_pg_metadata(
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE {schema_filter}
               AND {relkind_filter}
+              AND has_table_privilege(c.oid, 'SELECT')
               AND a.attnum > 0
               AND NOT a.attisdropped
             ORDER BY n.nspname, c.relname, a.attnum
@@ -184,6 +232,9 @@ def bulk_pg_metadata(
                 ON a_ref.attrelid = con.confrelid AND a_ref.attnum = k.ref_attnum
             WHERE con.contype = 'f'
               AND {schema_filter}
+              AND {ref_schema_filter}
+              AND has_table_privilege(src.oid, 'SELECT')
+              AND has_table_privilege(ref.oid, 'SELECT')
             ORDER BY n.nspname, src.relname, con.conname, k.ord
             """
         )
@@ -222,6 +273,7 @@ def bulk_pg_metadata(
             JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
             WHERE con.contype = 'p'
               AND {schema_filter}
+              AND has_table_privilege(c.oid, 'SELECT')
             ORDER BY n.nspname, c.relname, k.ord
             """
         )
@@ -1914,7 +1966,7 @@ class SchemaDiscovery:
                 with self.engine.connect() as conn:
                     rows = conn.execute(
                         text(
-                            """
+                            f"""
                             SELECT
                                 n.nspname AS schema_name,
                                 CASE WHEN n.nspname = current_schema() THEN c.relname
@@ -1922,10 +1974,12 @@ class SchemaDiscovery:
                                 c.relkind AS relkind
                             FROM pg_class c
                             JOIN pg_namespace n ON n.oid = c.relnamespace
-                            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                            WHERE n.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL})
                               AND n.nspname NOT LIKE 'pg_temp_%'
                               AND n.nspname NOT LIKE 'pg_toast_temp_%'
+                              AND has_schema_privilege(n.oid, 'USAGE')
                               AND c.relkind IN ('r', 'p', 'v', 'm')
+                              AND has_table_privilege(c.oid, 'SELECT')
                             ORDER BY (n.nspname <> current_schema()), n.nspname, c.relname
                             """
                         )
@@ -1961,7 +2015,7 @@ class SchemaDiscovery:
         filtered: list[str] = []
         for t in tables:
             sch, base = split_table_ref(t)
-            if sch in _PG_EXCLUDED_SCHEMAS:
+            if is_excluded_pg_schema(sch):
                 continue
             if base.startswith(("alembic_", "pg_", "sqlite_", "information_schema")) or base == "spatial_ref_sys":
                 continue
@@ -2021,6 +2075,8 @@ class SchemaDiscovery:
                         quoted_tbl = quote_table(table, dialect=self._dialect)
                         rows = conn.execute(text(f"SELECT * FROM {quoted_tbl} LIMIT 5")).mappings().all()
                     except Exception:
+                        with contextlib.suppress(Exception):
+                            conn.rollback()
                         profiles[table] = tags_by_col
                         continue
                     for row in rows:

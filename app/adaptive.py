@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import logging
@@ -24,6 +25,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core import NotFoundError, Settings
 from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
 from app.discovery import (
+    _EXCLUDED_PG_SCHEMAS,
+    _EXCLUDED_PG_SCHEMAS_SQL,
     DISCOVERY_VERSION,
     MappingError,
     ReadOnlySourceError,
@@ -32,6 +35,7 @@ from app.discovery import (
     TableMapping,
     _strip_prefix,
     dialect_of,
+    is_excluded_pg_schema,
     load_mapping,
     quote,
     quote_table,
@@ -1423,6 +1427,24 @@ class AdaptiveRepository:
     def _qt(self, table_ref: str) -> str:
         return quote_table(table_ref, dialect=self._dialect)
 
+    def _safe_rollback(self) -> None:
+        with contextlib.suppress(Exception):
+            self._c.rollback()
+
+    def _run_optional(
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        context: str = "auxiliary query",
+    ) -> list[dict[str, Any]]:
+        try:
+            return run(self._c, sql, params)
+        except SQLAlchemyError as exc:
+            logger.warning("Skipping %s after SQL error: %s", context, exc)
+            self._safe_rollback()
+            return []
+
     # mapping helpers
     def _tm(self, concept: str) -> TableMapping:
         return getattr(self._m, concept)
@@ -1486,16 +1508,18 @@ class AdaptiveRepository:
         if self._dialect == "postgresql":
             rows = run(
                 self._c,
-                """
+                f"""
                 SELECT
                     CASE WHEN n.nspname = current_schema() THEN c.relname
                          ELSE n.nspname || '.' || c.relname END AS table_name
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                WHERE n.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL})
                   AND n.nspname NOT LIKE 'pg_temp_%'
                   AND n.nspname NOT LIKE 'pg_toast_temp_%'
+                  AND has_schema_privilege(n.oid, 'USAGE')
                   AND c.relkind IN ('r', 'p', 'v', 'm')
+                  AND has_table_privilege(c.oid, 'SELECT')
                 ORDER BY (n.nspname <> current_schema()), n.nspname, c.relname
                 """,
             )
@@ -1512,7 +1536,8 @@ class AdaptiveRepository:
         out = [
             t
             for t in found
-            if not split_table_ref(t)[1].startswith(("alembic_", "pg_", "sqlite_", "information_schema"))
+            if not is_excluded_pg_schema(split_table_ref(t)[0])
+            and not split_table_ref(t)[1].startswith(("alembic_", "pg_", "sqlite_", "information_schema"))
             and split_table_ref(t)[1] != "spatial_ref_sys"
         ]
         with cache._lock:
@@ -1617,6 +1642,11 @@ class AdaptiveRepository:
                 WHERE con.contype = 'f'
                   AND {sch_clause}
                   AND src.relname = :tbl
+                  AND n_ref.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL})
+                  AND n_ref.nspname NOT LIKE 'pg_temp_%'
+                  AND n_ref.nspname NOT LIKE 'pg_toast_temp_%'
+                  AND has_schema_privilege(n_ref.oid, 'USAGE')
+                  AND has_table_privilege(ref.oid, 'SELECT')
                 ORDER BY con.conname, k.ord
                 """,
                 params,
@@ -1682,7 +1712,11 @@ class AdaptiveRepository:
                 WHERE con.contype = 'f'
                   AND {sch_clause}
                   AND ref.relname = :tbl
-                  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                  AND n.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL})
+                  AND n.nspname NOT LIKE 'pg_temp_%'
+                  AND n.nspname NOT LIKE 'pg_toast_temp_%'
+                  AND has_schema_privilege(n.oid, 'USAGE')
+                  AND has_table_privilege(src.oid, 'SELECT')
                 ORDER BY src.relname, con.conname, k.ord
                 """,
                 params,
@@ -2247,9 +2281,14 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
         """Discover generic users/accounts bridge tables and map user_id -> employee UUID via FK or email."""
         candidate_tables: list[str] = []
         seen: set[str] = {emp_table}
+        emp_schema, _ = split_table_ref(emp_table)
+
+        def _is_excluded_table(tbl: str) -> bool:
+            sch, _ = split_table_ref(tbl)
+            return bool(sch and (sch.lower() in _EXCLUDED_PG_SCHEMAS or is_excluded_pg_schema(sch)))
 
         def _add_cand(tbl: str | None) -> None:
-            if tbl and tbl not in seen:
+            if tbl and tbl not in seen and not _is_excluded_table(tbl):
                 seen.add(tbl)
                 candidate_tables.append(tbl)
 
@@ -2275,7 +2314,7 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 if fk is not None and fk[0] != emp_table:
                     _add_cand(fk[0])
 
-        # 3. Unmapped catalog tables matching users/accounts naming
+        # 3. Unmapped catalog tables matching users/accounts naming (prefer same schema as employees)
         mapped_tables = {
             getattr(self._m, c).actual_table
             for c in (
@@ -2294,11 +2333,17 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
             )
             if getattr(self._m, c).actual_table
         }
+        catalog_matches: list[str] = []
         for t in self._catalog_tables():
-            if t in seen or t in mapped_tables:
+            if t in seen or t in mapped_tables or _is_excluded_table(t):
                 continue
             if _USERS_BRIDGE_TABLE_RE.match(_strip_prefix(t).lower()):
-                _add_cand(t)
+                catalog_matches.append(t)
+        catalog_matches.sort(
+            key=lambda t: (0 if split_table_ref(t)[0] == emp_schema else 1, t)
+        )
+        for t in catalog_matches:
+            _add_cand(t)
 
         if not candidate_tables:
             return
@@ -2319,10 +2364,6 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
             if not (emp_fk_c or email_c or login_c or contact_c):
                 continue
 
-            self._users_bridge_tables.add(u_tbl)
-            if contact_c and self._user_contact_fk_target is None:
-                self._user_contact_fk_target = self._fk_target_for_column(u_tbl, contact_c)
-
             sql = (
                 f"SELECT {self._q(id_c)} AS uid, "
                 f"{_or_null(self._q(emp_fk_c) if emp_fk_c else None)} AS emp_fk, "
@@ -2331,7 +2372,18 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 f"{_or_null(self._q(contact_c) if contact_c else None)} AS contact_ref "
                 f"FROM {self._qt(u_tbl)} LIMIT {MAX_ROWS}"
             )
-            for ur in run(self._c, sql):
+            try:
+                bridge_rows = run(self._c, sql)
+            except SQLAlchemyError as exc:
+                logger.warning("Skipping inaccessible users bridge table %s: %s", u_tbl, exc)
+                self._safe_rollback()
+                continue
+
+            self._users_bridge_tables.add(u_tbl)
+            if contact_c and self._user_contact_fk_target is None:
+                self._user_contact_fk_target = self._fk_target_for_column(u_tbl, contact_c)
+
+            for ur in bridge_rows:
                 raw_uid = ur.get("uid")
                 if raw_uid is None:
                     continue
@@ -2396,10 +2448,10 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 return {}
             pk_actual = cols[target_pk.lower()]
             lookup: dict[str, str] = {}
-            for jr in run(
-                self._c,
+            for jr in self._run_optional(
                 f"SELECT {self._q(pk_actual)} AS jid, {self._q(title_col)} AS jname "
                 f"FROM {self._qt(target_table)} LIMIT {MAX_ROWS}",
+                context=f"job lookup table {target_table}",
             ):
                 jid = jr.get("jid")
                 jname = as_text(jr.get("jname"), 120)
@@ -2502,12 +2554,12 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                     order_sql = f" ORDER BY {', '.join(order_parts)}" if order_parts else ""
 
                     contract_titles: dict[str, str] = {}
-                    for cr in run(
-                        self._c,
+                    for cr in self._run_optional(
                         f"SELECT {self._q(emp_c_name)} AS emp_rid, "
                         f"{_or_null(self._q(ct_job_fk) if ct_job_fk else None)} AS job_rid, "
                         f"{_or_null(self._q(ct_title_direct) if ct_title_direct else None)} AS direct_title "
                         f"FROM {self._qt(ct_tbl)}{order_sql} LIMIT {MAX_ROWS}",
+                        context=f"contract lookup table {ct_tbl}",
                     ):
                         e_key = str(cr.get("emp_rid")).strip() if cr.get("emp_rid") is not None else ""
                         if not e_key or e_key in contract_titles:
@@ -2564,10 +2616,10 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 continue
             pk_actual = p_cols[target_pk.lower()]
             contact_fn: dict[str, str] = {}
-            for pr in run(
-                self._c,
+            for pr in self._run_optional(
                 f"SELECT {self._q(pk_actual)} AS pid, {self._q(fn_col)} AS fn "
                 f"FROM {self._qt(target_tbl)} WHERE {self._q(fn_col)} IS NOT NULL LIMIT {MAX_ROWS}",
+                context=f"contact lookup table {target_tbl}",
             ):
                 fn = as_text(pr.get("fn"), 120)
                 if pr.get("pid") is not None and fn:
@@ -2656,10 +2708,10 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
                 continue
             pk_actual = ref_cols[ref_pk.lower()]
             tz_map: dict[str, str] = {}
-            for tr in run(
-                self._c,
+            for tr in self._run_optional(
                 f"SELECT {self._q(pk_actual)} AS rid, {self._q(tz_col)} AS tz "
                 f"FROM {self._qt(ref_tbl)} WHERE {self._q(tz_col)} IS NOT NULL LIMIT {MAX_ROWS}",
+                context=f"timezone lookup table {ref_tbl}",
             ):
                 tz_val = as_text(tr.get("tz"), 60)
                 if tr.get("rid") is not None and tz_val:
@@ -2685,10 +2737,10 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
             d_name = dept.col("name")
             d_mgr = dept.col("manager_id") or dept_cols.get("manager_id")
             if d_id and d_name and d_mgr:
-                for dr in run(
-                    self._c,
+                for dr in self._run_optional(
                     f"SELECT {self._q(d_id)} AS did, {self._q(d_name)} AS dname, {self._q(d_mgr)} AS mgr "
                     f"FROM {self._qt(dept_tbl)} WHERE {self._q(d_mgr)} IS NOT NULL LIMIT {MAX_ROWS}",
+                    context=f"department manager lookup {dept_tbl}",
                 ):
                     emp_uid = self.resolve_employee_ref(dr.get("mgr"), col_name=d_mgr, table_name=dept_tbl)
                     dname_txt = as_text(dr.get("dname"), 120)
@@ -2703,11 +2755,11 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
             p_mgr = proj.col("manager_id") or proj_cols.get("manager_id") or proj_cols.get("user_id")
             if p_mgr:
                 counts: dict[UUID, int] = defaultdict(int)
-                for pr in run(
-                    self._c,
+                for pr in self._run_optional(
                     f"SELECT {self._q(p_mgr)} AS mgr, COUNT(*) AS cnt "
                     f"FROM {self._qt(proj_tbl)} WHERE {self._q(p_mgr)} IS NOT NULL "
                     f"GROUP BY {self._q(p_mgr)} LIMIT {MAX_ROWS}",
+                    context=f"project manager lookup {proj_tbl}",
                 ):
                     emp_uid = self.resolve_employee_ref(pr.get("mgr"), col_name=p_mgr, table_name=proj_tbl)
                     if emp_uid is not None:
@@ -7125,16 +7177,18 @@ def _live_table_names(engine: Engine, mapped_tables: list[str] | None = None) ->
         with engine.connect() as conn:
             rows = conn.execute(
                 text(
-                    """
+                    f"""
                     SELECT
                         CASE WHEN n.nspname = current_schema() THEN c.relname
                              ELSE n.nspname || '.' || c.relname END AS table_name
                     FROM pg_class c
                     JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'agent_checkpoints')
+                    WHERE n.nspname NOT IN ({_EXCLUDED_PG_SCHEMAS_SQL})
                       AND n.nspname NOT LIKE 'pg_temp_%'
                       AND n.nspname NOT LIKE 'pg_toast_temp_%'
+                      AND has_schema_privilege(n.oid, 'USAGE')
                       AND c.relkind IN ('r', 'p', 'v', 'm')
+                      AND has_table_privilege(c.oid, 'SELECT')
                     """
                 )
             ).scalars()

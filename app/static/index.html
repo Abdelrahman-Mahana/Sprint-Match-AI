@@ -71,7 +71,7 @@
   </script>
 
   <!-- Custom Enterprise Design System -->
-  <link rel="stylesheet" href="/static/styles.css?v=7">
+  <link rel="stylesheet" href="/static/styles.css?v=8">
 </head>
 
 <body
@@ -1011,9 +1011,9 @@
       <!-- Unified Filter & Action Toolbar -->
       <div class="panel rounded-xl overflow-hidden divide-y divide-line">
         <!-- Top Row: Search, Dropdowns, Actions -->
-        <div class="p-3.5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 min-w-0">
-            <div class="ui-field rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs flex-1 lg:max-w-sm min-w-0">
+        <div class="p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <div class="ui-field rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs flex-1 min-w-[220px]">
               <i class="fa-solid fa-magnifying-glass text-ink-muted shrink-0"></i>
               <input type="text" id="wfSearchInput" oninput="filterWorkforceAttendance()"
                 placeholder="Search name, code, title, skills..."
@@ -1024,19 +1024,19 @@
               </button>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 lg:flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <select id="wfDeptFilter" onchange="filterWorkforceAttendance()"
-                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full lg:w-auto">
+                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full sm:w-auto">
                 <option value="ALL">All Departments</option>
               </select>
 
               <select id="wfTeamFilter" onchange="onWfTeamDropdownChange()"
-                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full lg:w-auto">
+                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full sm:w-auto">
                 <option value="ALL">All Teams</option>
               </select>
 
               <select id="wfSortFilter" onchange="filterWorkforceAttendance()"
-                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full lg:w-auto">
+                class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer w-full sm:w-auto">
                 <option value="code">Sort: Employee Code</option>
                 <option value="name">Sort: Name (A–Z)</option>
                 <option value="days_desc">Sort: Highest Attendance</option>
@@ -1046,7 +1046,7 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap justify-between sm:justify-end">
+          <div class="flex items-center gap-2 flex-wrap justify-between sm:justify-end shrink-0">
             <!-- Segmented View Toggle -->
             <div class="bg-subtle p-0.5 rounded-lg flex items-center text-xs border border-line">
               <button type="button" onclick="setWorkforceViewMode('cards')" id="wfViewCardsBtn"
@@ -1193,10 +1193,10 @@
         </div>
 
         <!-- Inspector Split Workbench -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div class="flex flex-col lg:flex-row gap-4 items-start">
 
           <!-- Left Column: Tables Catalog -->
-          <div class="lg:col-span-4 xl:col-span-3">
+          <div class="w-full lg:w-80 shrink-0">
             <div class="panel rounded-xl overflow-hidden divide-y divide-line">
 
               <div class="p-3.5 space-y-2.5">
@@ -1234,23 +1234,23 @@
           </div>
 
           <!-- Right Column: Table Inspector & Data Browser -->
-          <div class="lg:col-span-8 xl:col-span-9 min-w-0">
+          <div class="flex-1 min-w-0 w-full">
             <div class="panel rounded-xl overflow-hidden divide-y divide-line">
 
               <!-- Table Header & Controls -->
-              <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
+              <div class="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
                   <span
                     class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink flex items-center justify-center text-xs font-bold font-mono shrink-0">
                     <i class="fa-solid fa-table"></i>
                   </span>
-                  <div class="min-w-0">
+                  <div class="min-w-0 flex-1">
                     <h4 class="text-sm font-bold text-ink flex items-center gap-2 flex-wrap">
                       <span id="activeTableTitle" class="truncate">employees</span>
                       <span id="activeTableCategoryBadge"
-                        class="text-[10px] px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line font-normal">Schema Table</span>
+                        class="text-[10px] px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line font-normal whitespace-nowrap shrink-0">Schema Table</span>
                     </h4>
-                    <p class="text-xs text-ink-muted font-mono truncate" id="activeTableStatsSubtitle">Loading...</p>
+                    <div class="text-xs text-ink-muted font-mono flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5" id="activeTableStatsSubtitle">Loading...</div>
                   </div>
                 </div>
 
@@ -1369,11 +1369,11 @@
                       <span>SQL Query &amp; Inspection Console</span>
                     </span>
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <button type="button" onclick="insertSqlTemplate('SELECT * FROM employees LIMIT 20;')"
+                      <button type="button" onclick="insertDiscoveredSqlTemplate('employees')"
                         class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Select Employees</button>
                       <button type="button" onclick="insertSqlTemplate('UPDATE employees SET employment_status = \'ACTIVE\' WHERE employee_code = \'EMP-002\';')"
                         class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Update Status</button>
-                      <button type="button" onclick="insertSqlTemplate('SELECT * FROM tasks WHERE status != \'DONE\' LIMIT 20;')"
+                      <button type="button" onclick="insertDiscoveredSqlTemplate('tasks')"
                         class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Select Tasks</button>
                     </div>
                   </div>
@@ -1409,15 +1409,15 @@
     <div id="viewGitContainer" class="hidden space-y-4">
 
       <!-- A. Repository Strip & Executive Action Toolbar -->
-      <div class="panel rounded-xl p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div class="flex items-center gap-2 flex-wrap min-w-0 flex-1">
-          <div id="gitRepoChipsList" class="flex items-center gap-2 flex-wrap min-w-0">
+      <div class="panel rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap min-w-0 flex-1 basis-[280px]">
+          <div id="gitRepoChipsList" class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
             <span class="text-xs text-ink-muted font-mono">Loading connected repositories...</span>
           </div>
-          <span id="gitLastSyncedMeta" class="text-[11px] font-mono text-ink-muted tabular-nums ml-0.5"></span>
+          <span id="gitLastSyncedMeta" class="text-[11px] font-mono text-ink-muted tabular-nums ml-0.5 whitespace-nowrap"></span>
         </div>
 
-        <div class="flex items-center gap-2 flex-wrap justify-between sm:justify-end shrink-0">
+        <div class="flex items-center gap-2 flex-wrap justify-between sm:justify-end min-w-0 shrink-0 max-w-full">
           <!-- Provider Segmented Pill -->
           <div class="bg-subtle p-0.5 rounded-lg flex items-center text-xs border border-line" role="group" aria-label="Filter by Git provider">
             <button type="button" id="gitProvBtnAll" onclick="setGitProviderFilter('')"
@@ -1603,18 +1603,18 @@
       <!-- SUB-TAB 1: DELIVERY TRACKER & LIVE ACTIVITY STREAM -->
       <div id="gitTabTrackerPanel" class="space-y-4">
         <!-- Status Chips + Developer Filter Bar -->
-        <div class="panel rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div id="gitStatusFilterChips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div class="panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div id="gitStatusFilterChips" class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
             <!-- Populated dynamically with live counts -->
           </div>
 
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
             <select id="gitEmployeeFilter" onchange="onGitEmployeeFilterChange()"
-              class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer sm:min-w-[200px]">
+              class="ui-field px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer sm:min-w-[180px]">
               <option value="">All Developers</option>
             </select>
 
-            <div class="ui-field rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs sm:w-56">
+            <div class="ui-field rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs w-full sm:w-52">
               <i class="fa-solid fa-magnifying-glass text-ink-muted text-[11px] shrink-0"></i>
               <input type="text" id="gitSearchInput" oninput="onGitInlineSearchInput()"
                 placeholder="Filter task, PR/MR, branch..."
@@ -1648,17 +1648,17 @@
                 </div>
 
                 <!-- Feed Filter Pills -->
-                <div id="gitFeedFilterPills" class="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px]">
+                <div id="gitFeedFilterPills" class="flex flex-wrap items-center gap-1 text-[11px]">
                   <button type="button" data-feed-filter="ALL" onclick="setGitFeedFilter('ALL')"
-                    class="git-feed-pill px-2.5 py-1 rounded-md bg-cta text-cta-ink font-semibold transition-colors cursor-pointer shrink-0">All</button>
+                    class="git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-cta text-cta-ink font-semibold transition-colors cursor-pointer shrink-0">All</button>
                   <button type="button" data-feed-filter="MERGES" onclick="setGitFeedFilter('MERGES')"
-                    class="git-feed-pill px-2.5 py-1 rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Merges</button>
+                    class="git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Merges</button>
                   <button type="button" data-feed-filter="COMMENTS" onclick="setGitFeedFilter('COMMENTS')"
-                    class="git-feed-pill px-2.5 py-1 rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Comments</button>
+                    class="git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Comments</button>
                   <button type="button" data-feed-filter="COMMITS" onclick="setGitFeedFilter('COMMITS')"
-                    class="git-feed-pill px-2.5 py-1 rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Commits</button>
+                    class="git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Commits</button>
                   <button type="button" data-feed-filter="AGENT" onclick="setGitFeedFilter('AGENT')"
-                    class="git-feed-pill px-2.5 py-1 rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Agent</button>
+                    class="git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0">Agent</button>
                 </div>
               </div>
 
@@ -4331,7 +4331,14 @@
         }
       }
 
+      let thinkingStepTransitionTimer = null;
+      let thinkingStreamHasError = false;
+
       function renderThinkingStep(stepIdx, animateTransition = true, customActiveDesc = null) {
+        if (thinkingStepTransitionTimer) {
+          clearTimeout(thinkingStepTransitionTimer);
+          thinkingStepTransitionTimer = null;
+        }
         thinkingCurrentStepIndex = Math.max(0, Math.min(4, stepIdx));
         const steps = thinkingIsArabic ? THINKING_STEPS_CONFIG.ar : THINKING_STEPS_CONFIG.en;
         const currentConfig = steps[thinkingCurrentStepIndex];
@@ -4385,7 +4392,10 @@
         if (animateTransition && cardTitle && cardDesc) {
           cardTitle.style.opacity = '0';
           cardDesc.style.opacity = '0';
-          setTimeout(applyContent, 90);
+          thinkingStepTransitionTimer = setTimeout(() => {
+            thinkingStepTransitionTimer = null;
+            applyContent();
+          }, 90);
         } else {
           applyContent();
         }
@@ -4393,6 +4403,21 @@
 
       function handleThinkingSseEvent(ev) {
         if (!ev || !ev.event) return;
+        if (ev.event === 'error' || String(ev.status || '').toLowerCase() === 'error') {
+          thinkingStreamHasError = true;
+          if (ev.event === 'node' && ev.node) {
+            liveSseNodes.push({ node: ev.node, duration_ms: ev.duration_ms, status: 'error' });
+            appendLiveTraceNodeBadge(ev.node, ev.duration_ms);
+          }
+          if (ev.event === 'error') {
+            finishAgentThinkingAnimation({
+              status: 'FAILED',
+              explanation: ev.message || ev.error || 'Recommendation stream encountered an error.',
+              trace: liveSseNodes
+            });
+          }
+          return;
+        }
         if (ev.event === 'started') {
           const adapterBadge = document.getElementById('thinkingAdapterBadge');
           if (adapterBadge) {
@@ -4533,6 +4558,11 @@
         const funnelBadge = document.getElementById('thinkingFunnelBadge');
 
         liveSseNodes = [];
+        thinkingStreamHasError = false;
+        if (thinkingStepTransitionTimer) {
+          clearTimeout(thinkingStepTransitionTimer);
+          thinkingStepTransitionTimer = null;
+        }
         if (awaitingEl) awaitingEl.classList.add('hidden');
         if (resultsEl) resultsEl.classList.add('hidden');
         if (adapterBadge) adapterBadge.classList.add('hidden');
@@ -4588,7 +4618,10 @@
           const timeEl = document.getElementById(`thoughtTime${i}`);
           if (timeEl) timeEl.innerText = '...';
           const checkEl = document.getElementById(`thoughtCheck${i}`);
-          if (checkEl) checkEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+          if (checkEl) {
+            checkEl.className = 'w-4 h-4 rounded-full bg-success-soft text-success-ink flex items-center justify-center text-[10px] shrink-0 border border-success/25';
+            checkEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+          }
         }
 
         const cfgList = thinkingIsArabic ? THINKING_STEPS_CONFIG.ar : THINKING_STEPS_CONFIG.en;
@@ -4622,6 +4655,10 @@
           clearInterval(thinkingInterval);
           thinkingInterval = null;
         }
+        if (thinkingStepTransitionTimer) {
+          clearTimeout(thinkingStepTransitionTimer);
+          thinkingStepTransitionTimer = null;
+        }
 
         try {
           const headerLabel = document.getElementById('thinkingHeaderLabel');
@@ -4632,47 +4669,61 @@
           const stepBadge = document.getElementById('thinkingActiveStepBadge');
           const funnelBadge = document.getElementById('thinkingFunnelBadge');
 
+          const safeRes = res || {};
+          const rawStatus = String(safeRes.status || '').toUpperCase();
+          const hasTraceError = Array.isArray(safeRes.trace) && safeRes.trace.some(t => String(t?.status || '').toLowerCase() === 'error');
+          const isFailed = rawStatus === 'FAILED' || (!safeRes.primary_candidate && (thinkingStreamHasError || hasTraceError));
+
           const durationSec = thinkingElapsedSeconds > 0.1
             ? thinkingElapsedSeconds.toFixed(1)
-            : (res.execution_time_ms ? (res.execution_time_ms / 1000).toFixed(2) : '0.4');
+            : (safeRes.execution_time_ms ? (safeRes.execution_time_ms / 1000).toFixed(2) : '0.4');
 
           if (progBar) progBar.style.width = '100%';
           const progContainer = document.getElementById('thinkingProgressBarContainer');
           if (progContainer) progContainer.classList.add('hidden');
 
           if (headerLabel) {
-            headerLabel.innerText = thinkingIsArabic
-              ? `فكر لمدة ${durationSec} ثانية`
-              : `Thought for ${durationSec}s`;
+            headerLabel.innerText = isFailed
+              ? (thinkingIsArabic ? `فشل التحليل بعد ${durationSec} ثانية` : `Failed after ${durationSec}s`)
+              : (thinkingIsArabic ? `فكر لمدة ${durationSec} ثانية` : `Thought for ${durationSec}s`);
           }
           if (secondsBadge) {
             secondsBadge.innerText = '';
             secondsBadge.classList.add('hidden');
           }
           if (stepBadge) {
-            stepBadge.innerText = thinkingIsArabic ? 'مكتمل' : 'Complete';
-            stepBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25';
+            if (isFailed) {
+              stepBadge.innerText = thinkingIsArabic ? 'فشل' : 'Failed';
+              stepBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-md bg-danger-soft text-danger-ink border border-danger/25';
+            } else {
+              stepBadge.innerText = thinkingIsArabic ? 'مكتمل' : 'Complete';
+              stepBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25';
+            }
           }
           if (iconInner) {
-            iconInner.className = 'fa-solid fa-circle-check text-success';
+            iconInner.className = isFailed
+              ? 'fa-solid fa-circle-xmark text-danger'
+              : 'fa-solid fa-circle-check text-success';
             iconInner.style.animationDuration = '';
           }
           if (statusIcon) {
-            statusIcon.className = 'w-7 h-7 rounded-lg bg-success-soft text-success-ink flex items-center justify-center text-xs shrink-0';
+            statusIcon.className = isFailed
+              ? 'w-7 h-7 rounded-lg bg-danger-soft text-danger-ink flex items-center justify-center text-xs shrink-0'
+              : 'w-7 h-7 rounded-lg bg-success-soft text-success-ink flex items-center justify-center text-xs shrink-0';
           }
 
-          const dq = res.data_quality;
+          const dq = safeRes.data_quality;
           if (funnelBadge && dq) {
             funnelBadge.innerText = `${dq.candidates_evaluated} Staff → ${dq.eligible_candidates} Eligible`;
             funnelBadge.classList.remove('hidden');
           }
 
-          const cand = res.primary_candidate;
+          const cand = safeRes.primary_candidate;
           const candName = cand ? (cand.name || cand.employee_name || 'Candidate') : '';
           const candScore = cand
             ? Number(((cand.suitability_score !== undefined ? cand.suitability_score : cand.overall_score) || 0) * (cand.suitability_score <= 1 ? 100 : 1)).toFixed(1)
             : '0.0';
-          const altCount = (res.alternatives || []).length;
+          const altCount = (safeRes.alternatives || []).length;
 
           const cardTitle = document.getElementById('activeStepTitle');
           const cardDesc = document.getElementById('activeStepDescription');
@@ -4680,7 +4731,19 @@
           const statusPill = document.getElementById('activeStepStatusPill');
           const cardIconBox = document.getElementById('activeStepIconBox');
 
-          if (cand) {
+          if (cardTitle) cardTitle.style.opacity = '1';
+          if (cardDesc) cardDesc.style.opacity = '1';
+
+          if (isFailed) {
+            if (cardTitle) cardTitle.innerText = thinkingIsArabic ? 'تعذر إكمال التحليل والترشيح الذكي' : 'Recommendation Pipeline Failed';
+            if (cardDesc) cardDesc.innerText = safeRes.explanation || safeRes.error || safeRes.message || (thinkingIsArabic ? 'حدث خطأ أثناء تنفيذ مسار الترشيح. راجع التفاصيل أدناه.' : 'An error occurred while running the recommendation pipeline. Review details below.');
+            if (cardIcon) cardIcon.className = 'fa-solid fa-triangle-exclamation text-danger text-base';
+            if (cardIconBox) cardIconBox.className = 'w-8 h-8 rounded-lg bg-danger-soft text-danger-ink flex items-center justify-center text-sm shrink-0 mt-0.5';
+            if (statusPill) {
+              statusPill.innerText = thinkingIsArabic ? 'فشل' : 'Failed';
+              statusPill.className = 'text-[10px] font-mono px-2 py-0.5 rounded-md bg-danger-soft text-danger-ink font-semibold shrink-0 border border-danger/25';
+            }
+          } else if (cand) {
             if (cardTitle) cardTitle.innerText = thinkingIsArabic ? 'اكتمل التحليل والترشيح الذكي بنجاح' : 'AI Reasoning & Matching Complete';
             if (cardDesc) {
               cardDesc.innerHTML = thinkingIsArabic
@@ -4694,19 +4757,19 @@
               statusPill.className = 'text-[10px] font-mono px-2 py-0.5 rounded-md bg-success-soft text-success-ink font-semibold shrink-0 border border-success/25';
             }
           } else {
-            if (cardTitle) cardTitle.innerText = res.status === 'NEEDS_INPUT'
+            if (cardTitle) cardTitle.innerText = safeRes.status === 'NEEDS_INPUT'
               ? (thinkingIsArabic ? 'المهمة تحتاج توضيحاً إضافياً' : 'Needs Clarification')
               : (thinkingIsArabic ? 'لم يستوفِ أي مرشح جميع القيود الإلزامية' : 'Hard Constraint Guard Triggered');
-            if (cardDesc) cardDesc.innerText = res.explanation || 'Review missing information or exclusion constraints below.';
+            if (cardDesc) cardDesc.innerText = safeRes.explanation || 'Review missing information or exclusion constraints below.';
             if (cardIcon) cardIcon.className = 'fa-solid fa-circle-info text-warning text-base';
             if (cardIconBox) cardIconBox.className = 'w-8 h-8 rounded-lg bg-warning-soft text-warning-ink flex items-center justify-center text-sm shrink-0 mt-0.5';
             if (statusPill) {
-              statusPill.innerText = res.status || 'Notice';
+              statusPill.innerText = safeRes.status || 'Notice';
               statusPill.className = 'text-[10px] font-mono px-2 py-0.5 rounded-md bg-warning-soft text-warning-ink font-semibold shrink-0 border border-warning/25';
             }
           }
 
-          const reqSkills = (res.task_analysis && res.task_analysis.requirements && res.task_analysis.requirements.required_skills) || [];
+          const reqSkills = (safeRes.task_analysis && safeRes.task_analysis.requirements && safeRes.task_analysis.requirements.required_skills) || [];
           const extras = document.getElementById('activeStepExtras');
           if (extras) {
             extras.innerHTML = '';
@@ -4726,12 +4789,34 @@
 
           for (let i = 1; i <= 5; i++) {
             const item = document.getElementById(`thoughtItem${i}`);
-            if (item) {
-              item.classList.remove('hidden');
-              item.classList.remove('opacity-0');
-            }
             const checkEl = document.getElementById(`thoughtCheck${i}`);
-            if (checkEl) checkEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+            const timeEl = document.getElementById(`thoughtTime${i}`);
+            if (isFailed) {
+              const stillPending = !timeEl || timeEl.innerText.trim() === '...';
+              if (item && (!item.classList.contains('hidden') || stillPending)) {
+                item.classList.remove('hidden');
+                item.classList.remove('opacity-0');
+              }
+              if (stillPending) {
+                if (checkEl) {
+                  checkEl.className = 'w-4 h-4 rounded-full bg-danger-soft text-danger-ink flex items-center justify-center text-[10px] shrink-0 border border-danger/25';
+                  checkEl.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+                }
+                if (timeEl) timeEl.innerText = thinkingIsArabic ? 'متوقف' : 'Stopped';
+              } else if (checkEl) {
+                checkEl.className = 'w-4 h-4 rounded-full bg-success-soft text-success-ink flex items-center justify-center text-[10px] shrink-0 border border-success/25';
+                checkEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+              }
+            } else {
+              if (item) {
+                item.classList.remove('hidden');
+                item.classList.remove('opacity-0');
+              }
+              if (checkEl) {
+                checkEl.className = 'w-4 h-4 rounded-full bg-success-soft text-success-ink flex items-center justify-center text-[10px] shrink-0 border border-success/25';
+                checkEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+              }
+            }
           }
 
           const skillsContainer = document.getElementById('thoughtExtractedSkillsPills');
@@ -4893,17 +4978,11 @@
             }
           }
         } catch (fetchErr) {
-          if (thinkingInterval) {
-            clearInterval(thinkingInterval);
-            thinkingInterval = null;
-          }
-          const headerLabel = document.getElementById('thinkingHeaderLabel');
-          if (headerLabel) headerLabel.innerText = 'Connection Error';
-          const iconInner = document.getElementById('thinkingIconInner');
-          if (iconInner) {
-            iconInner.className = 'fa-solid fa-triangle-exclamation text-danger';
-            iconInner.style.animationDuration = '';
-          }
+          finishAgentThinkingAnimation({
+            status: 'FAILED',
+            explanation: `Agent request failed: ${fetchErr.message}`,
+            trace: liveSseNodes
+          });
           showToast(`Agent request failed: ${fetchErr.message}`, 'error');
           btn.disabled = false;
           if (btnIcon) btnIcon.className = 'fa-solid fa-play text-[11px]';
@@ -4917,6 +4996,8 @@
           renderRecommendationResults(data);
           if (data.status === 'SUCCESS' || data.status === 'PARTIAL_DATA') {
             showToast('AI Recommendation generated!', 'success');
+          } else if (data.status === 'FAILED') {
+            showToast(`Recommendation failed: ${data.explanation || 'Pipeline error'}`, 'error');
           } else {
             showToast(`Completed with status: ${data.status}`, 'info');
           }
@@ -8451,6 +8532,9 @@
       // ================= FULL DATABASE & SCHEMA INSPECTOR CONTROLLER =================
       let currentDbWorkforceSubTab = 'workforce';
       let currentInspectorTable = 'employees';
+      let discoveredEmployeesTable = 'employees';
+      let discoveredTasksTable = 'tasks';
+      let lastDefaultSqlQuery = '';
       let currentInspectorSubTab = 'data';
       let currentInspectorPage = 0;
       let allDatabaseTables = [];
@@ -8552,7 +8636,24 @@
             filterInspectorTables();
 
             const mappedEmp = allDatabaseTables.find(t => t.mapped_concept === 'employees' || t.table_name === 'employees');
-            const targetTable = mappedEmp ? mappedEmp.table_name : (allDatabaseTables[0]?.table_name || '');
+            const targetTable = (conceptTables.employees && conceptTables.employees.table)
+              || (mappedEmp ? mappedEmp.table_name : (allDatabaseTables[0]?.table_name || ''));
+            discoveredEmployeesTable = targetTable || 'employees';
+            const mappedTasks = allDatabaseTables.find(t => t.mapped_concept === 'tasks' || t.table_name === 'tasks');
+            discoveredTasksTable = (conceptTables.tasks && conceptTables.tasks.table)
+              || (mappedTasks ? mappedTasks.table_name : 'tasks');
+
+            const starterSql = `SELECT * FROM ${discoveredEmployeesTable} LIMIT 20;`;
+            const sqlArea = document.getElementById('sqlConsoleInput');
+            if (sqlArea) {
+              sqlArea.placeholder = starterSql;
+              const curVal = sqlArea.value.trim();
+              if (!curVal || curVal === lastDefaultSqlQuery || curVal === 'SELECT * FROM employees LIMIT 20;') {
+                sqlArea.value = starterSql;
+              }
+            }
+            lastDefaultSqlQuery = starterSql;
+
             if (targetTable) {
               inspectTable(targetTable, 0);
             }
@@ -8672,7 +8773,7 @@
         filtered.forEach(t => {
           const isActive = t.table_name === currentInspectorTable;
           const card = document.createElement('div');
-          card.className = `px-3.5 py-2.5 transition-colors cursor-pointer flex items-center justify-between text-xs group ${isActive
+          card.className = `px-3.5 py-2.5 transition-colors cursor-pointer flex items-center justify-between gap-2 text-xs group ${isActive
               ? 'bg-accent-soft/70 font-semibold border-l-2 border-accent-solid'
               : 'hover:bg-subtle/60'
             }`;
@@ -8681,17 +8782,19 @@
           const icon = getTableCategoryIcon(t.category, t.table_name);
 
           card.innerHTML = `
-          <div class="flex items-center gap-2.5 min-w-0">
-            <i class="fa-solid ${icon} text-xs ${isActive ? 'text-accent' : 'text-ink-muted group-hover:text-accent'}"></i>
-            <div class="truncate">
-              <div class="flex items-center gap-1.5">
-                <span class="truncate ${isActive ? 'text-accent-ink' : 'text-ink'}">${escapeHtml(t.table_name)}</span>
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <i class="fa-solid ${icon} text-xs shrink-0 ${isActive ? 'text-accent' : 'text-ink-muted group-hover:text-accent'}"></i>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="min-w-0 flex-1 truncate ${isActive ? 'text-accent-ink' : 'text-ink'}" title="${escapeHtml(t.table_name)}">${escapeHtml(t.table_name)}</span>
+              </div>
+              <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <span class="text-[10px] text-ink-muted">${t.columns_count} columns</span>
                 ${t.mapped_concept ? `<span class="px-1.5 py-0.2 rounded bg-accent-soft text-accent-ink border border-accent/20 text-[9px] font-mono font-semibold shrink-0">${escapeHtml(t.mapped_concept)}</span>` : ''}
               </div>
-              <span class="text-[10px] text-ink-muted block">${t.columns_count} columns</span>
             </div>
           </div>
-          <span class="text-[10px] font-mono px-2 py-0.5 rounded-md ${isActive ? 'bg-accent-solid text-white font-bold' : 'bg-subtle text-ink-secondary border border-line'} shrink-0">
+          <span class="text-[10px] font-mono px-2 py-0.5 rounded-md ${isActive ? 'bg-accent-solid text-white font-bold' : 'bg-subtle text-ink-secondary border border-line'} whitespace-nowrap shrink-0">
             ${t.row_count} rows
           </span>
         `;
@@ -8731,7 +8834,15 @@
           currentInspectedData = data;
 
           const pkCols = data.columns.filter(c => c.primary_key).map(c => c.name).join(', ') || 'None';
-          if (statsEl) statsEl.innerText = `${data.total_rows} Total Rows · ${data.columns.length} Columns · PK: ${pkCols}`;
+          if (statsEl) {
+            statsEl.innerHTML = `
+              <span class="whitespace-nowrap">${data.total_rows} Total Rows</span>
+              <span class="text-ink-muted/60">·</span>
+              <span class="whitespace-nowrap">${data.columns.length} Columns</span>
+              <span class="text-ink-muted/60">·</span>
+              <span class="px-1.5 py-0.5 rounded bg-subtle border border-line text-ink-secondary text-[11px] font-mono whitespace-nowrap shrink-0">PK: ${escapeHtml(pkCols)}</span>
+            `;
+          }
 
           if (schemaTbody) {
             schemaTbody.innerHTML = '';
@@ -8882,6 +8993,13 @@
           if (btnSql) btnSql.className = activeClass;
           if (btnData) btnData.className = inactiveClass;
           if (btnSchema) btnSchema.className = inactiveClass;
+          const sqlArea = document.getElementById('sqlConsoleInput');
+          if (sqlArea && !sqlArea.value.trim()) {
+            const starterSql = `SELECT * FROM ${discoveredEmployeesTable || 'employees'} LIMIT 20;`;
+            sqlArea.value = starterSql;
+            sqlArea.placeholder = starterSql;
+            lastDefaultSqlQuery = starterSql;
+          }
         }
       }
 
@@ -9135,6 +9253,16 @@
           area.value = sql;
           area.focus();
         }
+      }
+
+      function insertDiscoveredSqlTemplate(kind) {
+        if (kind === 'tasks') {
+          const tbl = discoveredTasksTable || 'tasks';
+          insertSqlTemplate(`SELECT * FROM ${tbl} LIMIT 20;`);
+          return;
+        }
+        const tbl = discoveredEmployeesTable || 'employees';
+        insertSqlTemplate(`SELECT * FROM ${tbl} LIMIT 20;`);
       }
 
       async function executeCustomSql() {
@@ -10395,8 +10523,8 @@
           const key = btn.getAttribute('data-feed-filter');
           const active = key === currentGitFeedFilter;
           btn.className = active
-            ? 'git-feed-pill px-2.5 py-1 rounded-md bg-cta text-cta-ink font-semibold transition-colors cursor-pointer shrink-0'
-            : 'git-feed-pill px-2.5 py-1 rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0';
+            ? 'git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-cta text-cta-ink font-semibold transition-colors cursor-pointer shrink-0'
+            : 'git-feed-pill px-2 py-0.5 text-[11px] rounded-md bg-subtle text-ink-secondary hover:text-ink border border-line font-medium transition-colors cursor-pointer shrink-0';
         });
 
         const rawFeed = Array.isArray(gitDashboardData.activity_feed) ? gitDashboardData.activity_feed : [];
