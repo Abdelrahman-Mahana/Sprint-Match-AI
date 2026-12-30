@@ -183,7 +183,7 @@ def test_jira_linear_schema_priorities_statuses_epochs_and_worklogs(tmp_path) ->
         )
 
     mapping = SchemaDiscovery(engine).discover(db_url_masked=url)
-    assert mapping.discovery_version == DISCOVERY_VERSION == "3.0"
+    assert mapping.discovery_version == DISCOVERY_VERSION == "3.1"
     assert mapping.employees.actual_table == "users"
     assert mapping.tasks.actual_table == "issues"
     assert mapping.task_assignments.actual_table == "issue_assignees"
@@ -1050,7 +1050,7 @@ def test_enhanced_llm_refinement_maps_cryptic_secondary_and_rejects_empty_propos
 
     # Coverage metadata contract on SchemaMapping, AdaptiveUnitOfWork, Factory, and ResolvedDataSource
     cov = mapping.coverage_summary()
-    assert cov["discovery_version"] == "3.0"
+    assert cov["discovery_version"] == "3.1"
     assert cov["dialect"] == "sqlite"
     assert "timesheets" in cov["mapped_concepts"]
     assert "leaves" in cov["missing_concepts"]

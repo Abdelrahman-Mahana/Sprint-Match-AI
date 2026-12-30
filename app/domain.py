@@ -731,6 +731,7 @@ class AvailabilityResult(DomainModel):
     items: tuple[WorkloadItem, ...] = ()
     warnings: tuple[str, ...] = ()
     free_blocks: tuple[TimeSlot, ...] = ()
+    today_attendance: AttendanceRecord | None = None
 
 
 class TeamRecord(DomainModel):
@@ -1219,6 +1220,7 @@ class Employee360(DomainModel):
     weekly_scheduled_hours: float | None
     current_assignments: tuple[Assignment, ...]
     availability: AvailabilityResult
+    recent_attendance: tuple[AttendanceRecord, ...] = ()
 
 
 class EmployeePerformance(DomainModel):

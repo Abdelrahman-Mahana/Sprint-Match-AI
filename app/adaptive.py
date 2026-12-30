@@ -14,10 +14,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self, TypeVar
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import NotFoundError, Settings
 from app.database import SqlAlchemyUnitOfWorkFactory, create_session_factory
@@ -65,6 +67,7 @@ from app.domain import (
     PerformanceEvaluation,
     PerformanceMetricSnapshot,
     PerformanceRepository,
+    PresenceStatus,
     ProjectMembership,
     RecommendationRepository,
     RecommendationRunRecord,
@@ -871,6 +874,12 @@ class AdaptiveTaskSkillCache:
         self._watermark: tuple[Any, ...] | None = None
         self._snapshot: _TaskSkillSnapshot | None = None
 
+    def invalidate(self) -> None:
+        """Clear cached snapshot so subsequent reads immediately see fresh writes."""
+        with self._lock:
+            self._watermark = None
+            self._snapshot = None
+
     @staticmethod
     def _query_watermark(
         conn: Connection, mapping: SchemaMapping, *, dialect: str | None = None
@@ -999,7 +1008,7 @@ class AdaptiveTaskSkillCache:
                 if t_uid is not None and e_uid is not None:
                     emp_task_links[e_uid].add(t_uid)
 
-        # 2. Optional explicit task_required_skills junction rows.
+        # 2. Optional explicit task_required_skills junction rows (supports both skills and tag lookup tables).
         explicit_req_skills: dict[UUID, list[str]] = defaultdict(list)
         trs_tm = mapping.task_required_skills
         skills_tm = mapping.skills
@@ -1007,22 +1016,40 @@ class AdaptiveTaskSkillCache:
             trs_tm.actual_table is not None
             and trs_tm.col("task_id")
             and trs_tm.col("skill_id")
-            and skills_tm.actual_table is not None
-            and skills_tm.col("id")
-            and skills_tm.col("name")
         ):
-            trs_sql = (
-                f"SELECT trs.{_q(trs_tm.col('task_id') or '')} AS task_rid, "
-                f"s.{_q(skills_tm.col('name') or '')} AS skill_name "
-                f"FROM {_qt(trs_tm.actual_table)} AS trs "
-                f"JOIN {_qt(skills_tm.actual_table)} AS s "
-                f"ON s.{_q(skills_tm.col('id') or '')} = trs.{_q(trs_tm.col('skill_id') or '')}"
+            trs_task_c = trs_tm.col("task_id") or ""
+            trs_skill_c = trs_tm.col("skill_id") or ""
+            trs_lkp = emp_repo._resolve_lookup_join(
+                trs_tm.actual_table,
+                trs_skill_c,
+                value_col_candidates=_LOOKUP_LABEL_COLS,
+                alias="lkp_trs",
+                src_alias="trs",
             )
-            for r in run(conn, trs_sql):
-                t_uid = registry.remember("tasks", r.get("task_rid"))
-                sname = as_text(r.get("skill_name"), 100)
-                if t_uid is not None and sname:
-                    explicit_req_skills[t_uid].append(sname)
+            trs_sql: str | None = None
+            if trs_lkp is not None:
+                trs_sql = (
+                    f"SELECT trs.{_q(trs_task_c)} AS task_rid, {trs_lkp[1]} AS skill_name "
+                    f"FROM {_qt(trs_tm.actual_table)} AS trs {trs_lkp[0]}"
+                )
+            elif (
+                skills_tm.actual_table is not None
+                and skills_tm.col("id")
+                and skills_tm.col("name")
+            ):
+                trs_sql = (
+                    f"SELECT trs.{_q(trs_task_c)} AS task_rid, "
+                    f"s.{_q(skills_tm.col('name') or '')} AS skill_name "
+                    f"FROM {_qt(trs_tm.actual_table)} AS trs "
+                    f"JOIN {_qt(skills_tm.actual_table)} AS s "
+                    f"ON s.{_q(skills_tm.col('id') or '')} = trs.{_q(trs_skill_c)}"
+                )
+            if trs_sql:
+                for r in run(conn, trs_sql):
+                    t_uid = registry.remember("tasks", r.get("task_rid"))
+                    sname = as_text(r.get("skill_name"), 100)
+                    if t_uid is not None and sname:
+                        explicit_req_skills[t_uid].append(sname)
 
         # 3. Fetch lightweight task rows (capping description prefix in SQL to avoid multi-MB HTML detoast).
         alias = "t"
@@ -1055,6 +1082,12 @@ class AdaptiveTaskSkillCache:
             joins_list.append(status_lkp[0])
             status_expr = status_lkp[1]
 
+        task_schema_cols = emp_repo._schema_columns_for_tables((tasks_tm.actual_table,)).get(
+            tasks_tm.actual_table, {}
+        )
+        stage_upd_col = task_schema_cols.get("date_last_stage_update")
+        stage_upd_expr = f"{alias}.{_q(stage_upd_col)}" if stage_upd_col else "NULL"
+
         select_cols = [
             f"{alias}.{_q(task_pk)} AS rid",
             f"{_t_expr('task_code')} AS task_code",
@@ -1072,6 +1105,7 @@ class AdaptiveTaskSkillCache:
             f"{_t_expr('started_at')} AS started_at",
             f"{_t_expr('completed_at')} AS completed_at",
             f"{_t_expr('updated_at')} AS updated_at",
+            f"{stage_upd_expr} AS stage_updated_at",
             f"{_t_expr('quality_score')} AS quality_score",
         ]
         proj_tm = mapping.projects
@@ -1225,15 +1259,17 @@ class AdaptiveTaskSkillCache:
             if done_candidates:
                 done_candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
                 emp_done_list: list[_CachedDoneTask] = []
-                for _, _, code_str, t_uid, proj_uid, explicit_comp in done_candidates[:12]:
+                for _, _, code_str, t_uid, proj_uid, explicit_comp in done_candidates[:40]:
                     cached_dt = done_task_cache.get(t_uid)
                     if cached_dt is None:
                         row = task_meta_by_uid[t_uid]
+                        stage_upd_dt = as_datetime(row.get("stage_updated_at"))
                         upd_dt = as_datetime(row.get("updated_at"))
                         deadline_dt = as_datetime(row.get("deadline"))
+                        comp_for_timing = explicit_comp or stage_upd_dt or upd_dt
                         on_time = (
-                            (explicit_comp <= deadline_dt)
-                            if (explicit_comp is not None and deadline_dt is not None)
+                            (comp_for_timing <= deadline_dt)
+                            if (comp_for_timing is not None and deadline_dt is not None)
                             else None
                         )
                         qual = as_float(row.get("quality_score"))
@@ -1262,6 +1298,17 @@ class AdaptiveTaskSkillCache:
                                 else None
                             )
                         est_h = as_float(row.get("estimated_hours"))
+                        norm_est_h = max(0.0, est_h) if est_h is not None else None
+                        t_comp = task_complexity(row.get("complexity"))
+                        if t_comp is None and norm_est_h is not None and norm_est_h > 0.0:
+                            if norm_est_h <= 4.0:
+                                t_comp = TaskComplexity.LOW
+                            elif norm_est_h <= 12.0:
+                                t_comp = TaskComplexity.MEDIUM
+                            elif norm_est_h <= 24.0:
+                                t_comp = TaskComplexity.HIGH
+                            else:
+                                t_comp = TaskComplexity.CRITICAL
                         cached_dt = _CachedDoneTask(
                             task_id=t_uid,
                             task_code=code_str,
@@ -1270,10 +1317,10 @@ class AdaptiveTaskSkillCache:
                             project_id=proj_uid,
                             project_name=as_text(row.get("project_name"), 200),
                             task_category=t_cat,
-                            complexity=task_complexity(row.get("complexity")),
-                            estimated_hours=max(0.0, est_h) if est_h is not None else None,
+                            complexity=t_comp,
+                            estimated_hours=norm_est_h,
                             skill_names=t_skills,
-                            completed_at=explicit_comp or upd_dt,
+                            completed_at=comp_for_timing,
                             on_time=on_time,
                             quality_score=qual,
                         )
@@ -2890,6 +2937,8 @@ class AdaptiveEmployeeRepository(AdaptiveRepository):
             status = EmploymentStatus.ACTIVE
         explicit_title = as_text(row.get("job_title"), 120)
         resolved_title = explicit_title or self._derive_grounded_title(uid, row, dept_name)
+        if exp_years is None:
+            exp_years = _infer_experience_years({**row, "job_title": resolved_title})
         resolved_name = row.get("_resolved_full_name") or self._resolve_full_name(row, code)
         return Employee(
             id=uid,
@@ -3580,16 +3629,29 @@ class AdaptiveTaskRepository(AdaptiveRepository):
 
         name_expr, skill_id_expr = "NULL", "NULL"
         join = ""
-        if self._has("skills") and trs.col("skill_id"):
-            s = self._tm("skills")
-            skill_id, skill_name = s.col("id"), s.col("name")
-            if skill_id and skill_name and s.actual_table:
-                join = (
-                    f" LEFT JOIN {self._qt(s.actual_table)} AS s "
-                    f"ON s.{self._q(skill_id)} = trs.{self._q(trs.col('skill_id') or '')}"
-                )
-                name_expr = f"s.{self._q(skill_name)}"
-                skill_id_expr = f"s.{self._q(skill_id)}"
+        trs_skill_fk = trs.col("skill_id")
+        if trs_skill_fk and trs.actual_table:
+            trs_lkp = self._resolve_lookup_join(
+                trs.actual_table,
+                trs_skill_fk,
+                value_col_candidates=_LOOKUP_LABEL_COLS,
+                alias="lkp_trs",
+                src_alias="trs",
+            )
+            if trs_lkp is not None:
+                join = f" {trs_lkp[0]}"
+                name_expr = trs_lkp[1]
+                skill_id_expr = f"trs.{self._q(trs_skill_fk)}"
+            elif self._has("skills"):
+                s = self._tm("skills")
+                skill_id, skill_name = s.col("id"), s.col("name")
+                if skill_id and skill_name and s.actual_table:
+                    join = (
+                        f" LEFT JOIN {self._qt(s.actual_table)} AS s "
+                        f"ON s.{self._q(skill_id)} = trs.{self._q(trs_skill_fk)}"
+                    )
+                    name_expr = f"s.{self._q(skill_name)}"
+                    skill_id_expr = f"s.{self._q(skill_id)}"
 
         level_col = trs.col("minimum_level")
         mandatory_col = trs.col("mandatory")
@@ -3853,6 +3915,1030 @@ class AdaptiveTaskRepository(AdaptiveRepository):
             f"SELECT {self._q(project_pk)} AS rid FROM {self._qt(self._table('projects'))}",
         )
         return any(self._ids.remember("projects", row["rid"]) == project_id for row in rows)
+
+    # ------------------------------------------------------------------
+    # Adaptive Writable Task Assignment / Unassignment / Listing
+    # ------------------------------------------------------------------
+
+    def _inspect_table_columns(
+        self, table_ref: str
+    ) -> tuple[dict[str, dict[str, Any]], set[str]]:
+        schema, table_name = split_table_ref(table_ref)
+        insp = inspect(self._c.engine)
+        cols = insp.get_columns(table_name, schema=schema)
+        pk_info = insp.get_pk_constraint(table_name, schema=schema) or {}
+        pk_cols = {str(c).lower() for c in (pk_info.get("constrained_columns") or ())}
+        return ({str(c["name"]).lower(): dict(c) for c in cols}, pk_cols)
+
+    @staticmethod
+    def _is_int_col(col_spec: dict[str, Any]) -> bool:
+        t = str(col_spec.get("type", "")).lower()
+        return any(k in t for k in ("int", "serial", "bigint", "smallint"))
+
+    @classmethod
+    def _coerce_col_value(cls, value: Any, col_spec: dict[str, Any] | None) -> Any:
+        if value is None or col_spec is None:
+            return value
+        if cls._is_int_col(col_spec) and isinstance(value, str):
+            stripped = value.strip()
+            if stripped.lstrip("-").isdigit():
+                return int(stripped)
+        return value
+
+    @staticmethod
+    def _format_db_dt(dt: datetime, col_spec: dict[str, Any] | None) -> datetime:
+        utc_dt = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        if col_spec is not None:
+            col_type = col_spec.get("type")
+            has_tz = bool(getattr(col_type, "timezone", False))
+            if not has_tz:
+                return utc_dt.replace(tzinfo=None)
+        return utc_dt
+
+    @staticmethod
+    def _check_required_insert_columns(
+        table_ref: str,
+        col_specs: dict[str, dict[str, Any]],
+        pk_cols: set[str],
+        insert_cols_lower: set[str],
+    ) -> None:
+        missing: list[str] = []
+        for low, spec in col_specs.items():
+            if low in insert_cols_lower:
+                continue
+            if spec.get("nullable", True):
+                continue
+            if spec.get("default") is not None or spec.get("identity"):
+                continue
+            if low in pk_cols and (
+                spec.get("autoincrement") in (True, "auto")
+                or AdaptiveTaskRepository._is_int_col(spec)
+            ):
+                continue
+            missing.append(str(spec.get("name") or low))
+        if missing:
+            raise ReadOnlySourceError(
+                f"Cannot write to '{table_ref}': unmapped NOT NULL column(s) without default: "
+                f"{', '.join(sorted(missing))}"
+            )
+
+    def _resolve_assignee_raw_value(
+        self,
+        employee_id: UUID,
+        *,
+        target_table: str,
+        target_col: str,
+    ) -> Any:
+        emp_repo = self._employees()
+        emp_row = next((r for r in emp_repo.rows() if r.get("_uid") == employee_id), None)
+        if emp_row is None:
+            raise NotFoundError(f"Employee {employee_id} not found")
+        if emp_repo.is_user_id_column(target_col, table_name=target_table):
+            raw_user = emp_row.get("user_id")
+            if raw_user is None:
+                raw_user = next(
+                    (u for u, e_uid in emp_repo._user_id_map.items() if e_uid == employee_id),
+                    None,
+                )
+            if raw_user is None:
+                raise ValueError(
+                    "Selected employee has no linked user account for task assignment"
+                )
+            if isinstance(raw_user, str) and raw_user.isdigit():
+                col_specs, _ = self._inspect_table_columns(target_table)
+                spec = col_specs.get(target_col.lower())
+                if spec is not None and self._is_int_col(spec):
+                    return int(raw_user)
+            return raw_user
+        return emp_row.get("rid")
+
+    def _detect_open_task_state(
+        self,
+        conn: Connection,
+        tasks_table: str,
+        status_col: str,
+        col_spec: dict[str, Any] | None,
+    ) -> Any:
+        if col_spec is not None and self._is_int_col(col_spec):
+            # Integer stage/status FK: prefer a non-terminal stage id resolved via lookup label.
+            st_lkp = self._resolve_lookup_join(
+                tasks_table,
+                status_col,
+                value_col_candidates=_LOOKUP_LABEL_COLS,
+                alias="lkp_st",
+                src_alias="t",
+            )
+            if st_lkp is not None:
+                lkp_rows = run(
+                    conn,
+                    f"SELECT DISTINCT t.{self._q(status_col)} AS st, {st_lkp[1]} AS lbl "
+                    f"FROM {self._qt(tasks_table)} AS t {st_lkp[0]} "
+                    f"WHERE t.{self._q(status_col)} IS NOT NULL LIMIT 50",
+                )
+                in_prog_ids: list[Any] = []
+                todo_ids: list[Any] = []
+                for r in lkp_rows:
+                    st_id = r.get("st")
+                    if st_id is None:
+                        continue
+                    mapped = task_status(r.get("lbl"))
+                    if mapped == TaskStatus.IN_PROGRESS:
+                        in_prog_ids.append(st_id)
+                    elif mapped == TaskStatus.TODO:
+                        todo_ids.append(st_id)
+                if in_prog_ids:
+                    return in_prog_ids[0]
+                if todo_ids:
+                    return todo_ids[0]
+            rows = run(
+                conn,
+                f"SELECT {self._q(status_col)} AS st FROM {self._qt(tasks_table)} "
+                f"WHERE {self._q(status_col)} IS NOT NULL LIMIT 20",
+            )
+            return rows[0]["st"] if rows else None
+
+        rows = run(
+            conn,
+            f"SELECT DISTINCT {self._q(status_col)} AS st FROM {self._qt(tasks_table)} "
+            f"WHERE {self._q(status_col)} IS NOT NULL LIMIT 50",
+        )
+        in_prog_candidates: list[str] = []
+        todo_candidates: list[str] = []
+        for r in rows:
+            val = r.get("st")
+            if val is None:
+                continue
+            s_val = str(val).strip()
+            if not s_val:
+                continue
+            mapped = task_status(s_val)
+            if mapped == TaskStatus.IN_PROGRESS:
+                in_prog_candidates.append(s_val)
+            elif mapped == TaskStatus.TODO:
+                todo_candidates.append(s_val)
+        for preferred in ("01_in_progress", "IN_PROGRESS", "in_progress"):
+            if preferred in in_prog_candidates:
+                return preferred
+        if in_prog_candidates:
+            return in_prog_candidates[0]
+        if todo_candidates:
+            return todo_candidates[0]
+        return "IN_PROGRESS"
+
+    def _format_task_priority(
+        self,
+        conn: Connection,
+        tasks_table: str,
+        priority_col: str,
+        priority: str,
+        col_spec: dict[str, Any] | None,
+    ) -> Any:
+        if col_spec is not None and self._is_int_col(col_spec):
+            return {"low": 0, "medium": 1, "high": 2, "urgent": 3}.get(priority.lower(), 1)
+        rows = run(
+            conn,
+            f"SELECT DISTINCT {self._q(priority_col)} AS pr FROM {self._qt(tasks_table)} "
+            f"WHERE {self._q(priority_col)} IS NOT NULL LIMIT 20",
+        )
+        existing = {str(r.get("pr")).strip() for r in rows if r.get("pr") is not None}
+        if existing and all(v.isdigit() for v in existing):
+            if existing <= {"0", "1"}:
+                return "1" if priority.lower() in ("high", "urgent") else "0"
+            return {"low": "0", "medium": "1", "high": "2", "urgent": "3"}.get(priority.lower(), "1")
+        return priority.lower()
+
+    def _resolve_raw_company_id(
+        self, conn: Connection, company_id: UUID, emp_row: dict[str, Any] | None
+    ) -> Any:
+        raw = self._ids.resolve("companies", company_id)
+        if raw is not None:
+            return raw
+        if emp_row is not None and emp_row.get("company_id") is not None:
+            return emp_row.get("company_id")
+        if self._has("companies") and self._col("companies", "id"):
+            cid_col = self._col("companies", "id") or "id"
+            row = run_one(
+                conn,
+                f"SELECT {self._q(cid_col)} AS cid FROM {self._qt(self._table('companies'))} LIMIT 1",
+            )
+            if row is not None:
+                return row.get("cid")
+        return None
+
+    def _invalidate_caches(self) -> None:
+        self._cache = None
+        if self._task_skill_cache is not None:
+            self._task_skill_cache.invalidate()
+        if self._employee_repo is not None:
+            self._employee_repo._skills_memo = None
+            self._employee_repo._snapshot_memo = None
+
+    def assign_task_adaptive(
+        self,
+        *,
+        company_id: UUID,
+        employee_id: UUID,
+        title: str,
+        description: str | None,
+        estimated_hours: float,
+        priority: str,
+        complexity: str,
+        task_id: UUID | None = None,
+        task_code: str | None = None,
+        previous_employee_id: UUID | None = None,
+        planned_start: datetime | None = None,
+        deadline: datetime | None = None,
+        allocated_hours: float | None = None,
+        as_of: datetime | None = None,
+    ) -> dict[str, Any]:
+        if not self._has("tasks"):
+            raise ReadOnlySourceError("No mapped tasks table is available for adaptive task assignment.")
+        tasks_table = self._table("tasks")
+        pk_col = self._col("tasks", "id")
+        title_col = self._col("tasks", "title")
+        if not pk_col or not title_col:
+            raise ReadOnlySourceError("Mapped tasks table is missing id or title column for writes.")
+
+        ta_tm = self._tm("task_assignments")
+        has_ta = bool(
+            self._has("task_assignments")
+            and ta_tm.actual_table
+            and ta_tm.col("task_id")
+            and ta_tm.col("employee_id")
+        )
+        direct_assignee_col = self._col("tasks", "assignee_id")
+        if not has_ta and not direct_assignee_col:
+            raise ReadOnlySourceError(
+                "No task_assignments table or direct tasks.assignee_id column is mapped for writes."
+            )
+
+        target_tbl = (ta_tm.actual_table or "") if has_ta else tasks_table
+        target_emp_col = (ta_tm.col("employee_id") or "") if has_ta else (direct_assignee_col or "")
+        assignee_raw = self._resolve_assignee_raw_value(
+            employee_id, target_table=target_tbl, target_col=target_emp_col
+        )
+
+        emp_repo = self._employees()
+        emp_rows = emp_repo.rows()
+        emp_row = next((r for r in emp_rows if r.get("_uid") == employee_id), None)
+        emp_name_by_uid: dict[UUID, str] = {
+            r["_uid"]: (as_text(r.get("full_name"), 200) or str(r["_uid"]))
+            for r in emp_rows
+            if r.get("_uid") is not None
+        }
+
+        task_col_specs, task_pk_cols = self._inspect_table_columns(tasks_table)
+        ta_col_specs: dict[str, dict[str, Any]] = {}
+        ta_pk_cols: set[str] = set()
+        if has_ta and ta_tm.actual_table:
+            ta_col_specs, ta_pk_cols = self._inspect_table_columns(ta_tm.actual_table)
+            assignee_raw = self._coerce_col_value(assignee_raw, ta_col_specs.get(target_emp_col.lower()))
+        elif direct_assignee_col:
+            assignee_raw = self._coerce_col_value(
+                assignee_raw, task_col_specs.get(direct_assignee_col.lower())
+            )
+
+        raw_now = as_of or datetime.now(UTC)
+        now_utc = raw_now.replace(tzinfo=UTC) if raw_now.tzinfo is None else raw_now.astimezone(UTC)
+        effective_start_utc = (
+            (planned_start.replace(tzinfo=UTC) if planned_start.tzinfo is None else planned_start.astimezone(UTC))
+            if planned_start is not None
+            else now_utc
+        )
+        alloc_val = float(allocated_hours if allocated_hours is not None else estimated_hours)
+        clean_task_code = (task_code or "").strip() or None
+
+        existing_raw_task_id: Any = None
+        existing_task_code: str | None = None
+        existing_title: str | None = None
+        if task_id is not None:
+            existing_raw_task_id = self._ids.resolve("tasks", task_id)
+            for r in self.rows():
+                if r.get("_uid") == task_id:
+                    if existing_raw_task_id is None:
+                        existing_raw_task_id = r.get("rid")
+                    existing_task_code = as_text(r.get("task_code"), 80)
+                    existing_title = as_text(r.get("title"), 300)
+                    break
+
+        if existing_raw_task_id is None and clean_task_code is not None:
+            for r in self.rows():
+                row_code = as_text(r.get("task_code"), 80)
+                fallback_code = f"TASK-{r.get('rid')}"
+                if row_code == clean_task_code or (row_code is None and fallback_code == clean_task_code):
+                    existing_raw_task_id = r.get("rid")
+                    existing_task_code = row_code or fallback_code
+                    existing_title = as_text(r.get("title"), 300)
+                    break
+
+        reassigned_from_employee_id: str | None = None
+        reassigned_from_employee_name: str | None = None
+
+        try:
+            with self._c.engine.begin() as wconn:
+                status_col = self._col("tasks", "status")
+                open_state = (
+                    self._detect_open_task_state(
+                        wconn, tasks_table, status_col, task_col_specs.get(status_col.lower())
+                    )
+                    if status_col
+                    else None
+                )
+                est_col = self._col("tasks", "estimated_hours")
+                rem_col = self._col("tasks", "remaining_estimated_hours")
+                planned_start_col = self._col("tasks", "planned_start")
+                deadline_col = self._col("tasks", "deadline")
+                desc_col = self._col("tasks", "description")
+                prio_col = self._col("tasks", "priority")
+                comp_col = self._col("tasks", "complexity")
+                code_col = self._col("tasks", "task_code")
+                updated_col = self._col("tasks", "updated_at") or (
+                    task_col_specs["write_date"]["name"] if "write_date" in task_col_specs else None
+                )
+                created_col = (
+                    task_col_specs["create_date"]["name"]
+                    if "create_date" in task_col_specs
+                    else (
+                        task_col_specs["created_at"]["name"]
+                        if "created_at" in task_col_specs
+                        else None
+                    )
+                )
+
+                # Direct SQL fallback lookup by task_code or TASK-<pk> (handles large tables beyond MAX_ROWS).
+                if existing_raw_task_id is None and clean_task_code is not None:
+                    if (
+                        code_col
+                        and code_col.lower() in task_col_specs
+                        and not self._is_int_col(task_col_specs[code_col.lower()])
+                    ):
+                        found = run_one(
+                            wconn,
+                            f"SELECT {self._q(pk_col)} AS rid, {self._q(code_col)} AS code, "
+                            f"{self._q(title_col)} AS ttl FROM {self._qt(tasks_table)} "
+                            f"WHERE {self._q(code_col)} = :code LIMIT 1",
+                            {"code": clean_task_code},
+                        )
+                        if found is not None:
+                            existing_raw_task_id = found.get("rid")
+                            existing_task_code = as_text(found.get("code"), 80) or clean_task_code
+                            existing_title = as_text(found.get("ttl"), 300)
+                    if existing_raw_task_id is None and clean_task_code.upper().startswith("TASK-"):
+                        suffix = clean_task_code[5:].strip()
+                        pk_spec = task_col_specs.get(pk_col.lower())
+                        cand_pk: Any = None
+                        if suffix and (
+                            pk_spec is None
+                            or not self._is_int_col(pk_spec)
+                            or suffix.lstrip("-").isdigit()
+                        ):
+                            cand_pk = self._coerce_col_value(suffix, pk_spec)
+                        if cand_pk is not None:
+                            found = run_one(
+                                wconn,
+                                f"SELECT {self._q(pk_col)} AS rid, {self._q(title_col)} AS ttl "
+                                f"FROM {self._qt(tasks_table)} WHERE {self._q(pk_col)} = :pk LIMIT 1",
+                                {"pk": _bind(cand_pk)},
+                            )
+                            if found is not None:
+                                existing_raw_task_id = found.get("rid")
+                                existing_task_code = f"TASK-{existing_raw_task_id}"
+                                existing_title = as_text(found.get("ttl"), 300)
+
+                if existing_raw_task_id is not None:
+                    existing_raw_task_id = self._coerce_col_value(
+                        existing_raw_task_id, task_col_specs.get(pk_col.lower())
+                    )
+                    if not has_ta and direct_assignee_col and direct_assignee_col.lower() in task_col_specs:
+                        cur_row = run_one(
+                            wconn,
+                            f"SELECT {self._q(direct_assignee_col)} AS emp_ref "
+                            f"FROM {self._qt(tasks_table)} WHERE {self._q(pk_col)} = :pk_val LIMIT 1",
+                            {"pk_val": _bind(existing_raw_task_id)},
+                        )
+                        if cur_row is not None and cur_row.get("emp_ref") is not None:
+                            prev_uid = emp_repo.resolve_employee_ref(
+                                cur_row["emp_ref"],
+                                col_name=direct_assignee_col,
+                                table_name=tasks_table,
+                            )
+                            if prev_uid is not None and prev_uid != employee_id:
+                                reassigned_from_employee_id = str(prev_uid)
+                                reassigned_from_employee_name = emp_name_by_uid.get(prev_uid)
+
+                    upd_cols: dict[str, Any] = {}
+                    if status_col and status_col.lower() in task_col_specs and open_state is not None:
+                        upd_cols[status_col] = open_state
+                    if "active" in task_col_specs:
+                        upd_cols[task_col_specs["active"]["name"]] = True
+                    if est_col and est_col.lower() in task_col_specs:
+                        upd_cols[est_col] = alloc_val
+                    if rem_col and rem_col.lower() in task_col_specs:
+                        upd_cols[rem_col] = alloc_val
+                    if planned_start_col and planned_start_col.lower() in task_col_specs and planned_start is not None:
+                        upd_cols[planned_start_col] = self._format_db_dt(
+                            effective_start_utc, task_col_specs.get(planned_start_col.lower())
+                        )
+                    if deadline_col and deadline_col.lower() in task_col_specs and deadline is not None:
+                        upd_cols[deadline_col] = self._format_db_dt(
+                            deadline, task_col_specs.get(deadline_col.lower())
+                        )
+                    if "date_assign" in task_col_specs:
+                        upd_cols[task_col_specs["date_assign"]["name"]] = self._format_db_dt(
+                            now_utc, task_col_specs["date_assign"]
+                        )
+                    if updated_col and updated_col.lower() in task_col_specs:
+                        upd_cols[updated_col] = self._format_db_dt(
+                            now_utc, task_col_specs.get(updated_col.lower())
+                        )
+                    if not has_ta and direct_assignee_col and direct_assignee_col.lower() in task_col_specs:
+                        upd_cols[direct_assignee_col] = assignee_raw
+
+                    if upd_cols:
+                        set_clause = ", ".join(
+                            f"{self._q(c)} = :u_{idx}" for idx, c in enumerate(upd_cols)
+                        )
+                        params: dict[str, Any] = {
+                            f"u_{idx}": val for idx, val in enumerate(upd_cols.values())
+                        }
+                        params["pk_val"] = _bind(existing_raw_task_id)
+                        wconn.execute(
+                            text(
+                                f"UPDATE {self._qt(tasks_table)} SET {set_clause} "
+                                f"WHERE {self._q(pk_col)} = :pk_val"
+                            ),
+                            params,
+                        )
+                    raw_task_id = existing_raw_task_id
+                    task_uuid = self._ids.remember("tasks", raw_task_id) or task_id
+                    resolved_task_code = existing_task_code or clean_task_code or f"TASK-{raw_task_id}"
+                    resolved_title = existing_title or title
+                else:
+                    ins_cols: dict[str, Any] = {title_col: title}
+                    if desc_col and desc_col.lower() in task_col_specs and description is not None:
+                        ins_cols[desc_col] = description
+                    if status_col and status_col.lower() in task_col_specs and open_state is not None:
+                        ins_cols[status_col] = open_state
+                    if est_col and est_col.lower() in task_col_specs:
+                        ins_cols[est_col] = alloc_val
+                    if rem_col and rem_col.lower() in task_col_specs:
+                        ins_cols[rem_col] = alloc_val
+                    if planned_start_col and planned_start_col.lower() in task_col_specs:
+                        ins_cols[planned_start_col] = self._format_db_dt(
+                            effective_start_utc, task_col_specs.get(planned_start_col.lower())
+                        )
+                    if deadline_col and deadline_col.lower() in task_col_specs and deadline is not None:
+                        ins_cols[deadline_col] = self._format_db_dt(
+                            deadline, task_col_specs.get(deadline_col.lower())
+                        )
+                    if prio_col and prio_col.lower() in task_col_specs:
+                        ins_cols[prio_col] = self._format_task_priority(
+                            wconn, tasks_table, prio_col, priority, task_col_specs.get(prio_col.lower())
+                        )
+                    if (
+                        comp_col
+                        and comp_col.lower() in task_col_specs
+                        and not self._is_int_col(task_col_specs.get(comp_col.lower(), {}))
+                    ):
+                        ins_cols[comp_col] = complexity.lower()
+                    if (
+                        code_col
+                        and code_col.lower() in task_col_specs
+                        and code_col.lower() != pk_col.lower()
+                        and not self._is_int_col(task_col_specs.get(code_col.lower(), {}))
+                    ):
+                        ins_cols[code_col] = clean_task_code or f"SM-{now_utc.strftime('%Y%m%d%H%M%S')}"
+                    company_col = self._col("tasks", "company_id") or (
+                        task_col_specs["company_id"]["name"] if "company_id" in task_col_specs else None
+                    )
+                    if company_col and company_col.lower() in task_col_specs:
+                        raw_cid = self._resolve_raw_company_id(wconn, company_id, emp_row)
+                        if raw_cid is not None:
+                            ins_cols[company_col] = self._coerce_col_value(
+                                raw_cid, task_col_specs.get(company_col.lower())
+                            )
+                    if "active" in task_col_specs:
+                        ins_cols[task_col_specs["active"]["name"]] = True
+                    if created_col and created_col.lower() in task_col_specs and created_col not in ins_cols:
+                        ins_cols[created_col] = self._format_db_dt(
+                            now_utc, task_col_specs.get(created_col.lower())
+                        )
+                    if updated_col and updated_col.lower() in task_col_specs and updated_col not in ins_cols:
+                        ins_cols[updated_col] = self._format_db_dt(
+                            now_utc, task_col_specs.get(updated_col.lower())
+                        )
+                    if "date_assign" in task_col_specs and task_col_specs["date_assign"]["name"] not in ins_cols:
+                        ins_cols[task_col_specs["date_assign"]["name"]] = self._format_db_dt(
+                            now_utc, task_col_specs["date_assign"]
+                        )
+                    if not has_ta and direct_assignee_col and direct_assignee_col.lower() in task_col_specs:
+                        ins_cols[direct_assignee_col] = assignee_raw
+
+                    pk_spec = task_col_specs.get(pk_col.lower())
+                    if (
+                        pk_spec is not None
+                        and not pk_spec.get("nullable", True)
+                        and pk_spec.get("default") is None
+                        and not pk_spec.get("identity")
+                        and not self._is_int_col(pk_spec)
+                        and pk_col not in ins_cols
+                    ):
+                        ins_cols[pk_col] = str(uuid4())
+
+                    self._check_required_insert_columns(
+                        tasks_table,
+                        task_col_specs,
+                        task_pk_cols,
+                        {k.lower() for k in ins_cols},
+                    )
+                    col_list = ", ".join(self._q(c) for c in ins_cols)
+                    val_list = ", ".join(f":v_{idx}" for idx in range(len(ins_cols)))
+                    ins_params = {f"v_{idx}": val for idx, val in enumerate(ins_cols.values())}
+                    ins_sql = (
+                        f"INSERT INTO {self._qt(tasks_table)} ({col_list}) "
+                        f"VALUES ({val_list}) RETURNING {self._q(pk_col)}"
+                    )
+                    res = wconn.execute(text(ins_sql), ins_params)
+                    raw_task_id = res.scalar()
+                    if raw_task_id is None:
+                        raw_task_id = getattr(res, "lastrowid", None)
+                    if raw_task_id is None:
+                        raise ReadOnlySourceError(
+                            f"Insert into '{tasks_table}' succeeded without returning a primary key."
+                        )
+                    task_uuid = self._ids.remember("tasks", raw_task_id)
+                    if task_uuid is None:
+                        task_uuid = uuid5(NAMESPACE_URL, f"foreign-db/tasks/{raw_task_id}")
+                    resolved_task_code = (
+                        str(ins_cols[code_col])
+                        if (code_col and code_col in ins_cols)
+                        else f"TASK-{raw_task_id}"
+                    )
+                    resolved_title = title
+
+                if has_ta and ta_tm.actual_table:
+                    ta_tbl = ta_tm.actual_table
+                    ta_task_col = ta_tm.col("task_id") or ""
+                    ta_emp_col = ta_tm.col("employee_id") or ""
+                    ta_st_col = ta_tm.col("assignment_status")
+                    coerced_tid = self._coerce_col_value(
+                        raw_task_id, ta_col_specs.get(ta_task_col.lower())
+                    )
+
+                    # Detect & remove previous assignee(s) when reassigning an existing task.
+                    if existing_raw_task_id is not None:
+                        cur_links = run(
+                            wconn,
+                            f"SELECT {self._q(ta_emp_col)} AS emp_ref, "
+                            f"{_or_null(self._q(ta_st_col) if (ta_st_col and ta_st_col.lower() in ta_col_specs) else None)} AS a_status "
+                            f"FROM {self._qt(ta_tbl)} WHERE {self._q(ta_task_col)} = :tid",
+                            {"tid": _bind(coerced_tid)},
+                        )
+                        active_other_links: list[tuple[Any, UUID | None]] = []
+                        for lr in cur_links:
+                            if lr.get("a_status") is not None and assignment_status(lr["a_status"]) in (
+                                AssignmentStatus.COMPLETED,
+                                AssignmentStatus.CANCELLED,
+                            ):
+                                continue
+                            raw_ref = lr.get("emp_ref")
+                            prev_uid = emp_repo.resolve_employee_ref(
+                                raw_ref, col_name=ta_emp_col, table_name=ta_tbl
+                            )
+                            if prev_uid != employee_id and str(raw_ref) != str(assignee_raw):
+                                active_other_links.append((raw_ref, prev_uid))
+
+                        if previous_employee_id is not None and previous_employee_id != employee_id:
+                            prev_raw = self._coerce_col_value(
+                                self._resolve_assignee_raw_value(
+                                    previous_employee_id, target_table=ta_tbl, target_col=ta_emp_col
+                                ),
+                                ta_col_specs.get(ta_emp_col.lower()),
+                            )
+                            del_res = wconn.execute(
+                                text(
+                                    f"DELETE FROM {self._qt(ta_tbl)} "
+                                    f"WHERE {self._q(ta_task_col)} = :tid AND {self._q(ta_emp_col)} = :prev_eid"
+                                ),
+                                {"tid": _bind(coerced_tid), "prev_eid": _bind(prev_raw)},
+                            )
+                            if getattr(del_res, "rowcount", 0) or any(
+                                uid == previous_employee_id for _, uid in active_other_links
+                            ):
+                                reassigned_from_employee_id = str(previous_employee_id)
+                                reassigned_from_employee_name = emp_name_by_uid.get(previous_employee_id)
+                        elif active_other_links:
+                            first_prev_uid = next(
+                                (uid for _, uid in active_other_links if uid is not None), None
+                            )
+                            if first_prev_uid is not None:
+                                reassigned_from_employee_id = str(first_prev_uid)
+                                reassigned_from_employee_name = emp_name_by_uid.get(first_prev_uid)
+                            wconn.execute(
+                                text(
+                                    f"DELETE FROM {self._qt(ta_tbl)} "
+                                    f"WHERE {self._q(ta_task_col)} = :tid AND {self._q(ta_emp_col)} <> :new_eid"
+                                ),
+                                {"tid": _bind(coerced_tid), "new_eid": _bind(assignee_raw)},
+                            )
+
+                    dup_row = wconn.execute(
+                        text(
+                            f"SELECT 1 FROM {self._qt(ta_tbl)} "
+                            f"WHERE {self._q(ta_task_col)} = :tid AND {self._q(ta_emp_col)} = :eid LIMIT 1"
+                        ),
+                        {"tid": _bind(coerced_tid), "eid": _bind(assignee_raw)},
+                    ).first()
+                    if dup_row is None:
+                        ta_ins: dict[str, Any] = {
+                            ta_task_col: coerced_tid,
+                            ta_emp_col: assignee_raw,
+                        }
+                        if (
+                            ta_st_col
+                            and ta_st_col.lower() in ta_col_specs
+                            and not self._is_int_col(ta_col_specs.get(ta_st_col.lower(), {}))
+                        ):
+                            ta_ins[ta_st_col] = "ACTIVE"
+                        ta_alloc_col = ta_tm.col("allocated_hours")
+                        if ta_alloc_col and ta_alloc_col.lower() in ta_col_specs:
+                            ta_ins[ta_alloc_col] = alloc_val
+                        ta_rem_col = ta_tm.col("remaining_estimated_hours")
+                        if ta_rem_col and ta_rem_col.lower() in ta_col_specs:
+                            ta_ins[ta_rem_col] = alloc_val
+                        ta_start_col = ta_tm.col("planned_start")
+                        if ta_start_col and ta_start_col.lower() in ta_col_specs:
+                            ta_ins[ta_start_col] = self._format_db_dt(
+                                effective_start_utc, ta_col_specs.get(ta_start_col.lower())
+                            )
+                        ta_end_col = ta_tm.col("planned_end")
+                        if ta_end_col and ta_end_col.lower() in ta_col_specs and deadline is not None:
+                            ta_ins[ta_end_col] = self._format_db_dt(
+                                deadline, ta_col_specs.get(ta_end_col.lower())
+                            )
+                        ta_assigned_col = ta_tm.col("assigned_at")
+                        if ta_assigned_col and ta_assigned_col.lower() in ta_col_specs:
+                            ta_ins[ta_assigned_col] = self._format_db_dt(
+                                now_utc, ta_col_specs.get(ta_assigned_col.lower())
+                            )
+                        for ts_name in ("create_date", "write_date", "created_at", "updated_at"):
+                            if ts_name in ta_col_specs:
+                                actual_ts = ta_col_specs[ts_name]["name"]
+                                if actual_ts not in ta_ins:
+                                    ta_ins[actual_ts] = self._format_db_dt(now_utc, ta_col_specs[ts_name])
+
+                        for pk_low in ta_pk_cols:
+                            pk_spec = ta_col_specs.get(pk_low)
+                            if (
+                                pk_spec is not None
+                                and not pk_spec.get("nullable", True)
+                                and pk_spec.get("default") is None
+                                and not pk_spec.get("identity")
+                                and not self._is_int_col(pk_spec)
+                                and pk_spec["name"] not in ta_ins
+                            ):
+                                ta_ins[pk_spec["name"]] = str(uuid4())
+
+                        self._check_required_insert_columns(
+                            ta_tbl,
+                            ta_col_specs,
+                            ta_pk_cols,
+                            {k.lower() for k in ta_ins},
+                        )
+                        t_cols = ", ".join(self._q(c) for c in ta_ins)
+                        t_vals = ", ".join(f":tv_{idx}" for idx in range(len(ta_ins)))
+                        ta_params = {f"tv_{idx}": val for idx, val in enumerate(ta_ins.values())}
+                        conflict_clause = " ON CONFLICT DO NOTHING" if self._dialect == "postgresql" else ""
+                        wconn.execute(
+                            text(
+                                f"INSERT INTO {self._qt(ta_tbl)} ({t_cols}) VALUES ({t_vals}){conflict_clause}"
+                            ),
+                            ta_params,
+                        )
+                    else:
+                        ta_upd: dict[str, Any] = {}
+                        if (
+                            ta_st_col
+                            and ta_st_col.lower() in ta_col_specs
+                            and not self._is_int_col(ta_col_specs.get(ta_st_col.lower(), {}))
+                        ):
+                            ta_upd[ta_st_col] = "ACTIVE"
+                        ta_alloc_col = ta_tm.col("allocated_hours")
+                        if ta_alloc_col and ta_alloc_col.lower() in ta_col_specs:
+                            ta_upd[ta_alloc_col] = alloc_val
+                        ta_rem_col = ta_tm.col("remaining_estimated_hours")
+                        if ta_rem_col and ta_rem_col.lower() in ta_col_specs:
+                            ta_upd[ta_rem_col] = alloc_val
+                        ta_start_col = ta_tm.col("planned_start")
+                        if ta_start_col and ta_start_col.lower() in ta_col_specs:
+                            ta_upd[ta_start_col] = self._format_db_dt(
+                                effective_start_utc, ta_col_specs.get(ta_start_col.lower())
+                            )
+                        ta_end_col = ta_tm.col("planned_end")
+                        if ta_end_col and ta_end_col.lower() in ta_col_specs and deadline is not None:
+                            ta_upd[ta_end_col] = self._format_db_dt(
+                                deadline, ta_col_specs.get(ta_end_col.lower())
+                            )
+                        if ta_upd:
+                            set_ta = ", ".join(
+                                f"{self._q(c)} = :tu_{idx}" for idx, c in enumerate(ta_upd)
+                            )
+                            ta_upd_params: dict[str, Any] = {
+                                f"tu_{idx}": val for idx, val in enumerate(ta_upd.values())
+                            }
+                            ta_upd_params["tid"] = _bind(coerced_tid)
+                            ta_upd_params["eid"] = _bind(assignee_raw)
+                            wconn.execute(
+                                text(
+                                    f"UPDATE {self._qt(ta_tbl)} SET {set_ta} "
+                                    f"WHERE {self._q(ta_task_col)} = :tid AND {self._q(ta_emp_col)} = :eid"
+                                ),
+                                ta_upd_params,
+                            )
+        except (ReadOnlySourceError, ValueError, NotFoundError):
+            raise
+        except SQLAlchemyError as exc:
+            raise ReadOnlySourceError(
+                f"Connected database rejected adaptive task assignment write: {type(exc).__name__}"
+            ) from exc
+
+        self._invalidate_caches()
+        return {
+            "task_id": str(task_uuid),
+            "task_code": resolved_task_code,
+            "title": resolved_title,
+            "status": "IN_PROGRESS",
+            "employee_id": str(employee_id),
+            "assigned_at": now_utc.isoformat(),
+            "reassigned_from_employee_id": reassigned_from_employee_id,
+            "reassigned_from_employee_name": reassigned_from_employee_name,
+        }
+
+    def unassign_task_adaptive(
+        self,
+        *,
+        company_id: UUID,
+        task_id: UUID,
+        employee_id: UUID | None = None,
+    ) -> dict[str, Any]:
+        if not self._has("tasks"):
+            raise ReadOnlySourceError("No mapped tasks table is available for adaptive unassignment.")
+        tasks_table = self._table("tasks")
+        pk_col = self._col("tasks", "id")
+        if not pk_col:
+            raise ReadOnlySourceError("Mapped tasks table is missing id column.")
+
+        raw_task_id = self._ids.resolve("tasks", task_id)
+        if raw_task_id is None:
+            for r in self.rows():
+                if r.get("_uid") == task_id:
+                    raw_task_id = r.get("rid")
+                    break
+        if raw_task_id is None:
+            raise NotFoundError(f"Task {task_id} not found")
+
+        ta_tm = self._tm("task_assignments")
+        has_ta = bool(
+            self._has("task_assignments")
+            and ta_tm.actual_table
+            and ta_tm.col("task_id")
+            and ta_tm.col("employee_id")
+        )
+        direct_assignee_col = self._col("tasks", "assignee_id")
+        if not has_ta and not direct_assignee_col:
+            raise ReadOnlySourceError(
+                "No task_assignments table or direct tasks.assignee_id column is mapped for unassignment."
+            )
+
+        assignee_raw: Any = None
+        if employee_id is not None:
+            target_tbl = (ta_tm.actual_table or "") if has_ta else tasks_table
+            target_emp_col = (ta_tm.col("employee_id") or "") if has_ta else (direct_assignee_col or "")
+            assignee_raw = self._resolve_assignee_raw_value(
+                employee_id, target_table=target_tbl, target_col=target_emp_col
+            )
+
+        try:
+            with self._c.engine.begin() as wconn:
+                if has_ta and ta_tm.actual_table:
+                    ta_tbl = ta_tm.actual_table
+                    ta_task_col = ta_tm.col("task_id") or ""
+                    ta_emp_col = ta_tm.col("employee_id") or ""
+                    params: dict[str, Any] = {"tid": _bind(raw_task_id)}
+                    where = f"{self._q(ta_task_col)} = :tid"
+                    if assignee_raw is not None:
+                        where += f" AND {self._q(ta_emp_col)} = :eid"
+                        params["eid"] = _bind(assignee_raw)
+                    wconn.execute(text(f"DELETE FROM {self._qt(ta_tbl)} WHERE {where}"), params)
+                elif direct_assignee_col:
+                    params = {"tid": _bind(raw_task_id)}
+                    where = f"{self._q(pk_col)} = :tid"
+                    if assignee_raw is not None:
+                        where += f" AND {self._q(direct_assignee_col)} = :eid"
+                        params["eid"] = _bind(assignee_raw)
+                    wconn.execute(
+                        text(
+                            f"UPDATE {self._qt(tasks_table)} SET {self._q(direct_assignee_col)} = NULL "
+                            f"WHERE {where}"
+                        ),
+                        params,
+                    )
+        except (ReadOnlySourceError, ValueError, NotFoundError):
+            raise
+        except SQLAlchemyError as exc:
+            raise ReadOnlySourceError(
+                f"Connected database rejected adaptive task unassignment write: {type(exc).__name__}"
+            ) from exc
+
+        self._invalidate_caches()
+        return {"status": "unassigned", "task_id": str(task_id)}
+
+    def list_assigned_tasks_adaptive(self, company_id: UUID, limit: int = 100) -> list[dict[str, Any]]:
+        if not self._has("tasks") or not self._col("tasks", "id"):
+            return []
+        emp_repo = self._employees()
+        emp_by_uid: dict[UUID, Employee] = {e.id: e for e in emp_repo.filtered()}
+        if not emp_by_uid:
+            return []
+
+        task_rows = self.rows()
+        task_by_uid: dict[UUID, tuple[dict[str, Any], TaskRecord]] = {}
+        for row in task_rows:
+            rec = self._to_domain(row)
+            if rec is None or rec.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
+                continue
+            task_by_uid[rec.id] = (row, rec)
+        if not task_by_uid:
+            return []
+
+        entries: list[tuple[datetime, int, dict[str, Any]]] = []
+        epoch = datetime.min.replace(tzinfo=UTC)
+        ta_tm = self._tm("task_assignments")
+        has_ta = bool(
+            self._has("task_assignments")
+            and ta_tm.actual_table
+            and ta_tm.col("task_id")
+            and ta_tm.col("employee_id")
+        )
+        seen_pairs: set[tuple[UUID, UUID]] = set()
+
+        def _build_entry(
+            *,
+            aid: str,
+            task_rec: TaskRecord,
+            emp: Employee,
+            alloc_h: float | None,
+            rem_h: float | None,
+            prog_pct: int,
+            assigned_dt: datetime | None,
+            order_hint: int,
+        ) -> None:
+            est_h = task_rec.estimated_hours
+            resolved_alloc = alloc_h if alloc_h is not None else est_h
+            resolved_rem = rem_h if rem_h is not None else task_rec.remaining_estimated_hours
+            comp_val = task_rec.complexity.value if task_rec.complexity else None
+            if comp_val is None and est_h is not None and est_h > 0:
+                if est_h <= 4.0:
+                    comp_val = TaskComplexity.LOW.value
+                elif est_h <= 12.0:
+                    comp_val = TaskComplexity.MEDIUM.value
+                elif est_h <= 24.0:
+                    comp_val = TaskComplexity.HIGH.value
+                else:
+                    comp_val = TaskComplexity.CRITICAL.value
+            sort_ts = assigned_dt.astimezone(UTC) if assigned_dt is not None else (
+                task_rec.started_at.astimezone(UTC) if task_rec.started_at is not None else epoch
+            )
+            entries.append(
+                (
+                    sort_ts,
+                    order_hint,
+                    {
+                        "assignment_id": aid,
+                        "task_id": str(task_rec.id),
+                        "task_code": task_rec.task_code,
+                        "title": task_rec.title,
+                        "description": task_rec.description,
+                        "priority": (task_rec.priority.value if task_rec.priority else "medium"),
+                        "complexity": comp_val or "medium",
+                        "status": task_rec.status.value,
+                        "task_status": task_rec.status.value,
+                        "assignment_status": "ACTIVE",
+                        "estimated_hours": est_h,
+                        "allocated_hours": resolved_alloc,
+                        "remaining_hours": resolved_rem,
+                        "remaining_estimated_hours": resolved_rem,
+                        "progress_percent": prog_pct,
+                        "deadline": task_rec.deadline.isoformat() if task_rec.deadline else None,
+                        "assigned_at": assigned_dt.isoformat() if assigned_dt else None,
+                        "employee_id": str(emp.id),
+                        "employee_code": emp.employee_code,
+                        "employee_name": emp.full_name,
+                        "job_title": emp.job_title,
+                        "department_name": emp.department_name,
+                        "team_name": emp.team_name,
+                        "project_name": task_rec.project_name,
+                        "is_blocked": task_rec.is_blocked,
+                        "scheduled_slots": [],
+                    },
+                )
+            )
+
+        if has_ta and ta_tm.actual_table:
+            ta_tbl = ta_tm.actual_table
+            ta_task_c = ta_tm.col("task_id") or ""
+            ta_emp_c = ta_tm.col("employee_id") or ""
+            ta_cols = self._schema_columns_for_tables((ta_tbl,)).get(ta_tbl, {})
+            ta_id_c = ta_tm.col("id") or ta_cols.get("id")
+            ta_status_c = ta_tm.col("assignment_status")
+            ta_alloc_c = ta_tm.col("allocated_hours")
+            ta_rem_c = ta_tm.col("remaining_estimated_hours")
+            ta_prog_c = ta_tm.col("progress_percent")
+            ta_assigned_c = (
+                ta_tm.col("assigned_at")
+                or ta_cols.get("create_date")
+                or ta_cols.get("write_date")
+                or ta_cols.get("created_at")
+            )
+            if ta_id_c:
+                order_sql = f" ORDER BY {self._q(ta_id_c)} DESC"
+            elif ta_assigned_c:
+                order_sql = f" ORDER BY {self._q(ta_assigned_c)} DESC"
+            else:
+                order_sql = f" ORDER BY {self._q(ta_task_c)} DESC"
+            ta_sql = (
+                f"SELECT {_or_null(self._q(ta_id_c) if ta_id_c else None)} AS aid, "
+                f"{self._q(ta_task_c)} AS task_rid, {self._q(ta_emp_c)} AS emp_ref, "
+                f"{_or_null(self._q(ta_status_c) if ta_status_c else None)} AS a_status, "
+                f"{_or_null(self._q(ta_alloc_c) if ta_alloc_c else None)} AS alloc_h, "
+                f"{_or_null(self._q(ta_rem_c) if ta_rem_c else None)} AS rem_h, "
+                f"{_or_null(self._q(ta_prog_c) if ta_prog_c else None)} AS prog_pct, "
+                f"{_or_null(self._q(ta_assigned_c) if ta_assigned_c else None)} AS assigned_at "
+                f"FROM {self._qt(ta_tbl)}{order_sql} LIMIT {MAX_ROWS}"
+            )
+            for idx, r in enumerate(run(self._c, ta_sql)):
+                if r.get("a_status") is not None and assignment_status(r["a_status"]) in (
+                    AssignmentStatus.COMPLETED,
+                    AssignmentStatus.CANCELLED,
+                ):
+                    continue
+                t_uid = self._ids.remember("tasks", r.get("task_rid"))
+                if t_uid is None or t_uid not in task_by_uid:
+                    continue
+                e_uid = emp_repo.resolve_employee_ref(
+                    r.get("emp_ref"), col_name=ta_emp_c, table_name=ta_tbl
+                )
+                if e_uid is None or e_uid not in emp_by_uid:
+                    continue
+                if (t_uid, e_uid) in seen_pairs:
+                    continue
+                seen_pairs.add((t_uid, e_uid))
+                _, task_rec = task_by_uid[t_uid]
+                emp = emp_by_uid[e_uid]
+                raw_aid = r.get("aid")
+                aid_str = (
+                    str(self._ids.remember("task_assignments", raw_aid))
+                    if raw_aid is not None
+                    else str(uuid5(NAMESPACE_URL, f"foreign-db/assignment/{t_uid}/{e_uid}"))
+                )
+                prog = as_int(r.get("prog_pct"))
+                _build_entry(
+                    aid=aid_str,
+                    task_rec=task_rec,
+                    emp=emp,
+                    alloc_h=as_float(r.get("alloc_h")),
+                    rem_h=as_float(r.get("rem_h")),
+                    prog_pct=max(0, min(100, prog)) if prog is not None else task_rec.progress_percent,
+                    assigned_dt=as_datetime(r.get("assigned_at")),
+                    order_hint=int(raw_aid) if isinstance(raw_aid, int) else -idx,
+                )
+        elif self._col("tasks", "assignee_id"):
+            assignee_c = self._col("tasks", "assignee_id") or ""
+            tasks_tbl = self._table("tasks")
+            for idx, (t_uid, (row, task_rec)) in enumerate(task_by_uid.items()):
+                if row.get("assignee_id") is None:
+                    continue
+                e_uid = emp_repo.resolve_employee_ref(
+                    row["assignee_id"], col_name=assignee_c, table_name=tasks_tbl
+                )
+                if e_uid is None or e_uid not in emp_by_uid:
+                    continue
+                emp = emp_by_uid[e_uid]
+                aid_str = str(uuid5(NAMESPACE_URL, f"foreign-db/assignment/{t_uid}/{e_uid}"))
+                rid = row.get("rid")
+                _build_entry(
+                    aid=aid_str,
+                    task_rec=task_rec,
+                    emp=emp,
+                    alloc_h=task_rec.estimated_hours,
+                    rem_h=task_rec.remaining_estimated_hours,
+                    prog_pct=task_rec.progress_percent,
+                    assigned_dt=task_rec.started_at,
+                    order_hint=int(rid) if isinstance(rid, int) else -idx,
+                )
+
+        entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [item[2] for item in entries[: max(1, limit)]]
 
 
 def _bind(value: Any) -> Any:
@@ -4368,6 +5454,40 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                     t_priority_expr = pr_lkp[1]
                 extra_join_sql = (" " + " ".join(extra_joins)) if extra_joins else ""
 
+                where_sql = ""
+                query_params: dict[str, Any] = {}
+                if 0 < len(wanted) <= 200 and emp_repo.is_user_id_column(
+                    emp_col, table_name=ta.actual_table
+                ):
+                    emp_rows_all = emp_repo.rows()
+                    raw_user_vals: list[Any] = []
+                    seen_u: set[str] = set()
+                    for er in emp_rows_all:
+                        if er.get("_uid") not in wanted:
+                            continue
+                        uval = er.get("user_id")
+                        if uval is not None:
+                            ukey = str(uval).strip()
+                            if ukey and ukey not in seen_u:
+                                seen_u.add(ukey)
+                                raw_user_vals.append(uval)
+                    use_int = all(isinstance(v, int) for v in raw_user_vals) if raw_user_vals else True
+                    for u_key, e_uid in emp_repo._user_id_map.items():
+                        if e_uid in wanted and u_key not in seen_u:
+                            seen_u.add(u_key)
+                            raw_user_vals.append(
+                                int(u_key) if (use_int and u_key.lstrip("-").isdigit()) else u_key
+                            )
+                    if not raw_user_vals:
+                        return {}
+                    ph = ", ".join(f":u_{i}" for i in range(len(raw_user_vals)))
+                    query_params = {f"u_{i}": _bind(v) for i, v in enumerate(raw_user_vals)}
+                    where_sql = (
+                        f" WHERE ta.{self._q(task_fk)} IN ("
+                        f"SELECT {self._q(task_fk)} FROM {self._qt(ta.actual_table)} "
+                        f"WHERE {self._q(emp_col)} IN ({ph}))"
+                    )
+
                 sql = (
                     f"SELECT ta.{self._q(emp_col)} AS emp, "
                     f"t.{self._q(task_pk)} AS task_rid, "
@@ -4393,9 +5513,10 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                     f"{self._expr_or_null('tasks', 'project_id', 't')} AS project_id "
                     f"FROM {self._qt(ta.actual_table)} AS ta "
                     f"JOIN {self._qt(tasks.actual_table)} AS t "
-                    f"ON t.{self._q(task_pk)} = ta.{self._q(task_fk)}{extra_join_sql} LIMIT {MAX_ROWS}"
+                    f"ON t.{self._q(task_pk)} = ta.{self._q(task_fk)}{extra_join_sql}"
+                    f"{where_sql} ORDER BY t.{self._q(task_pk)} DESC LIMIT {MAX_ROWS}"
                 )
-                rows = run(self._c, sql)
+                rows = run(self._c, sql, query_params)
 
                 def _resolve_row_status(r: dict[str, Any]) -> tuple[AssignmentStatus, TaskStatus | None]:
                     t_st = task_status(r.get("task_status")) if r.get("task_status") is not None else None
@@ -4600,41 +5721,88 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
         return out
 
     def get_holidays(self, company_id: UUID, start: date, end: date) -> list[Holiday]:
-        if not self._has("holidays"):
+        tbl: str | None = None
+        date_col: str | None = None
+        end_col: str | None = None
+        name_col: str | None = None
+        resource_col: str | None = None
+
+        if self._has("holidays"):
+            h = self._tm("holidays")
+            tbl = h.actual_table
+            date_col = h.col("holiday_date")
+            end_col = h.col("end_date")
+            name_col = h.col("name")
+            resource_col = h.col("resource_id")
+
+        # Fallback for Odoo schemas whose cached schema_mapping.json has holidays=null.
+        if tbl is None:
+            for cand in self._catalog_tables():
+                _, base = split_table_ref(cand)
+                if base.lower() == "resource_calendar_leaves":
+                    tbl = cand
+                    break
+
+        if not tbl:
             return []
-        h = self._tm("holidays")
-        date_col = h.col("holiday_date")
-        if not date_col or not h.actual_table:
+
+        tbl_cols = self._schema_columns_for_tables((tbl,)).get(tbl, {})
+        if not date_col:
+            date_col = tbl_cols.get("holiday_date") or tbl_cols.get("date_from") or tbl_cols.get("date")
+        if not date_col:
             return []
-        name_col = h.col("name")
+        if not end_col:
+            end_col = tbl_cols.get("date_to") or tbl_cols.get("end_date")
+        if not name_col:
+            name_col = tbl_cols.get("name") or tbl_cols.get("title") or tbl_cols.get("label")
+        if not resource_col and "resource_id" in tbl_cols:
+            resource_col = tbl_cols["resource_id"]
+
+        where_parts: list[str] = []
+        if resource_col:
+            # In Odoo resource_calendar_leaves, public holidays have resource_id IS NULL.
+            where_parts.append(f"{self._q(resource_col)} IS NULL")
+
         base_sql = (
             f"SELECT {self._q(date_col)} AS holiday_date, "
+            f"{_or_null(self._q(end_col) if end_col else None)} AS end_date, "
             f"{_or_null(self._q(name_col) if name_col else None)} AS holiday_name "
-            f"FROM {self._qt(h.actual_table)}"
+            f"FROM {self._qt(tbl)}"
         )
+        pg_where = list(where_parts)
         if self._dialect == "postgresql":
+            if end_col:
+                pg_where.append(f"{self._q(end_col)} >= :start AND {self._q(date_col)} <= :end_limit")
+            else:
+                pg_where.append(f"{self._q(date_col)} >= :start AND {self._q(date_col)} <= :end_limit")
             try:
                 rows = run(
                     self._c,
-                    f"{base_sql} WHERE {self._q(date_col)} >= :start AND {self._q(date_col)} <= :end LIMIT {MAX_ROWS}",
-                    {"start": start, "end": end},
+                    f"{base_sql} WHERE {' AND '.join(pg_where)} LIMIT {MAX_ROWS}",
+                    {"start": start, "end_limit": end + timedelta(days=1)},
                 )
             except Exception:
-                rows = run(self._c, f"{base_sql} LIMIT {MAX_ROWS}")
+                w_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+                rows = run(self._c, f"{base_sql}{w_sql} LIMIT {MAX_ROWS}")
         else:
-            rows = run(self._c, f"{base_sql} LIMIT {MAX_ROWS}")
-        out: list[Holiday] = []
+            w_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+            rows = run(self._c, f"{base_sql}{w_sql} LIMIT {MAX_ROWS}")
+
+        by_day: dict[date, Holiday] = {}
         for row in rows:
-            day = as_date(row.get("holiday_date"))
-            if day is not None and start <= day <= end:
-                out.append(
-                    Holiday(
-                        holiday_date=day,
-                        name=as_text(row.get("holiday_name"), 200) or "Holiday",
-                    )
-                )
-        out.sort(key=lambda x: x.holiday_date)
-        return out
+            d_start = as_date(row.get("holiday_date"))
+            if d_start is None:
+                continue
+            d_end = as_date(row.get("end_date")) or d_start
+            if d_end < d_start:
+                d_end = d_start
+            h_name = as_text(row.get("holiday_name"), 200) or "Holiday"
+            cur = max(d_start, start)
+            limit_day = min(d_end, end, d_start + timedelta(days=31))
+            while cur <= limit_day:
+                by_day.setdefault(cur, Holiday(holiday_date=cur, name=h_name))
+                cur += timedelta(days=1)
+        return sorted(by_day.values(), key=lambda x: x.holiday_date)
 
     def get_attendance_summary_stats(
         self,
@@ -4649,12 +5817,19 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
         otherwise falls back to recorded history so historical DB snapshots never display zeros.
         """
         if not employee_ids:
+            as_of_iso = as_of.date().isoformat()
             return {
                 "days_present": {},
                 "hours_worked": {},
                 "leave_days": {},
                 "attendance_period": "Last 30 days",
                 "is_historical": False,
+                "as_of_date": as_of_iso,
+                "present_today_count": 0,
+                "checked_out_today_count": 0,
+                "on_leave_today_count": 0,
+                "absent_or_unrecorded_today_count": 0,
+                "by_employee": {},
             }
 
         wanted = set(employee_ids)
@@ -4962,12 +6137,195 @@ class AdaptiveWorkforceRepository(AdaptiveRepository):
                 leave_days_float[uid] += days_val
 
         leave_days = {uid: round(leave_days_float.get(uid, 0.0)) for uid in employee_ids}
+
+        # 7. Enrich per-employee today presence, check-in/check-out, worked hours, and last attendance date.
+        as_of_utc = as_of.astimezone(UTC) if as_of.tzinfo is not None else as_of.replace(tzinfo=UTC)
+        as_of_date_str = as_of_utc.date().isoformat()
+
+        emp_tz_map: dict[UUID, str] = {}
+        for erow in emp_repo.rows():
+            euid = erow.get("_uid")
+            if euid in wanted:
+                emp_tz_map[euid] = as_text(erow.get("timezone"), 60) or self._tz
+
+        schedules_map = self._schedule(employee_ids)
+        holiday_dates = {
+            h.holiday_date
+            for h in self.get_holidays(
+                self._company_id(),
+                as_of_utc.date() - timedelta(days=1),
+                as_of_utc.date() + timedelta(days=1),
+            )
+        }
+
+        # Approved leaves covering today
+        on_leave_today: set[UUID] = set()
+        if lv_has and lv_tbl:
+            for uid, emp_leaves in self._leaves(employee_ids, as_of_utc - timedelta(days=1)).items():
+                if uid not in wanted:
+                    continue
+                for lv in emp_leaves:
+                    if lv.status == LeaveStatus.APPROVED and lv.start_at <= as_of_utc < lv.end_at:
+                        on_leave_today.add(uid)
+                        break
+
+        # Last attendance date across full history (single lightweight GROUP BY when attendance table exists)
+        last_att_by_emp: dict[UUID, date] = {}
+        for uid, dates_set in att_dates.items():
+            if dates_set:
+                last_att_by_emp[uid] = max(dates_set)
+        if at_has and at_tbl and at_emp_col:
+            date_expr = (
+                self._q(at_date_col) if at_date_col else (self._q(at_cin_col) if at_cin_col else None)
+            )
+            if date_expr:
+                try:
+                    for mr in run(
+                        self._c,
+                        f"SELECT {self._q(at_emp_col)} AS emp, MAX({date_expr}) AS max_dt "
+                        f"FROM {self._qt(at_tbl)} GROUP BY {self._q(at_emp_col)} LIMIT {MAX_ROWS}",
+                    ):
+                        uid = emp_repo.resolve_employee_ref(
+                            mr.get("emp"), col_name=at_emp_col, table_name=at_tbl
+                        )
+                        if uid in wanted:
+                            md = as_date(mr.get("max_dt"))
+                            if md is not None and (uid not in last_att_by_emp or md > last_att_by_emp[uid]):
+                                last_att_by_emp[uid] = md
+                except Exception:
+                    logger.debug("MAX attendance date lookup skipped", exc_info=True)
+
+        # Group today-window attendance rows (also check optional status column on attendance table)
+        att_rows_by_emp: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
+        for r in att_rows:
+            att_rows_by_emp[r["_uid"]].append(r)
+
+        att_status_col = at_cols.get("status") or at_cols.get("attendance_status")
+        today_status_by_emp: dict[UUID, AttendanceStatus] = {}
+        if at_has and at_tbl and at_emp_col and att_status_col:
+            date_expr = _or_null(
+                self._q(at_date_col) if at_date_col else (self._q(at_cin_col) if at_cin_col else None)
+            )
+            try:
+                for sr in run(
+                    self._c,
+                    f"SELECT {self._q(at_emp_col)} AS emp, {date_expr} AS work_date, "
+                    f"{self._q(att_status_col)} AS att_status "
+                    f"FROM {self._qt(at_tbl)} LIMIT {MAX_ROWS}",
+                ):
+                    uid = emp_repo.resolve_employee_ref(
+                        sr.get("emp"), col_name=at_emp_col, table_name=at_tbl
+                    )
+                    if uid not in wanted:
+                        continue
+                    wd = as_date(sr.get("work_date"))
+                    if wd is None:
+                        continue
+                    tz_name = emp_tz_map.get(uid, self._tz)
+                    try:
+                        local_d = as_of_utc.astimezone(ZoneInfo(tz_name)).date()
+                    except ZoneInfoNotFoundError:
+                        local_d = as_of_utc.date()
+                    if wd == local_d and sr.get("att_status") is not None:
+                        today_status_by_emp[uid] = attendance_status(sr.get("att_status"))
+            except Exception:
+                logger.debug("Attendance status column lookup skipped", exc_info=True)
+
+        epoch = datetime.min.replace(tzinfo=UTC)
+        by_employee: dict[UUID, dict[str, Any]] = {}
+        present_today_count = 0
+        checked_out_today_count = 0
+        on_leave_today_count = 0
+        absent_or_unrecorded_today_count = 0
+
+        for uid in employee_ids:
+            tz_name = emp_tz_map.get(uid, self._tz)
+            try:
+                emp_tz = ZoneInfo(tz_name)
+            except ZoneInfoNotFoundError:
+                emp_tz = ZoneInfo("UTC")
+            local_today = as_of_utc.astimezone(emp_tz).date()
+
+            today_rows = [r for r in att_rows_by_emp.get(uid, ()) if r.get("_work_date") == local_today]
+            today_cin: datetime | None = None
+            today_cout: datetime | None = None
+            today_worked: float | None = None
+            explicit_att_status = today_status_by_emp.get(uid)
+
+            if today_rows:
+                parsed_sessions: list[tuple[bool, datetime, datetime, datetime | None, datetime | None, float | None]] = []
+                total_wh = 0.0
+                has_wh = False
+                for tr in today_rows:
+                    cin = as_datetime(tr.get("check_in"))
+                    cout = as_datetime(tr.get("check_out"))
+                    wh = as_float(tr.get("worked_hours"))
+                    if wh is None and cin is not None and cout is not None and cout > cin:
+                        wh = (cout - cin).total_seconds() / 3600.0
+                    if wh is not None and wh >= 0.0:
+                        total_wh += wh
+                        has_wh = True
+                    is_open = cin is not None and cout is None
+                    parsed_sessions.append((is_open, cin or epoch, cout or epoch, cin, cout, wh))
+                parsed_sessions.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+                _, _, _, today_cin, today_cout, _ = parsed_sessions[0]
+                if has_wh:
+                    today_worked = round(total_wh, 2)
+                elif today_cin is not None and today_cout is None and as_of_utc > today_cin:
+                    today_worked = round(max(0.0, (as_of_utc - today_cin).total_seconds() / 3600.0), 2)
+
+            if uid in on_leave_today or explicit_att_status == AttendanceStatus.ON_LEAVE:
+                presence_val = PresenceStatus.ON_LEAVE.value
+            elif explicit_att_status == AttendanceStatus.ABSENT:
+                presence_val = PresenceStatus.ABSENT.value
+            elif today_rows:
+                if today_cin is not None and today_cout is None:
+                    presence_val = PresenceStatus.PRESENT.value
+                elif today_cout is not None:
+                    presence_val = PresenceStatus.CHECKED_OUT.value
+                else:
+                    presence_val = PresenceStatus.PRESENT.value
+            else:
+                sched_days = schedules_map.get(uid, ())
+                scheduled_today = any(d.weekday == local_today.weekday() for d in sched_days)
+                if not scheduled_today or local_today in holiday_dates:
+                    presence_val = PresenceStatus.NOT_SCHEDULED.value
+                else:
+                    presence_val = PresenceStatus.NO_RECORD.value
+
+            is_present_today = presence_val == PresenceStatus.PRESENT.value
+            if presence_val == PresenceStatus.PRESENT.value:
+                present_today_count += 1
+            elif presence_val == PresenceStatus.CHECKED_OUT.value:
+                checked_out_today_count += 1
+            elif presence_val == PresenceStatus.ON_LEAVE.value:
+                on_leave_today_count += 1
+            elif presence_val in (PresenceStatus.ABSENT.value, PresenceStatus.NO_RECORD.value):
+                absent_or_unrecorded_today_count += 1
+
+            last_dt = last_att_by_emp.get(uid)
+            by_employee[uid] = {
+                "present_today": is_present_today,
+                "presence_status": presence_val,
+                "today_date": local_today.isoformat(),
+                "today_check_in": today_cin.isoformat() if today_cin is not None else None,
+                "today_check_out": today_cout.isoformat() if today_cout is not None else None,
+                "today_worked_hours": today_worked,
+                "last_attendance_date": last_dt.isoformat() if last_dt is not None else None,
+            }
+
         return {
             "days_present": days_present,
             "hours_worked": hours_worked,
             "leave_days": leave_days,
             "attendance_period": period_label,
             "is_historical": is_historical,
+            "as_of_date": as_of_date_str,
+            "present_today_count": present_today_count,
+            "checked_out_today_count": checked_out_today_count,
+            "on_leave_today_count": on_leave_today_count,
+            "absent_or_unrecorded_today_count": absent_or_unrecorded_today_count,
+            "by_employee": by_employee,
         }
 
     def list_teams(self, company_id: UUID) -> list[TeamRecord]:
@@ -5378,29 +6736,34 @@ class InMemoryRecommendationRepository:
             self._errors[run.id] = list(run.errors)
 
     def get_run(self, company_id: UUID, recommendation_id: UUID) -> StoredRecommendation | None:
-        run = self._runs.get(recommendation_id)
-        return run if run and run.company_id == company_id else None
+        with self._lock:
+            run = self._runs.get(recommendation_id)
+            return run if run and run.company_id == company_id else None
 
     def find_by_idempotency_key(self, company_id: UUID, key: str) -> StoredRecommendation | None:
-        return next(
-            (r for r in self._runs.values() if r.company_id == company_id and r.idempotency_key == key),
-            None,
-        )
+        with self._lock:
+            return next(
+                (r for r in self._runs.values() if r.company_id == company_id and r.idempotency_key == key),
+                None,
+            )
 
     def list_node_logs(self, company_id: UUID, recommendation_id: UUID) -> list[ExecutionTraceEntry]:
-        if self.get_run(company_id, recommendation_id) is None:
-            return []
-        return list(self._traces.get(recommendation_id, []))
+        with self._lock:
+            if self.get_run(company_id, recommendation_id) is None:
+                return []
+            return list(self._traces.get(recommendation_id, []))
 
     def list_tool_executions(self, company_id: UUID, recommendation_id: UUID) -> list[ToolExecutionRecord]:
-        if self.get_run(company_id, recommendation_id) is None:
-            return []
-        return list(self._tools.get(recommendation_id, []))
+        with self._lock:
+            if self.get_run(company_id, recommendation_id) is None:
+                return []
+            return list(self._tools.get(recommendation_id, []))
 
     def list_run_errors(self, company_id: UUID, recommendation_id: UUID) -> list[RunErrorRecord]:
-        if self.get_run(company_id, recommendation_id) is None:
-            return []
-        return list(self._errors.get(recommendation_id, []))
+        with self._lock:
+            if self.get_run(company_id, recommendation_id) is None:
+                return []
+            return list(self._errors.get(recommendation_id, []))
 
     def list_run_ids_before(self, cutoff: datetime) -> list[UUID]:
         return []
@@ -5414,6 +6777,7 @@ class InMemoryRecommendationRepository:
 class InMemoryAuditRepository:
     def __init__(self) -> None:
         self.records: list[dict[str, Any]] = []
+        self._lock = threading.RLock()
 
     def record(
         self,
@@ -5424,16 +6788,17 @@ class InMemoryAuditRepository:
         entity_id: str | None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        self.records.append(
-            {
-                "company_id": company_id,
-                "actor": actor,
-                "action": action,
-                "entity_type": entity_type,
-                "entity_id": entity_id,
-                "metadata": metadata or {},
-            }
-        )
+        with self._lock:
+            self.records.append(
+                {
+                    "company_id": company_id,
+                    "actor": actor,
+                    "action": action,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "metadata": metadata or {},
+                }
+            )
 
 # ===========================================================================
 # Adaptive Unit of Work
@@ -5542,14 +6907,11 @@ class AdaptiveUnitOfWork:
             conn, self._mapping, self._registry, employee_repo=emp_repo, **kwargs
         )
 
-        if self._internal_factory is not None:
-            self._internal = self._internal_factory(read_only=False)
-            self._internal.__enter__()
-            self.recommendations = self._internal.recommendations
-            self.audit = self._internal.audit
-        else:
-            self.recommendations = self._fallback_recommendations or InMemoryRecommendationRepository()
-            self.audit = self._fallback_audit or InMemoryAuditRepository()
+        # Always use in-memory recommendations and audit stores in adaptive mode:
+        # synthetic UUIDv5 company/employee/task IDs do not exist in native FK-constrained
+        # recommendation_runs / recommendation_candidates / audit_events tables.
+        self.recommendations = self._fallback_recommendations or InMemoryRecommendationRepository()
+        self.audit = self._fallback_audit or InMemoryAuditRepository()
         return self
 
     def _apply_guards(self) -> None:

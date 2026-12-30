@@ -118,8 +118,13 @@ def test_failed_run_maps_to_http_and_can_be_retried_as_new_run(client: TestClien
 
 def test_health_endpoints(client: TestClient) -> None:
     agent = client.get("/api/v1/health/agent", headers=VIEWER).json()
-    assert agent["agent_mode"] == "native" and len(agent["tools"]) == 26
-    assert {"inspect_database_schema", "inspect_table_records"} <= set(agent["tools"])
+    assert agent["agent_mode"] == "native" and len(agent["tools"]) == 28
+    assert {
+        "inspect_database_schema",
+        "inspect_table_records",
+        "get_git_delivery_overview",
+        "get_employee_git_activity",
+    } <= set(agent["tools"])
     assert "tool_execution" in agent["graph"]["nodes"] and agent["checkpointer"]["backend"] == "memory"
     assert {"track_current_work", "plan_schedule"} <= set(agent["graph"]["nodes"])
     llm = client.get("/api/v1/health/llm", headers=VIEWER).json()

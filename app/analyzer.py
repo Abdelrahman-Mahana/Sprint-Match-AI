@@ -9,8 +9,8 @@ import math
 import re
 import threading
 import unicodedata
-from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -2181,6 +2181,7 @@ class TaskAnalyzer:
     ) -> list[RequiredSkill]:
         """``text`` is the task text without instruction-like sentences (see ``injection``)."""
         result: dict[str, RequiredSkill] = {}
+        raw_levels: dict[str, int] = {}
         for s in out.required_skills:
             skill = index.resolve(s.skill_name)
             if skill is None:
@@ -2204,34 +2205,34 @@ class TaskAnalyzer:
             if mandatory and not grounded:
                 mandatory = False
                 warnings.append(f"LLM_MANDATORY_SKILL_DOWNGRADED:{skill.name}")
-            result.setdefault(
-                skill.name,
-                RequiredSkill(
+            effective_min_level = min(s.minimum_level, 50) if mandatory else s.minimum_level
+            if skill.name not in result:
+                raw_levels[skill.name] = s.minimum_level
+                result[skill.name] = RequiredSkill(
                     skill_id=skill.id,
                     skill_name=skill.name,
-                    minimum_level=s.minimum_level,
+                    minimum_level=effective_min_level,
                     mandatory=mandatory,
                     weight=self._default_weight(mandatory),
                     source=RequirementSource.LLM_SUGGESTED,
-                ),
-            )
+                )
 
         # Architectural Guardrail: Intelligent Skill Tiering
-        # Prevents "all-mandatory bottleneck" where 3+ technologies are marked mandatory,
-        # which mathematically disqualifies 100% of employees when dealing with full-stack tasks.
+        # Cap LLM-inferred mandatory skills to at most 1 (with threshold ceiling <= 50)
+        # so inferred compound gates do not falsely disqualify all candidates.
         mandatory_items = [r for r in result.values() if r.mandatory]
-        if len(mandatory_items) > 2:
+        if len(mandatory_items) > 1:
             core_categories = {"language", "backend_framework", "frontend_framework", "mobile"}
 
-            def sort_key(req: RequiredSkill) -> tuple[int, int]:
+            def sort_key(req: RequiredSkill) -> tuple[int, int, str]:
                 s_obj = index.resolve(req.skill_name)
                 cat = getattr(s_obj, "category", "") if s_obj else ""
                 is_core = 0 if cat in core_categories else 1
-                return (is_core, -req.minimum_level)
+                return (is_core, -raw_levels.get(req.skill_name, req.minimum_level), req.skill_name)
 
             sorted_mandatory = sorted(mandatory_items, key=sort_key)
-            # Retain the top 2 as mandatory; adapt remaining into high-weight preferred skills
-            for extra in sorted_mandatory[2:]:
+            # Retain the single highest-priority skill as mandatory; adapt remaining into high-weight preferred skills
+            for extra in sorted_mandatory[1:]:
                 result[extra.skill_name] = extra.model_copy(
                     update={
                         "mandatory": False,
@@ -3411,6 +3412,124 @@ def _prioritize_sample_tasks(sample_tasks: Sequence[TaskRecord]) -> list[TaskRec
     return sorted((t for t in sample_tasks if t.title and t.title.strip()), key=_rank)
 
 
+def _rank_autofill_skills_and_clusters(
+    skill_catalog: list[Skill],
+    sample_tasks: Sequence[TaskRecord] = (),
+    skill_holder_counts: Mapping[str, int] | None = None,
+    employee_skill_sets: Sequence[Sequence[str]] = (),
+) -> tuple[list[Skill], list[list[Skill]]]:
+    """Rank catalog skills by real employee holder count and build co-occurring skill clusters."""
+    english_skills = [s for s in skill_catalog if s.name.strip() and not contains_arabic(s.name)]
+    if not english_skills:
+        return [], []
+
+    index = SkillCatalogIndex(english_skills)
+    by_name: dict[str, Skill] = {s.name: s for s in english_skills}
+    counts: Counter[str] = Counter()
+    cooccur: dict[str, Counter[str]] = defaultdict(Counter)
+
+    if skill_holder_counts:
+        for raw_name, raw_cnt in skill_holder_counts.items():
+            resolved = index.resolve(raw_name)
+            if resolved is not None and raw_cnt > 0:
+                counts[resolved.name] = max(counts[resolved.name], int(raw_cnt))
+
+    for emp_skills in employee_skill_sets:
+        resolved_set: list[str] = []
+        seen_e: set[str] = set()
+        for raw_name in emp_skills:
+            resolved = index.resolve(raw_name)
+            if resolved is not None and resolved.name not in seen_e:
+                seen_e.add(resolved.name)
+                resolved_set.append(resolved.name)
+        for name in resolved_set:
+            if not skill_holder_counts:
+                counts[name] += 1
+        for i, a in enumerate(resolved_set):
+            for b in resolved_set[i + 1 :]:
+                cooccur[a][b] += 1
+                cooccur[b][a] += 1
+
+    # Also harvest co-occurrence (and fallback counts when no employee counts were supplied) from sample tasks.
+    use_task_counts = not counts
+    for task in sample_tasks:
+        t_names: list[str] = []
+        seen_t: set[str] = set()
+        for rs in task.required_skills:
+            resolved = index.resolve(rs.skill_name)
+            if resolved is not None and resolved.name not in seen_t:
+                seen_t.add(resolved.name)
+                t_names.append(resolved.name)
+        if not t_names:
+            for cand in extract_skills_from_task_text(task.title, task.description, desc_max_chars=600):
+                resolved = index.resolve(cand)
+                if resolved is not None and resolved.name not in seen_t:
+                    seen_t.add(resolved.name)
+                    t_names.append(resolved.name)
+        for name in t_names:
+            if use_task_counts:
+                counts[name] += 1
+        for i, a in enumerate(t_names):
+            for b in t_names[i + 1 :]:
+                cooccur[a][b] += 1
+                cooccur[b][a] += 1
+
+    rich_skills = [s for s in english_skills if counts.get(s.name, 0) >= 2]
+    pool = rich_skills if len(rich_skills) >= 3 else english_skills
+    ranked_pool = sorted(
+        pool,
+        key=lambda s: (-counts.get(s.name, 0), -sum(cooccur[s.name].values()), s.name),
+    )
+    ranked_all = list(ranked_pool)
+    pool_names = {s.name for s in ranked_pool}
+    ranked_all.extend(
+        sorted(
+            (s for s in english_skills if s.name not in pool_names),
+            key=lambda s: (-counts.get(s.name, 0), s.name),
+        )
+    )
+
+    clusters: list[list[Skill]] = []
+    seen_cluster_keys: set[tuple[str, ...]] = set()
+    for seed in ranked_pool:
+        cluster: list[Skill] = [seed]
+        partner_scores = cooccur.get(seed.name)
+        if partner_scores:
+            ranked_partners = sorted(
+                (p for p in partner_scores if p in by_name and p != seed.name),
+                key=lambda p: (
+                    0 if p in pool_names else 1,
+                    -partner_scores[p],
+                    -counts.get(p, 0),
+                    p,
+                ),
+            )
+            for pname in ranked_partners:
+                cluster.append(by_name[pname])
+                if len(cluster) >= 3:
+                    break
+        if len(cluster) < min(2, len(ranked_pool)):
+            same_cat = [
+                s for s in ranked_pool if s.name != seed.name and s.category == seed.category and s not in cluster
+            ]
+            for s in same_cat:
+                cluster.append(s)
+                if len(cluster) >= 3:
+                    break
+        if len(cluster) < min(2, len(ranked_pool)):
+            for s in ranked_pool:
+                if s not in cluster:
+                    cluster.append(s)
+                if len(cluster) >= 2:
+                    break
+        key = tuple(sorted(s.name for s in cluster))
+        if key not in seen_cluster_keys:
+            seen_cluster_keys.add(key)
+            clusters.append(cluster)
+
+    return ranked_all, clusters
+
+
 def _autofill_context_messages(
     *,
     source_database: str,
@@ -3421,13 +3540,23 @@ def _autofill_context_messages(
     job_titles: Sequence[str],
     exclude_titles: Sequence[str],
     ref_date: date,
+    skill_holder_counts: Mapping[str, int] | None = None,
+    employee_skill_sets: Sequence[Sequence[str]] = (),
 ) -> list[ChatMessage]:
+    ranked_skills, skill_clusters = _rank_autofill_skills_and_clusters(
+        skill_catalog,
+        ordered_tasks,
+        skill_holder_counts=skill_holder_counts,
+        employee_skill_sets=employee_skill_sets,
+    )
+    top_skills = ranked_skills[:15] if ranked_skills else skill_catalog[:15]
     snapshot: dict[str, Any] = {
         "source_database": source_database,
         "source_adapter": source_adapter,
         "departments": list(departments[:10]),
         "job_titles": list(job_titles[:12]),
-        "skill_catalog": [s.name for s in skill_catalog[:15]],
+        "skill_catalog": [s.name for s in top_skills],
+        "skill_clusters": [[s.name for s in cl] for cl in skill_clusters[:6]],
         "sample_tasks": [
             {
                 "title": t.title.strip()[:90],
@@ -3464,6 +3593,8 @@ def _build_deterministic_db_template(
     req_hours: float | None,
     req_complexity: TaskComplexity | None,
     req_priority: TaskPriority | None,
+    skill_holder_counts: Mapping[str, int] | None = None,
+    employee_skill_sets: Sequence[Sequence[str]] = (),
 ) -> tuple[str, str, float, TaskComplexity, TaskPriority, date, list[Skill]]:
     """Deterministic DB-grounded English template with rotation across real tasks and DB skill clusters."""
     # 1. Prefer a real English task from the connected DB (e.g., native sprintmatch TODO tasks)
@@ -3529,8 +3660,13 @@ def _build_deterministic_db_template(
 
         return title, description, hours, inferred_complexity, inferred_priority, deadline, task_catalog_skills
 
-    # 2. Synthesize a fresh English task rotating across real DB skills & departments
-    english_skills = [s for s in skill_catalog if s.name.strip() and not contains_arabic(s.name)]
+    # 2. Synthesize a fresh English task rotating across holder-count-ranked co-occurring DB skill clusters
+    ranked_skills, skill_clusters = _rank_autofill_skills_and_clusters(
+        skill_catalog,
+        ordered_tasks,
+        skill_holder_counts=skill_holder_counts,
+        employee_skill_sets=employee_skill_sets,
+    )
     clean_depts = [
         _strip_arabic_chars(d)
         for d in departments
@@ -3546,15 +3682,14 @@ def _build_deterministic_db_template(
         idx = start_idx + step
         bp_title, bp_desc, bp_hours, bp_complexity, bp_priority = _AUTOFILL_BLUEPRINTS[idx % total_blueprints]
 
-        if english_skills:
-            n_skills = len(english_skills)
-            cluster_size = min(3, n_skills)
-            cluster = [
-                english_skills[(idx * 2 + offset) % n_skills]
-                for offset in range(cluster_size)
-            ]
-            # Deduplicate preserving order
-            cluster = list(dict.fromkeys(cluster))
+        if skill_clusters:
+            cluster = list(dict.fromkeys(skill_clusters[idx % len(skill_clusters)]))
+            s1 = cluster[0].name
+            s2 = cluster[1].name if len(cluster) > 1 else "Core Workflow"
+            skills_list = ", ".join(s.name for s in cluster)
+        elif ranked_skills:
+            n_skills = len(ranked_skills)
+            cluster = list(dict.fromkeys(ranked_skills[idx % n_skills : (idx % n_skills) + 2]))
             s1 = cluster[0].name
             s2 = cluster[1].name if len(cluster) > 1 else "Core Workflow"
             skills_list = ", ".join(s.name for s in cluster)
@@ -3593,7 +3728,7 @@ def _build_deterministic_db_template(
     complexity = req_complexity or TaskComplexity.MEDIUM
     priority = req_priority or TaskPriority.MEDIUM
     deadline = _compute_autofill_deadline(ref_date, estimated_hours=hours, priority=priority)
-    return fallback_title, fallback_desc, hours, complexity, priority, deadline, english_skills[:2]
+    return fallback_title, fallback_desc, hours, complexity, priority, deadline, ranked_skills[:2]
 
 
 def generate_db_task_template(
@@ -3613,6 +3748,8 @@ def generate_db_task_template(
     reference_date: date | None = None,
     scoring_config: ScoringConfig | None = None,
     llm: LLMProvider | None = None,
+    skill_holder_counts: Mapping[str, int] | None = None,
+    employee_skill_sets: Sequence[Sequence[str]] = (),
 ) -> dict[str, Any]:
     """Generate a live DB-grounded English task template or complete missing fields of a partial task."""
     ref_date = reference_date or datetime.now(UTC).date()
@@ -3735,6 +3872,8 @@ def generate_db_task_template(
             job_titles=job_titles,
             exclude_titles=exclude_titles,
             ref_date=ref_date,
+            skill_holder_counts=skill_holder_counts,
+            employee_skill_sets=employee_skill_sets,
         )
         try:
             draft = llm.generate_structured(
@@ -3784,6 +3923,8 @@ def generate_db_task_template(
             req_hours=estimated_hours,
             req_complexity=complexity,
             req_priority=priority,
+            skill_holder_counts=skill_holder_counts,
+            employee_skill_sets=employee_skill_sets,
         )
     )
 

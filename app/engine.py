@@ -29,6 +29,7 @@ from app.domain import (
     ActiveTaskSummary,
     Assignment,
     AssignmentStatus,
+    AttendanceRecord,
     AttendanceStatus,
     AvailabilityPolicy,
     AvailabilityResult,
@@ -1115,7 +1116,9 @@ class WorkforceCalculator:
 
         presence = self.determine_presence(data, as_of, holidays, approved)
         tz = ZoneInfo(data.timezone)
-        if window.start.astimezone(tz).date() == as_of.astimezone(tz).date() and presence in (
+        today_local = as_of.astimezone(tz).date()
+        today_attendance = self._select_today_attendance(data.attendance, today_local)
+        if window.start.astimezone(tz).date() == today_local and presence in (
             PresenceStatus.NO_RECORD,
             PresenceStatus.ABSENT,
         ):
@@ -1163,6 +1166,7 @@ class WorkforceCalculator:
             items=tuple(items),
             warnings=tuple(dict.fromkeys(warnings)),
             free_blocks=free_slots,
+            today_attendance=today_attendance,
         )
 
     def _workload_item(
@@ -1257,6 +1261,23 @@ class WorkforceCalculator:
         return remaining * min(in_window / total, 1.0), []
 
     @staticmethod
+    def _select_today_attendance(
+        attendance: Sequence[AttendanceRecord], today: date
+    ) -> AttendanceRecord | None:
+        today_rows = [r for r in attendance if r.work_date == today]
+        if not today_rows:
+            return None
+        epoch = datetime.min.replace(tzinfo=UTC)
+        return max(
+            today_rows,
+            key=lambda r: (
+                r.check_in is not None and r.check_out is None,
+                r.check_in.astimezone(UTC) if r.check_in is not None else epoch,
+                r.check_out.astimezone(UTC) if r.check_out is not None else epoch,
+            ),
+        )
+
+    @staticmethod
     def determine_presence(
         data: EmployeeWorkforceData,
         as_of: datetime,
@@ -1271,7 +1292,7 @@ class WorkforceCalculator:
         if any(s <= as_of < e for s, e in approved_leaves):
             return PresenceStatus.ON_LEAVE
         today = as_of.astimezone(ZoneInfo(data.timezone)).date()
-        record = next((r for r in data.attendance if r.work_date == today), None)
+        record = WorkforceCalculator._select_today_attendance(data.attendance, today)
         if record is not None:
             if record.status == AttendanceStatus.ON_LEAVE:
                 return PresenceStatus.ON_LEAVE
@@ -2574,13 +2595,16 @@ def score_complexity_fit(
 ) -> CriterionScore:
     p = config.complexity
     tier = seniority_tier(profile.employee.experience_years, p.seniority_year_thresholds)
+    has_any_quality = any(o.quality_score is not None for o in outcomes)
     demonstrated_levels = [
         o.complexity.level
         for o in outcomes
         if o.complexity is not None
         and o.accepted is not False
-        and o.quality_score is not None
-        and o.quality_score >= p.demonstrated_quality_threshold
+        and (
+            (o.quality_score is not None and o.quality_score >= p.demonstrated_quality_threshold)
+            or (not has_any_quality and o.accepted is True)
+        )
     ]
     demonstrated = max(demonstrated_levels) if demonstrated_levels else None
     if tier is None and demonstrated is None:
@@ -3790,6 +3814,21 @@ class EmployeeService:
             if wf.schedule
             else None
         )
+        emp_tz = ZoneInfo(wf.timezone)
+        today_local = as_of.astimezone(emp_tz).date()
+        cutoff_local = today_local - timedelta(days=13)
+        epoch = datetime.min.replace(tzinfo=UTC)
+        recent_attendance = tuple(
+            sorted(
+                (r for r in wf.attendance if cutoff_local <= r.work_date <= today_local),
+                key=lambda r: (
+                    r.work_date,
+                    r.check_in.astimezone(UTC) if r.check_in is not None else epoch,
+                    r.check_out.astimezone(UTC) if r.check_out is not None else epoch,
+                ),
+                reverse=True,
+            )
+        )
         return Employee360(
             profile=profile,
             skill_assessments=tuple(assess_skill(s, as_of, self.config.skills) for s in profile.skills),
@@ -3800,6 +3839,7 @@ class EmployeeService:
             weekly_scheduled_hours=weekly,
             current_assignments=wf.assignments,
             availability=availability,
+            recent_attendance=recent_attendance,
         )
 
 # ===========================================================================

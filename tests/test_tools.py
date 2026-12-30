@@ -420,6 +420,20 @@ def test_inspect_table_records(container: AppContainer, ctx: RequestContext, sta
     assert [r["status"] for r in recs] == ["ok", "ok"]
 
 
+def test_get_git_delivery_overview(container: AppContainer, ctx: RequestContext, state: dict[str, Any]) -> None:
+    out, rec = run_one(container, ctx, state, "get_git_delivery_overview", limit=5)
+    assert rec["status"] == "ok"
+    assert isinstance(out["connected_repos"], int) and isinstance(out["items"], list)
+    assert len(out["items"]) <= 5
+
+
+def test_get_employee_git_activity(container: AppContainer, ctx: RequestContext, state: dict[str, Any]) -> None:
+    out, rec = run_one(container, ctx, state, "get_employee_git_activity", employee_id="EMP-001")
+    assert rec["status"] == "ok"
+    assert out["employee_id"] and out["employee_name"]
+    assert isinstance(out["recent_items"], list)
+
+
 def test_every_registered_tool_was_executed_in_this_module() -> None:
     import sys
 

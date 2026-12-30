@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import inspect
 import logging
 import uuid
 from collections import Counter, defaultdict
@@ -16,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -59,9 +61,11 @@ from app.database import (
     create_db_engine,
     create_session_factory,
 )
+from app.discovery import ReadOnlySourceError
 from app.domain import (
     AssignmentStatus,
     AttendanceStatus,
+    AvailabilityStatus,
     Employee,
     EmployeeProfile,
     EmploymentStatus,
@@ -71,6 +75,7 @@ from app.domain import (
     LeaveStatus,
     LeaveType,
     NewTaskOutcome,
+    PresenceStatus,
     RecommendationStatus,
     Role,
     SkillVerificationStatus,
@@ -87,6 +92,9 @@ from app.llm import LLMError, LLMUnavailableError, ProviderCapabilities
 from app.schemas import (
     AgentHealthOut,
     AgentRunOut,
+    AssignedTaskDetailOut,
+    AssignTaskResponse,
+    AttendanceSnapshotOut,
     AvailabilityOut,
     CandidateOut,
     CheckpointOut,
@@ -122,6 +130,48 @@ from app.schemas import (
     WorkforceAnalysisRequest,
 )
 from app.tools import TOOL_NAMES
+
+logger = logging.getLogger(__name__)
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+def _attendance_snapshot(rec: Any) -> AttendanceSnapshotOut | None:
+    if rec is None:
+        return None
+    if isinstance(rec, AttendanceSnapshotOut):
+        return rec
+    if isinstance(rec, dict):
+        return AttendanceSnapshotOut(**rec)
+    return AttendanceSnapshotOut.from_record(rec)
+
+
+def _safe_zoneinfo(tz_name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        return ZoneInfo("UTC")
+
+
+def _summarize_presence_rows(rows: list[dict[str, Any]], as_of_date: str) -> dict[str, Any]:
+    present_cnt = sum(1 for r in rows if r.get("presence_status") == "PRESENT")
+    checked_out_cnt = sum(1 for r in rows if r.get("presence_status") == "CHECKED_OUT")
+    on_leave_cnt = sum(1 for r in rows if r.get("presence_status") == "ON_LEAVE")
+    absent_or_unrec_cnt = sum(
+        1 for r in rows if r.get("presence_status") in ("ABSENT", "NO_RECORD")
+    )
+    return {
+        "as_of_date": as_of_date,
+        "present_today_count": present_cnt,
+        "checked_out_today_count": checked_out_cnt,
+        "on_leave_today_count": on_leave_cnt,
+        "absent_or_unrecorded_today_count": absent_or_unrec_cnt,
+        "by_employee": {str(r["employee_id"]): r for r in rows},
+        "employees": rows,
+    }
+
 
 # ===========================================================================
 # Auth, Rate Limit & Container Dependencies
@@ -549,7 +599,17 @@ def get_employee_360(
 ) -> Employee360Out:
     resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
     data = svc.employees.get_360(ctx.company, employee_id, as_of=as_of, window=resolved)
-    return Employee360Out(data=data, window=resolved)
+    today_att = _attendance_snapshot(getattr(data.availability, "today_attendance", None))
+    raw_recent = getattr(data, "recent_attendance", ()) or ()
+    recent_att = [
+        snap for r in raw_recent if (snap := _attendance_snapshot(r)) is not None
+    ]
+    return Employee360Out(
+        data=data,
+        window=resolved,
+        today_attendance=today_att,
+        recent_attendance=recent_att,
+    )
 
 
 @employees_router.get("/{employee_id}/availability", response_model=AvailabilityOut)
@@ -558,11 +618,13 @@ def get_employee_availability(
 ) -> AvailabilityOut:
     resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
     employee = svc.employees.get(ctx.company, employee_id)
+    avail = svc.employees.availability(ctx.company, employee_id, resolved, as_of)
     return AvailabilityOut(
         employee_id=employee_id,
         employee_code=employee.employee_code,
         full_name=employee.full_name,
-        availability=svc.employees.availability(ctx.company, employee_id, resolved, as_of),
+        availability=avail,
+        today_attendance=_attendance_snapshot(getattr(avail, "today_attendance", None)),
     )
 
 
@@ -611,10 +673,14 @@ class TaskAssignRequest(BaseModel):
     title: str
     description: str | None = None
     estimated_hours: float = 16.0
+    allocated_hours: float | None = None
     priority: str = "high"
     complexity: str = "medium"
+    task_id: UUID | None = None
+    previous_employee_id: UUID | None = None
     planned_start: datetime | None = None
     deadline: datetime | None = None
+    as_of: datetime | None = None
     required_skills: list[str] = Field(default_factory=list)
     project_id: UUID | None = None
     sprint_id: UUID | None = None
@@ -622,15 +688,34 @@ class TaskAssignRequest(BaseModel):
 
 
 class TaskUnassignRequest(BaseModel):
-    task_code: str
+    task_code: str | None = None
+    task_id: UUID | None = None
     employee_id: UUID | None = None
 
 
 @tasks_router.get("/assigned")
-def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
+def list_assigned_tasks(
+    ctx: Viewer,
+    svc: ServicesDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[dict[str, Any]]:
     """Return tasks that have an active, planned or completed employee assignment."""
     if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
-        return []
+        list_fn = getattr(svc.uow.tasks, "list_assigned_tasks_adaptive", None)
+        if not callable(list_fn):
+            return []
+        adaptive_rows = list_fn(ctx.company.id, limit=limit)
+        normalized: list[dict[str, Any]] = []
+        for raw in adaptive_rows or []:
+            row = dict(raw)
+            row.setdefault("task_status", row.get("status") or "IN_PROGRESS")
+            row.setdefault("assignment_status", "ACTIVE")
+            row.setdefault("remaining_estimated_hours", row.get("remaining_hours"))
+            row.setdefault("is_blocked", False)
+            row.setdefault("progress_percent", 0)
+            row.setdefault("scheduled_slots", [])
+            normalized.append(row)
+        return normalized
     session = _db_session(svc)
     query = text("""
         SELECT
@@ -665,10 +750,11 @@ def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
         LEFT JOIN teams tm ON tm.id = e.team_id
         LEFT JOIN projects p ON p.id = t.project_id
         WHERE t.company_id = :company_id
+          AND a.assignment_status != 'CANCELLED'
         ORDER BY a.assigned_at DESC
-        LIMIT 100;
+        LIMIT :limit;
     """)
-    rows = session.execute(query, {"company_id": ctx.company.id}).mappings().all()
+    rows = session.execute(query, {"company_id": ctx.company.id, "limit": limit}).mappings().all()
     assignment_ids = [r["assignment_id"] for r in rows]
     slots_by_assign: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
     if assignment_ids:
@@ -703,23 +789,366 @@ def list_assigned_tasks(ctx: Viewer, svc: ServicesDep) -> list[dict[str, Any]]:
     return results
 
 
-@tasks_router.post("/assign", status_code=status.HTTP_200_OK)
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _resolve_assign_window(
+    body: TaskAssignRequest,
+    ctx: RequestContext,
+    svc: Services,
+    now: datetime,
+) -> tuple[datetime, datetime, ExecutionWindow]:
+    """Resolve the evaluation window for assignment, matching the recommendation engine's default horizon."""
+    if body.deadline is not None:
+        task_start = _as_utc(body.planned_start) if body.planned_start is not None else now
+        task_end = _as_utc(body.deadline)
+        if task_end <= task_start:
+            task_end = task_start + timedelta(days=1)
+        return task_start, task_end, ExecutionWindow(start=task_start, end=task_end, preset=WindowPreset.EXPLICIT)
+
+    anchor = (
+        max(now, _as_utc(body.planned_start)) if body.planned_start is not None else now
+    )
+    default_win, _ = svc.workforce.resolve_window(
+        ctx.company,
+        anchor,
+        sprint_id=body.sprint_id,
+    )
+    task_start = (
+        _as_utc(body.planned_start) if body.planned_start is not None else _as_utc(default_win.start)
+    )
+    task_end = _as_utc(default_win.end)
+    if body.proposed_slots:
+        slot_min = min(_as_utc(s.start) for s in body.proposed_slots)
+        slot_max = max(_as_utc(s.end) for s in body.proposed_slots)
+        if body.planned_start is None:
+            task_start = min(task_start, slot_min)
+        task_end = max(task_end, slot_max)
+    if task_end <= task_start:
+        task_end = task_start + timedelta(days=1)
+    preset = (
+        default_win.preset
+        if (body.planned_start is None and not body.proposed_slots)
+        else WindowPreset.EXPLICIT
+    )
+    return task_start, task_end, ExecutionWindow(start=task_start, end=task_end, preset=preset)
+
+
+def _format_leave_window(leave: Any) -> str:
+    start_d = _as_utc(leave.start_at).date().isoformat()
+    end_d = _as_utc(leave.end_at).date().isoformat()
+    return f"{start_d} to {end_d}" if end_d != start_d else start_d
+
+
+def _validate_leave_and_capacity(
+    *,
+    employee_name: str,
+    employee_tz: str,
+    task_start: datetime,
+    task_end: datetime,
+    estimated_hours: float,
+    avail: Any,
+    approved_leaves: list[Any],
+    proposed_slots: list[ScheduleSlotInput] | None,
+) -> datetime:
+    """Validate Rule 7 (leave + capacity) consistently with WorkforceCalculator.
+
+    Allows partial-window approved leave when the employee remains available with enough
+    non-leave free capacity (or non-leave proposed slots), shifting ``planned_start`` off
+    the leave day onto the first proposed slot or first free working block.
+    """
+    start_utc = _as_utc(task_start)
+    end_utc = _as_utc(task_end)
+    overlapping_leaves = sorted(
+        (
+            lv
+            for lv in approved_leaves
+            if _as_utc(lv.start_at) < end_utc and _as_utc(lv.end_at) > start_utc
+        ),
+        key=lambda lv: _as_utc(lv.start_at),
+    )
+
+    if avail is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Assignment rejected: Unable to verify availability for {employee_name}.",
+        )
+
+    if proposed_slots:
+        for slot in proposed_slots:
+            s_start = _as_utc(slot.start)
+            s_end = _as_utc(slot.end)
+            hit = next(
+                (
+                    lv
+                    for lv in approved_leaves
+                    if _as_utc(lv.start_at) < s_end and _as_utc(lv.end_at) > s_start
+                ),
+                None,
+            )
+            if hit is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Assignment rejected: Proposed schedule slot overlaps Employee {employee_name}'s "
+                        f"approved leave ({hit.leave_type.value}, {_format_leave_window(hit)})."
+                    ),
+                )
+
+    if avail.fully_on_leave or avail.status == AvailabilityStatus.UNAVAILABLE:
+        if overlapping_leaves:
+            lv = overlapping_leaves[0]
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Assignment rejected: Employee {employee_name} is on approved leave "
+                    f"({lv.leave_type.value}, {_format_leave_window(lv)}) during this task window "
+                    f"and is unavailable."
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Assignment rejected: Employee {employee_name} is unavailable during this task window.",
+        )
+
+    free_capacity = avail.available_capacity_hours
+    if proposed_slots:
+        slotted_hours = sum(s.net_hours for s in proposed_slots)
+        if slotted_hours + 1e-6 < estimated_hours:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Assignment rejected: Proposed schedule slots provide {slotted_hours:.1f}h, "
+                    f"less than required {estimated_hours:.1f}h."
+                ),
+            )
+        if (
+            avail.has_schedule
+            and overlapping_leaves
+            and avail.available_working_hours + 1e-6 < estimated_hours
+        ):
+            lv = overlapping_leaves[0]
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Assignment rejected: Employee {employee_name} is on approved leave "
+                    f"({lv.leave_type.value}, {_format_leave_window(lv)}) leaving insufficient "
+                    f"working hours ({avail.available_working_hours:.1f}h available, task requires {estimated_hours:.1f}h)."
+                ),
+            )
+    elif free_capacity + 1e-6 < estimated_hours:
+        if overlapping_leaves and avail.leave_hours > 0:
+            lv = overlapping_leaves[0]
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Assignment rejected: Employee {employee_name} is on approved leave "
+                    f"({lv.leave_type.value}, {_format_leave_window(lv)}) leaving insufficient "
+                    f"available capacity ({free_capacity:.1f}h free in window, task requires {estimated_hours:.1f}h)."
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Assignment rejected: Employee {employee_name} has insufficient available capacity "
+                f"({free_capacity:.1f}h free in window, task requires {estimated_hours:.1f}h)."
+            ),
+        )
+
+    if not overlapping_leaves:
+        return task_start
+
+    tz = _safe_zoneinfo(employee_tz)
+    start_local_date = start_utc.astimezone(tz).date()
+    leave_hits_start = any(
+        _as_utc(lv.start_at) <= start_utc < _as_utc(lv.end_at)
+        or (
+            _as_utc(lv.start_at).astimezone(tz).date()
+            <= start_local_date
+            <= (_as_utc(lv.end_at) - timedelta(microseconds=1)).astimezone(tz).date()
+        )
+        for lv in overlapping_leaves
+    )
+    if not leave_hits_start:
+        return task_start
+    if proposed_slots:
+        return min(_as_utc(s.start) for s in proposed_slots)
+    if avail.free_blocks:
+        return _as_utc(avail.free_blocks[0].start)
+    covering_ends = [
+        _as_utc(lv.end_at)
+        for lv in overlapping_leaves
+        if _as_utc(lv.start_at) <= start_utc < _as_utc(lv.end_at)
+    ]
+    return max(covering_ends) if covering_ends else task_start
+
+
+def _assign_task_adaptive(
+    body: TaskAssignRequest,
+    ctx: RequestContext,
+    svc: Services,
+    container: AppContainer | None = None,
+) -> AssignTaskResponse:
+    """Adapter-agnostic Rule 7 validation + adaptive PostgreSQL task assignment."""
+    now = _as_utc(body.as_of or now_utc())
+    task_start, task_end, eval_window = _resolve_assign_window(body, ctx, svc, now)
+
+    profiles = svc.uow.employees.get_profiles(ctx.company.id, [body.employee_id])
+    profile = profiles.get(body.employee_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Employee record not found in database.")
+    employee = profile.employee
+
+    if employee.employment_status != EmploymentStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Assignment rejected: Employee {employee.full_name} is inactive ({employee.employment_status.value}).",
+        )
+
+    wf_data, holidays = svc.workforce.workforce_data(ctx.company, [body.employee_id], eval_window, now)
+    avail = svc.workforce.calculate(wf_data, eval_window, now, holidays).get(body.employee_id)
+    emp_wf = wf_data.get(body.employee_id)
+    approved_leaves = [
+        lv for lv in (emp_wf.leaves if emp_wf is not None else ()) if lv.status == LeaveStatus.APPROVED
+    ]
+    effective_planned_start = _validate_leave_and_capacity(
+        employee_name=employee.full_name,
+        employee_tz=employee.timezone or ctx.company.timezone,
+        task_start=task_start,
+        task_end=task_end,
+        estimated_hours=body.estimated_hours,
+        avail=avail,
+        approved_leaves=approved_leaves,
+        proposed_slots=body.proposed_slots,
+    )
+
+    assign_fn = getattr(svc.uow.tasks, "assign_task_adaptive", None)
+    if not callable(assign_fn):
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Connected database adapter does not support task assignment writes.",
+        )
+
+    alloc_hours = float(body.allocated_hours if body.allocated_hours is not None else body.estimated_hours)
+    try:
+        persisted = assign_fn(
+            company_id=ctx.company.id,
+            employee_id=body.employee_id,
+            title=body.title,
+            description=body.description,
+            estimated_hours=body.estimated_hours,
+            priority=body.priority,
+            complexity=body.complexity,
+            task_id=body.task_id,
+            task_code=body.task_code,
+            previous_employee_id=body.previous_employee_id,
+            planned_start=effective_planned_start,
+            deadline=task_end,
+            allocated_hours=alloc_hours,
+            as_of=now,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReadOnlySourceError as exc:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
+
+    persisted_code = str(persisted.get("task_code") or body.task_code)
+    persisted_id = str(persisted.get("task_id") or (body.task_id or ""))
+    persisted_title = str(persisted.get("title") or body.title)
+    assigned_at_iso = str(persisted.get("assigned_at") or now.isoformat())
+    reassigned_from_id = persisted.get("reassigned_from_employee_id")
+    reassigned_from_name = persisted.get("reassigned_from_employee_name")
+    persisted_slots = [
+        {
+            "slot_index": idx,
+            "start": (slot.start if slot.start.tzinfo else slot.start.replace(tzinfo=UTC)).isoformat(),
+            "end": (slot.end if slot.end.tzinfo else slot.end.replace(tzinfo=UTC)).isoformat(),
+            "net_hours": round(float(slot.net_hours), 2),
+            "slot_status": "PLANNED",
+        }
+        for idx, slot in enumerate(
+            sorted(body.proposed_slots or [], key=lambda s: (s.slot_index, s.start))
+        )
+    ]
+
+    with contextlib.suppress(Exception):
+        svc.uow.audit.record(
+            ctx.company.id,
+            ctx.actor,
+            "task.reassigned" if reassigned_from_id else "task.assigned",
+            "task",
+            persisted_id or persisted_code,
+            {
+                "employee_id": str(body.employee_id),
+                "reassigned_from_employee_id": reassigned_from_id,
+                "task_code": persisted_code,
+                "adapter": "adaptive",
+            },
+        )
+
+    git_tracking: dict[str, Any] | None = None
+    try:
+        from app.routes_git import record_agent_assignment
+
+        git_tracking = record_agent_assignment(
+            container,
+            task_id=persisted_id or None,
+            task_code=persisted_code,
+            title=persisted_title,
+            description=body.description,
+            employee_id=employee.id,
+            employee_name=employee.full_name,
+            priority=body.priority,
+            complexity=body.complexity,
+            estimated_hours=body.estimated_hours,
+            deadline=task_end,
+            reassigned_from_employee_id=reassigned_from_id,
+            reassigned_from_employee_name=reassigned_from_name,
+        )
+    except Exception as exc:
+        logger.warning("Git assignment hook skipped for %s: %s", persisted_code, exc)
+
+    msg = (
+        f"Task {persisted_code} reassigned from {reassigned_from_name or reassigned_from_id} to {employee.full_name}"
+        if reassigned_from_id
+        else f"Task {persisted_code} successfully assigned to {employee.full_name}"
+    )
+    return AssignTaskResponse(
+        status="success",
+        message=msg,
+        assignment=AssignedTaskDetailOut(
+            task_id=persisted_id,
+            task_code=persisted_code,
+            title=persisted_title,
+            employee_id=str(employee.id),
+            employee_code=employee.employee_code,
+            employee_name=employee.full_name,
+            job_title=employee.job_title,
+            assigned_at=assigned_at_iso,
+            allocated_hours=alloc_hours,
+            assignment_status="ACTIVE",
+            scheduled_slots=persisted_slots,
+        ),
+        reassigned_from_employee_id=reassigned_from_id,
+        reassigned_from_employee_name=reassigned_from_name,
+        git_tracking=git_tracking,
+    )
+
+
+@tasks_router.post("/assign", response_model=AssignTaskResponse, status_code=status.HTTP_200_OK)
 def assign_task_to_employee(
     body: TaskAssignRequest,
     ctx: Manager,
     svc: ServicesDep,
-) -> dict[str, Any]:
+    container: ContainerDep = None,  # type: ignore[assignment]
+) -> AssignTaskResponse:
     """Validate employment status, leave, capacity, and skills before persisting a task assignment."""
+    if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
+        return _assign_task_adaptive(body, ctx, svc, container=container)
     session = _db_session(svc)
-    now = datetime.now(UTC)
-    task_start = body.planned_start or now
-    if task_start.tzinfo is None:
-        task_start = task_start.replace(tzinfo=UTC)
-    task_end = body.deadline or (task_start + timedelta(days=5))
-    if task_end.tzinfo is None:
-        task_end = task_end.replace(tzinfo=UTC)
-    if task_end <= task_start:
-        task_end = task_start + timedelta(days=1)
+    now = _as_utc(body.as_of or now_utc())
+    task_start, task_end, eval_window = _resolve_assign_window(body, ctx, svc, now)
 
     # Re-fetch employee from real database
     employee = (
@@ -737,22 +1166,6 @@ def assign_task_to_employee(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Assignment rejected: Employee {employee.full_name} is inactive ({employee.employment_status.value}).",
-        )
-
-    overlapping_leave = (
-        session.query(LeaveRecordModel)
-        .filter(
-            LeaveRecordModel.employee_id == body.employee_id,
-            LeaveRecordModel.status == LeaveStatus.APPROVED,
-            LeaveRecordModel.start_at < task_end,
-            LeaveRecordModel.end_at > task_start,
-        )
-        .first()
-    )
-    if overlapping_leave:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Assignment rejected: Employee {employee.full_name} is on approved leave ({overlapping_leave.leave_type.value}) during this task window.",
         )
 
     commitments = (
@@ -775,29 +1188,22 @@ def assign_task_to_employee(
             ),
         )
 
-    eval_window = ExecutionWindow(start=task_start, end=task_end, preset=WindowPreset.EXPLICIT)
     wf_data, holidays = svc.workforce.workforce_data(ctx.company, [body.employee_id], eval_window, now)
-    avail = svc.workforce.calculate(wf_data, eval_window, now, holidays)[body.employee_id]
-    free_capacity = avail.available_capacity_hours
-
-    if body.proposed_slots:
-        slotted_hours = sum(s.net_hours for s in body.proposed_slots)
-        if slotted_hours + 1e-6 < body.estimated_hours:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"Assignment rejected: Proposed schedule slots provide {slotted_hours:.1f}h, "
-                    f"less than required {body.estimated_hours:.1f}h."
-                ),
-            )
-    elif free_capacity + 1e-6 < body.estimated_hours:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Assignment rejected: Employee {employee.full_name} has insufficient available capacity "
-                f"({free_capacity:.1f}h free in window, task requires {body.estimated_hours:.1f}h)."
-            ),
-        )
+    avail = svc.workforce.calculate(wf_data, eval_window, now, holidays).get(body.employee_id)
+    emp_wf = wf_data.get(body.employee_id)
+    approved_leaves = [
+        lv for lv in (emp_wf.leaves if emp_wf is not None else ()) if lv.status == LeaveStatus.APPROVED
+    ]
+    effective_planned_start = _validate_leave_and_capacity(
+        employee_name=employee.full_name,
+        employee_tz=employee.timezone or ctx.company.timezone,
+        task_start=task_start,
+        task_end=task_end,
+        estimated_hours=body.estimated_hours,
+        avail=avail,
+        approved_leaves=approved_leaves,
+        proposed_slots=body.proposed_slots,
+    )
 
     if body.required_skills:
         emp_skills = (
@@ -814,14 +1220,25 @@ def assign_task_to_employee(
                 detail=f"Assignment rejected: Employee {employee.full_name} lacks required skill(s): {', '.join(missing)}.",
             )
 
-    task = (
-        session.query(TaskModel)
-        .filter(
-            TaskModel.company_id == ctx.company.id,
-            TaskModel.task_code == body.task_code,
+    task = None
+    if body.task_id is not None:
+        task = (
+            session.query(TaskModel)
+            .filter(
+                TaskModel.company_id == ctx.company.id,
+                TaskModel.id == body.task_id,
+            )
+            .first()
         )
-        .first()
-    )
+    if task is None and body.task_code:
+        task = (
+            session.query(TaskModel)
+            .filter(
+                TaskModel.company_id == ctx.company.id,
+                TaskModel.task_code == body.task_code,
+            )
+            .first()
+        )
 
     try:
         priority_enum = TaskPriority(body.priority.lower())
@@ -833,6 +1250,10 @@ def assign_task_to_employee(
     except (ValueError, AttributeError):
         complexity_enum = TaskComplexity.MEDIUM
 
+    alloc_hours = float(body.allocated_hours if body.allocated_hours is not None else body.estimated_hours)
+    reassigned_from_id: str | None = None
+    reassigned_from_name: str | None = None
+
     if not task:
         task = TaskModel(
             company_id=ctx.company.id,
@@ -843,8 +1264,8 @@ def assign_task_to_employee(
             priority=priority_enum,
             status=TaskStatus.IN_PROGRESS,
             estimated_hours=body.estimated_hours,
-            remaining_estimated_hours=body.estimated_hours,
-            planned_start=task_start,
+            remaining_estimated_hours=alloc_hours,
+            planned_start=effective_planned_start,
             deadline=task_end,
             project_id=body.project_id,
             sprint_id=body.sprint_id,
@@ -855,9 +1276,50 @@ def assign_task_to_employee(
         session.flush()
     else:
         task.status = TaskStatus.IN_PROGRESS
-        task.remaining_estimated_hours = body.estimated_hours
+        task.remaining_estimated_hours = alloc_hours
+        task.planned_start = effective_planned_start
+        task.deadline = task_end
         task.started_at = task.started_at or now
         task.last_progress_at = now
+
+        prev_q = (
+            session.query(TaskAssignmentModel)
+            .filter(
+                TaskAssignmentModel.task_id == task.id,
+                TaskAssignmentModel.employee_id != body.employee_id,
+                TaskAssignmentModel.assignment_status.in_(
+                    (AssignmentStatus.ACTIVE, AssignmentStatus.PLANNED)
+                ),
+            )
+            .order_by(TaskAssignmentModel.assigned_at.desc())
+        )
+        if body.previous_employee_id is not None and body.previous_employee_id != body.employee_id:
+            prev_q = prev_q.filter(TaskAssignmentModel.employee_id == body.previous_employee_id)
+        prev_assignments = prev_q.all()
+        if prev_assignments:
+            first_prev = prev_assignments[0]
+            reassigned_from_id = str(first_prev.employee_id)
+            prev_emp = (
+                session.query(EmployeeModel)
+                .filter(
+                    EmployeeModel.id == first_prev.employee_id,
+                    EmployeeModel.company_id == ctx.company.id,
+                )
+                .first()
+            )
+            reassigned_from_name = prev_emp.full_name if prev_emp is not None else None
+            prev_assign_ids = [pa.id for pa in prev_assignments]
+            prev_emp_ids = [pa.employee_id for pa in prev_assignments]
+            for pa in prev_assignments:
+                pa.assignment_status = AssignmentStatus.CANCELLED
+                pa.remaining_estimated_hours = 0.0
+            session.query(TaskScheduleSlotModel).filter(
+                TaskScheduleSlotModel.assignment_id.in_(prev_assign_ids)
+            ).delete(synchronize_session=False)
+            session.query(EmployeeCommitmentModel).filter(
+                EmployeeCommitmentModel.employee_id.in_(prev_emp_ids),
+                EmployeeCommitmentModel.title == f"Assigned: {task.task_code}",
+            ).delete(synchronize_session=False)
 
     assignment = (
         session.query(TaskAssignmentModel)
@@ -873,10 +1335,10 @@ def assign_task_to_employee(
             task_id=task.id,
             employee_id=body.employee_id,
             assignment_status=AssignmentStatus.ACTIVE,
-            planned_start=task_start,
+            planned_start=effective_planned_start,
             planned_end=task_end,
-            allocated_hours=body.estimated_hours,
-            remaining_estimated_hours=body.estimated_hours,
+            allocated_hours=alloc_hours,
+            remaining_estimated_hours=alloc_hours,
             assigned_at=now,
             started_at=now,
             last_progress_at=now,
@@ -884,10 +1346,10 @@ def assign_task_to_employee(
         session.add(assignment)
     else:
         assignment.assignment_status = AssignmentStatus.ACTIVE
-        assignment.planned_start = task_start
+        assignment.planned_start = effective_planned_start
         assignment.planned_end = task_end
-        assignment.allocated_hours = body.estimated_hours
-        assignment.remaining_estimated_hours = body.estimated_hours
+        assignment.allocated_hours = alloc_hours
+        assignment.remaining_estimated_hours = alloc_hours
         assignment.assigned_at = now
         assignment.started_at = assignment.started_at or now
         assignment.last_progress_at = now
@@ -926,34 +1388,65 @@ def assign_task_to_employee(
     svc.uow.audit.record(
         ctx.company.id,
         ctx.actor,
-        "task.assigned",
+        "task.reassigned" if reassigned_from_id else "task.assigned",
         "task",
         str(task.id),
         {
             "employee_id": str(body.employee_id),
-            "task_code": body.task_code,
+            "reassigned_from_employee_id": reassigned_from_id,
+            "task_code": task.task_code,
             "scheduled_slots": len(persisted_slots),
         },
     )
     svc.uow.commit()
 
-    return {
-        "status": "success",
-        "message": f"Task {task.task_code} successfully assigned to {employee.full_name}",
-        "assignment": {
-            "task_id": str(task.id),
-            "task_code": task.task_code,
-            "title": task.title,
-            "employee_id": str(employee.id),
-            "employee_code": employee.employee_code,
-            "employee_name": employee.full_name,
-            "job_title": employee.job_title,
-            "assigned_at": now.isoformat(),
-            "allocated_hours": float(body.estimated_hours),
-            "assignment_status": "ACTIVE",
-            "scheduled_slots": persisted_slots,
-        },
-    }
+    git_tracking: dict[str, Any] | None = None
+    try:
+        from app.routes_git import record_agent_assignment
+
+        git_tracking = record_agent_assignment(
+            container,
+            task_id=task.id,
+            task_code=task.task_code,
+            title=task.title,
+            description=task.description,
+            employee_id=employee.id,
+            employee_name=employee.full_name,
+            priority=body.priority,
+            complexity=body.complexity,
+            estimated_hours=body.estimated_hours,
+            deadline=task_end,
+            reassigned_from_employee_id=reassigned_from_id,
+            reassigned_from_employee_name=reassigned_from_name,
+        )
+    except Exception as exc:
+        logger.warning("Git assignment hook skipped for %s: %s", task.task_code, exc)
+
+    msg = (
+        f"Task {task.task_code} reassigned from {reassigned_from_name or reassigned_from_id} to {employee.full_name}"
+        if reassigned_from_id
+        else f"Task {task.task_code} successfully assigned to {employee.full_name}"
+    )
+    return AssignTaskResponse(
+        status="success",
+        message=msg,
+        assignment=AssignedTaskDetailOut(
+            task_id=str(task.id),
+            task_code=task.task_code,
+            title=task.title,
+            employee_id=str(employee.id),
+            employee_code=employee.employee_code,
+            employee_name=employee.full_name,
+            job_title=employee.job_title,
+            assigned_at=now.isoformat(),
+            allocated_hours=alloc_hours,
+            assignment_status="ACTIVE",
+            scheduled_slots=persisted_slots,
+        ),
+        reassigned_from_employee_id=reassigned_from_id,
+        reassigned_from_employee_name=reassigned_from_name,
+        git_tracking=git_tracking,
+    )
 
 
 @tasks_router.post("/unassign", status_code=status.HTTP_200_OK)
@@ -961,16 +1454,83 @@ def unassign_task_from_employee(
     body: TaskUnassignRequest,
     ctx: Manager,
     svc: ServicesDep,
+    container: ContainerDep = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
+    if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
+        unassign_fn = getattr(svc.uow.tasks, "unassign_task_adaptive", None)
+        if not callable(unassign_fn):
+            raise HTTPException(
+                status_code=status.HTTP_501_NOT_IMPLEMENTED,
+                detail="Connected database adapter does not support task unassignment writes.",
+            )
+        resolved_task_id: UUID | None = body.task_id
+        if resolved_task_id is None and body.task_code:
+            with contextlib.suppress(ValueError):
+                resolved_task_id = UUID(body.task_code)
+            if resolved_task_id is None:
+                found_task = svc.uow.tasks.get_task_by_code(ctx.company.id, body.task_code)
+                if found_task is not None:
+                    resolved_task_id = found_task.id
+            if resolved_task_id is None:
+                list_fn = getattr(svc.uow.tasks, "list_assigned_tasks_adaptive", None)
+                if callable(list_fn):
+                    for item in list_fn(ctx.company.id, limit=200) or []:
+                        if str(item.get("task_code") or "") == body.task_code:
+                            with contextlib.suppress(ValueError, TypeError):
+                                resolved_task_id = UUID(str(item["task_id"]))
+                            break
+        if resolved_task_id is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        try:
+            res = unassign_fn(
+                company_id=ctx.company.id,
+                task_id=resolved_task_id,
+                employee_id=body.employee_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except ReadOnlySourceError as exc:
+            raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
+        label = body.task_code or str(resolved_task_id)
+        payload: dict[str, Any] = {
+            "status": "success",
+            "message": f"Task {label} unassigned successfully",
+            "task_id": str(resolved_task_id),
+        }
+        if isinstance(res, dict):
+            payload.update({k: v for k, v in res.items() if k != "status"})
+        try:
+            from app.routes_git import record_agent_unassignment
+
+            record_agent_unassignment(
+                container,
+                task_id=resolved_task_id,
+                task_code=body.task_code,
+            )
+        except Exception as exc:
+            logger.warning("Git unassign hook skipped for %s: %s", label, exc)
+        return payload
+
     session = _db_session(svc)
-    task = (
-        session.query(TaskModel)
-        .filter(
-            TaskModel.company_id == ctx.company.id,
-            TaskModel.task_code == body.task_code,
+    task = None
+    if body.task_id is not None:
+        task = (
+            session.query(TaskModel)
+            .filter(
+                TaskModel.company_id == ctx.company.id,
+                TaskModel.id == body.task_id,
+            )
+            .first()
         )
-        .first()
-    )
+    if task is None and body.task_code:
+        task = (
+            session.query(TaskModel)
+            .filter(
+                TaskModel.company_id == ctx.company.id,
+                TaskModel.task_code == body.task_code,
+            )
+            .first()
+        )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -1028,6 +1588,16 @@ def unassign_task_from_employee(
         {"task_code": body.task_code},
     )
     svc.uow.commit()
+    try:
+        from app.routes_git import record_agent_unassignment
+
+        record_agent_unassignment(
+            container,
+            task_id=task.id,
+            task_code=task.task_code or body.task_code,
+        )
+    except Exception as exc:
+        logger.warning("Git unassign hook skipped for %s: %s", task.task_code, exc)
     return {"status": "success", "message": f"Task {body.task_code} unassigned successfully"}
 
 
@@ -1201,11 +1771,14 @@ def autofill_task(
     sample_tasks: tuple[TaskRecord, ...] = ()
     departments: list[str] = []
     job_titles: list[str] = []
+    skill_holder_counts: dict[str, int] = {}
+    employee_skill_sets: list[tuple[str, ...]] = []
+    ordered_skill_catalog = list(skill_catalog)
 
     if not has_partial_text:
         tasks_page = svc.uow.tasks.list_tasks(ctx.company.id, limit=25)
         sample_tasks = tasks_page.items
-        employees_page = svc.uow.employees.list_employees(ctx.company.id, limit=50)
+        employees_page = svc.uow.employees.list_employees(ctx.company.id, limit=80)
         departments = list(
             dict.fromkeys(
                 e.department_name.strip()
@@ -1220,24 +1793,59 @@ def autofill_task(
                 if e.job_title and e.job_title.strip()
             )
         )
+        active_emp_ids = [
+            e.id for e in employees_page.items if e.employment_status == EmploymentStatus.ACTIVE
+        ]
+        if active_emp_ids:
+            with contextlib.suppress(Exception):
+                profiles_map = svc.uow.employees.get_profiles(ctx.company.id, active_emp_ids)
+                holder_counter: Counter[str] = Counter()
+                for prof in profiles_map.values():
+                    emp_skills = tuple(
+                        dict.fromkeys(
+                            sk.skill_name.strip()
+                            for sk in prof.skills
+                            if sk.skill_name and sk.skill_name.strip()
+                        )
+                    )
+                    if emp_skills:
+                        employee_skill_sets.append(emp_skills)
+                        for s_name in emp_skills:
+                            holder_counter[s_name.lower()] += 1
+                if holder_counter:
+                    skill_holder_counts = {
+                        sk.name: holder_counter.get(sk.name.lower(), 0)
+                        for sk in skill_catalog
+                    }
+                    ordered_skill_catalog = sorted(
+                        skill_catalog,
+                        key=lambda sk: (-holder_counter.get(sk.name.lower(), 0), sk.name.lower()),
+                    )
 
-    result = generate_db_task_template(
-        source_database=source_database,
-        source_adapter=source_adapter,
-        skill_catalog=skill_catalog,
-        sample_tasks=sample_tasks,
-        departments=departments,
-        job_titles=job_titles,
-        title=body.title,
-        description=body.description,
-        estimated_hours=body.estimated_hours,
-        complexity=body.complexity,
-        priority=body.priority,
-        exclude_titles=body.exclude_titles,
-        reference_date=body.reference_date,
-        scoring_config=container.config,
-        llm=container.llm,
-    )
+    autofill_kwargs: dict[str, Any] = {
+        "source_database": source_database,
+        "source_adapter": source_adapter,
+        "skill_catalog": ordered_skill_catalog,
+        "sample_tasks": sample_tasks,
+        "departments": departments,
+        "job_titles": job_titles,
+        "title": body.title,
+        "description": body.description,
+        "estimated_hours": body.estimated_hours,
+        "complexity": body.complexity,
+        "priority": body.priority,
+        "exclude_titles": body.exclude_titles,
+        "reference_date": body.reference_date,
+        "scoring_config": container.config,
+        "llm": container.llm,
+    }
+    sig_params = inspect.signature(generate_db_task_template).parameters
+    if "skill_holder_counts" in sig_params:
+        autofill_kwargs["skill_holder_counts"] = skill_holder_counts
+    if "employee_skill_sets" in sig_params:
+        autofill_kwargs["employee_skill_sets"] = employee_skill_sets
+
+    result = generate_db_task_template(**autofill_kwargs)
     return TaskAutofillResponse(**result)
 
 
@@ -1310,8 +1918,6 @@ def update_task_progress(
 # Workforce Endpoints (/workforce/*)
 # ===========================================================================
 
-logger = logging.getLogger(__name__)
-
 workforce_router = APIRouter(prefix="/workforce", tags=["workforce"])
 
 
@@ -1372,6 +1978,7 @@ def _analyze(
                 employee_code=profiles[eid].employee.employee_code,
                 full_name=profiles[eid].employee.full_name,
                 availability=a,
+                today_attendance=_attendance_snapshot(getattr(a, "today_attendance", None)),
             )
             for eid, a in results.items()
         ),
@@ -1535,13 +2142,21 @@ def get_team_workload_detail(
     return _build_team_workload_detail(summaries[0], profiles, avail, snapshots, resolved)
 
 
-def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> list[dict]:
-    now = datetime.now(UTC)
+def _adaptive_workforce_attendance_stats(
+    ctx: RequestContext,
+    svc: Services,
+    *,
+    as_of: datetime | None = None,
+    include_summary: bool = False,
+) -> list[dict[str, Any]] | dict[str, Any]:
+    now = as_of or now_utc()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
     window, _ = svc.workforce.resolve_window(ctx.company, now, None)
     page = svc.uow.employees.list_employees(ctx.company.id, limit=200, offset=0)
     employees = list(page.items)
     if not employees:
-        return []
+        return _summarize_presence_rows([], now.date().isoformat()) if include_summary else []
     emp_ids = [e.id for e in employees]
     attendance_since = now - timedelta(days=30)
     workforce_map = svc.uow.workforce.get_workforce_data(
@@ -1600,10 +2215,17 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
     days_present_map: dict[UUID, int] = att_summary["days_present"] if isinstance(att_summary, dict) else {}
     hours_worked_map: dict[UUID, float] = att_summary["hours_worked"] if isinstance(att_summary, dict) else {}
     leave_days_map: dict[UUID, int] = att_summary["leave_days"] if isinstance(att_summary, dict) else {}
+    by_employee_map: dict[Any, dict[str, Any]] = (
+        att_summary.get("by_employee") or {} if isinstance(att_summary, dict) else {}
+    )
     attendance_period: str = (
         str(att_summary["attendance_period"])
         if isinstance(att_summary, dict) and att_summary.get("attendance_period")
         else "Last 30 days"
+    )
+    as_of_date_str = str(
+        (att_summary.get("as_of_date") if isinstance(att_summary, dict) else None)
+        or now.date().isoformat()
     )
 
     out: list[dict[str, Any]] = []
@@ -1628,6 +2250,46 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
             status_val = "INACTIVE"
         elif avail and avail.fully_on_leave:
             status_val = "ON_LEAVE"
+
+        emp_today = by_employee_map.get(emp.id) or by_employee_map.get(str(emp.id)) or {}
+        today_rec = getattr(avail, "today_attendance", None) if avail else None
+        fallback_presence = avail.presence.value if avail else PresenceStatus.NO_RECORD.value
+        presence_status = str(emp_today.get("presence_status") or fallback_presence)
+        present_today = (
+            bool(emp_today["present_today"])
+            if "present_today" in emp_today
+            else (presence_status == PresenceStatus.PRESENT.value)
+        )
+        emp_today_date = str(
+            emp_today.get("today_date")
+            or (today_rec.work_date.isoformat() if today_rec else None)
+            or now.astimezone(_safe_zoneinfo(emp.timezone)).date().isoformat()
+        )
+        today_check_in = emp_today.get("today_check_in")
+        if today_check_in is None and today_rec and today_rec.check_in:
+            today_check_in = today_rec.check_in.isoformat()
+        today_check_out = emp_today.get("today_check_out")
+        if today_check_out is None and today_rec and today_rec.check_out:
+            today_check_out = today_rec.check_out.isoformat()
+        today_worked_hours = emp_today.get("today_worked_hours")
+        if today_worked_hours is None and today_rec and today_rec.check_in:
+            if today_rec.check_out:
+                today_worked_hours = round(
+                    max(0.0, (today_rec.check_out - today_rec.check_in).total_seconds() / 3600.0), 2
+                )
+            elif presence_status == PresenceStatus.PRESENT.value and now > today_rec.check_in:
+                today_worked_hours = round(
+                    max(0.0, (now - today_rec.check_in).total_seconds() / 3600.0), 2
+                )
+        last_attendance_date = emp_today.get("last_attendance_date")
+        if last_attendance_date is None and wf and wf.attendance:
+            present_dates = [
+                a.work_date
+                for a in wf.attendance
+                if a.status in (AttendanceStatus.PRESENT, AttendanceStatus.REMOTE)
+            ]
+            if present_dates:
+                last_attendance_date = max(present_dates).isoformat()
 
         emp_outcomes = outcomes_map.get(emp.id, [])
         scores = [o.quality_score for o in emp_outcomes if o.quality_score is not None]
@@ -1661,17 +2323,44 @@ def _adaptive_workforce_attendance_stats(ctx: RequestContext, svc: Services) -> 
                 "monthly_leave_days": leaves_count,
                 "attendance_rate": round(min(1.0, days_present / 22), 2),
                 "attendance_period": attendance_period,
+                "present_today": present_today,
+                "presence_status": presence_status,
+                "today_date": emp_today_date,
+                "today_check_in": today_check_in,
+                "today_check_out": today_check_out,
+                "today_worked_hours": today_worked_hours,
+                "last_attendance_date": last_attendance_date,
                 "completed_tasks_count": len(emp_outcomes),
                 "average_quality_score": avg_quality,
             }
         )
+    if include_summary:
+        summary = _summarize_presence_rows(out, as_of_date_str)
+        if isinstance(att_summary, dict):
+            for key in (
+                "as_of_date",
+                "present_today_count",
+                "checked_out_today_count",
+                "on_leave_today_count",
+                "absent_or_unrecorded_today_count",
+            ):
+                if att_summary.get(key) is not None:
+                    summary[key] = att_summary[key]
+        return summary
     return out
 
 
 @workforce_router.get("/attendance-stats")
-def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
+def get_workforce_attendance_stats(
+    ctx: Viewer,
+    svc: ServicesDep,
+    as_of: datetime | None = None,
+    include_summary: bool = False,
+) -> list[dict[str, Any]] | dict[str, Any]:
     if not isinstance(svc.uow, SqlAlchemyUnitOfWork):
-        return _adaptive_workforce_attendance_stats(ctx, svc)
+        return _adaptive_workforce_attendance_stats(
+            ctx, svc, as_of=as_of, include_summary=include_summary
+        )
     s = svc.uow.session
     emp_rows = s.execute(
         select(
@@ -1685,11 +2374,15 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
         .order_by(EmployeeModel.employee_code)
     ).all()
 
+    now = as_of or now_utc()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    today_utc = now.date()
+    since_30d = today_utc - timedelta(days=30)
+
     emp_ids = [e.id for e, _, _ in emp_rows]
     if not emp_ids:
-        return []
-
-    now = datetime.now(UTC)
+        return _summarize_presence_rows([], today_utc.isoformat()) if include_summary else []
 
     sched_map: dict[UUID, list[WorkScheduleDayModel]] = defaultdict(list)
     for sc in s.execute(
@@ -1701,11 +2394,61 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
         s.execute(
             select(
                 AttendanceRecordModel.employee_id,
-                func.count(AttendanceRecordModel.id).label("cnt"),
+                func.count(func.distinct(AttendanceRecordModel.work_date)).label("cnt"),
             )
-            .where(AttendanceRecordModel.employee_id.in_(emp_ids))
+            .where(
+                AttendanceRecordModel.employee_id.in_(emp_ids),
+                AttendanceRecordModel.work_date >= since_30d,
+                AttendanceRecordModel.work_date <= today_utc,
+                AttendanceRecordModel.attendance_status.in_(
+                    [AttendanceStatus.PRESENT, AttendanceStatus.REMOTE]
+                ),
+            )
             .group_by(AttendanceRecordModel.employee_id)
         ).all()
+    )
+
+    last_att_map: dict[UUID, date] = dict(
+        s.execute(
+            select(
+                AttendanceRecordModel.employee_id,
+                func.max(AttendanceRecordModel.work_date).label("last_d"),
+            )
+            .where(
+                AttendanceRecordModel.employee_id.in_(emp_ids),
+                AttendanceRecordModel.attendance_status.in_(
+                    [AttendanceStatus.PRESENT, AttendanceStatus.REMOTE]
+                ),
+            )
+            .group_by(AttendanceRecordModel.employee_id)
+        ).all()
+    )
+
+    today_att_by_emp_date: dict[tuple[UUID, date], AttendanceRecordModel] = {}
+    for rec in s.execute(
+        select(AttendanceRecordModel).where(
+            AttendanceRecordModel.employee_id.in_(emp_ids),
+            AttendanceRecordModel.work_date >= today_utc - timedelta(days=1),
+            AttendanceRecordModel.work_date <= today_utc + timedelta(days=1),
+        )
+    ).scalars():
+        today_att_by_emp_date[(rec.employee_id, rec.work_date)] = rec
+
+    holidays_around_today = svc.workforce.holidays(
+        ctx.company, today_utc - timedelta(days=1), today_utc + timedelta(days=1)
+    )
+
+    today_leaves_set = set(
+        s.execute(
+            select(LeaveRecordModel.employee_id).where(
+                LeaveRecordModel.employee_id.in_(emp_ids),
+                LeaveRecordModel.status == LeaveStatus.APPROVED,
+                LeaveRecordModel.start_at <= now,
+                LeaveRecordModel.end_at > now,
+            )
+        )
+        .scalars()
+        .all()
     )
 
     ts_map = dict(
@@ -1798,7 +2541,7 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
         ).all()
     )
 
-    out = []
+    out: list[dict[str, Any]] = []
     total_workdays_month = 22
     for emp, dept_name, team_name in emp_rows:
         sc_list = sched_map.get(emp.id, [])
@@ -1845,6 +2588,55 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
             status_val = "AVAILABLE"
             available_capacity = weekly_hours
 
+        # Compute Today's Presence + Check-in / Check-out (matching determine_presence)
+        emp_tz = _safe_zoneinfo(emp.timezone or "Africa/Cairo")
+        emp_today = now.astimezone(emp_tz).date()
+        today_rec = today_att_by_emp_date.get((emp.id, emp_today)) or today_att_by_emp_date.get(
+            (emp.id, today_utc)
+        )
+        scheduled_today = any(sc.weekday == emp_today.weekday() for sc in sc_list)
+
+        if emp.id in today_leaves_set:
+            presence_status = PresenceStatus.ON_LEAVE.value
+        elif today_rec is not None:
+            if today_rec.attendance_status == AttendanceStatus.ON_LEAVE:
+                presence_status = PresenceStatus.ON_LEAVE.value
+            elif today_rec.attendance_status == AttendanceStatus.ABSENT:
+                presence_status = PresenceStatus.ABSENT.value
+            elif today_rec.check_out is not None:
+                presence_status = PresenceStatus.CHECKED_OUT.value
+            elif today_rec.check_in is not None or today_rec.attendance_status in (
+                AttendanceStatus.PRESENT,
+                AttendanceStatus.REMOTE,
+            ):
+                presence_status = PresenceStatus.PRESENT.value
+            else:
+                presence_status = PresenceStatus.NO_RECORD.value
+        elif not scheduled_today or emp_today in holidays_around_today:
+            presence_status = PresenceStatus.NOT_SCHEDULED.value
+        else:
+            presence_status = PresenceStatus.NO_RECORD.value
+
+        present_today = presence_status == PresenceStatus.PRESENT.value
+        today_check_in_dt = today_rec.check_in if today_rec else None
+        today_check_out_dt = today_rec.check_out if today_rec else None
+        if today_check_in_dt is not None and today_check_in_dt.tzinfo is None:
+            today_check_in_dt = today_check_in_dt.replace(tzinfo=UTC)
+        if today_check_out_dt is not None and today_check_out_dt.tzinfo is None:
+            today_check_out_dt = today_check_out_dt.replace(tzinfo=UTC)
+
+        today_worked_hours: float | None = None
+        if today_check_in_dt is not None and today_check_out_dt is not None:
+            today_worked_hours = round(
+                max(0.0, (today_check_out_dt - today_check_in_dt).total_seconds() / 3600.0), 2
+            )
+        elif today_check_in_dt is not None and present_today and now > today_check_in_dt:
+            today_worked_hours = round(
+                max(0.0, (now - today_check_in_dt).total_seconds() / 3600.0), 2
+            )
+
+        last_att_date = last_att_map.get(emp.id)
+
         out.append(
             {
                 "employee_id": str(emp.id),
@@ -1872,7 +2664,15 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
                 "monthly_hours_worked": hours_worked,
                 "monthly_expected_hours": expected_monthly_hours,
                 "monthly_leave_days": leaves_count,
-                "attendance_rate": round(days_present / total_workdays_month, 2),
+                "attendance_rate": round(min(1.0, days_present / total_workdays_month), 2),
+                "attendance_period": "Last 30 days",
+                "present_today": present_today,
+                "presence_status": presence_status,
+                "today_date": emp_today.isoformat(),
+                "today_check_in": today_check_in_dt.isoformat() if today_check_in_dt else None,
+                "today_check_out": today_check_out_dt.isoformat() if today_check_out_dt else None,
+                "today_worked_hours": today_worked_hours,
+                "last_attendance_date": last_att_date.isoformat() if last_att_date else None,
                 "completed_tasks_count": int(outcomes_map.get(emp.id, 0)),
                 "average_quality_score": float(quality_map[emp.id])
                 if emp.id in quality_map and quality_map[emp.id] is not None
@@ -1880,6 +2680,8 @@ def get_workforce_attendance_stats(ctx: Viewer, svc: ServicesDep) -> list[dict]:
             }
         )
 
+    if include_summary:
+        return _summarize_presence_rows(out, today_utc.isoformat())
     return out
 
 
@@ -1959,7 +2761,7 @@ def update_employee_attendance_profile(
                     id=uuid.uuid4(),
                     employee_id=employee_id,
                     title="Sprint Overload & Dedicated Engagements",
-                    start_at=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
+                    start_at=now_utc(),
                     end_at=now + timedelta(days=90),
                     hours=1200.0,
                 )
@@ -1974,7 +2776,7 @@ def update_employee_attendance_profile(
                     id=uuid.uuid4(),
                     employee_id=employee_id,
                     title="Core Architecture Maintenance & Support",
-                    start_at=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
+                    start_at=now_utc(),
                     end_at=now + timedelta(days=90),
                     hours=220.0,
                 )
@@ -2346,7 +3148,7 @@ def create_employee_profile(
                     id=uuid.uuid4(),
                     employee_id=emp.id,
                     title="Critical Sprint Milestone Allocation",
-                    start_at=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
+                    start_at=now_utc(),
                     end_at=now + timedelta(days=90),
                     hours=Decimal("1200.0"),
                 )
@@ -2357,7 +3159,7 @@ def create_employee_profile(
                     id=uuid.uuid4(),
                     employee_id=emp.id,
                     title="Core Architecture Maintenance & Support",
-                    start_at=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
+                    start_at=now_utc(),
                     end_at=now + timedelta(days=90),
                     hours=Decimal("220.0"),
                 )
@@ -2368,7 +3170,7 @@ def create_employee_profile(
                     id=uuid.uuid4(),
                     employee_id=emp.id,
                     leave_type=LeaveType.ANNUAL,
-                    start_at=datetime(2026, 10, 15, 0, 0, tzinfo=UTC),
+                    start_at=now_utc(),
                     end_at=now + timedelta(days=60),
                     status=LeaveStatus.APPROVED,
                 )

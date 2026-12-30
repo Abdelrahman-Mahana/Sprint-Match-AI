@@ -688,6 +688,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         (("React", 60, V, 9), ("JavaScript", 68, V, 9), ("TypeScript", 55, SD, 9)),
         kinds=("frontend",),
         projects=("HRP",),
+        flags=frozenset({"checked_out_today"}),
     ),
     EmpSpec(
         "EMP-019",
@@ -725,6 +726,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         (("Python", 70, V, 5), ("Data Engineering", 74, V, 5), ("PostgreSQL", 68, V, 5)),
         kinds=("data",),
         projects=("ANA",),
+        flags=frozenset({"checked_out_today"}),
     ),
     EmpSpec(
         "EMP-022",
@@ -750,6 +752,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         (("Python", 70, V, 4), ("Machine Learning", 75, V, 4), ("LLM Engineering", 68, V, 4)),
         kinds=("ml", "llm"),
         projects=("AIS",),
+        flags=frozenset({"remote_today"}),
     ),
     EmpSpec(
         "EMP-024",
@@ -764,6 +767,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         projects=("AIS",),
         timezone="Europe/Berlin",
         schedule="mon_fri",
+        flags=frozenset({"remote_today"}),
     ),
     EmpSpec(
         "EMP-025",
@@ -826,6 +830,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         ),
         kinds=("qa",),
         projects=("PAY", "MOB"),
+        flags=frozenset({"absent_today"}),
     ),
     EmpSpec(
         "EMP-029",
@@ -838,6 +843,7 @@ FILLER_EMPLOYEES: list[EmpSpec] = [
         (("Test Automation", 70, V, 5), ("Playwright", 65, V, 5), ("API Security", 55, SD, 5)),
         kinds=("qa",),
         projects=("PAY",),
+        flags=frozenset({"absent_today"}),
     ),
     EmpSpec(
         "EMP-030",
@@ -1916,6 +1922,17 @@ class DemoDataGenerator:
                 continue
             if is_today and "no_attendance_today" in spec.flags:
                 continue
+            if is_today and "absent_today" in spec.flags:
+                self.add(
+                    "attendance_records",
+                    id=key,
+                    employee_id=eid,
+                    work_date=day,
+                    check_in=None,
+                    check_out=None,
+                    attendance_status="ABSENT",
+                )
+                continue
             scenario = spec.code in {s.code for s in SCENARIO_EMPLOYEES}
             if not is_today and not scenario and r.random() < 0.04:
                 self.add(
@@ -1928,13 +1945,22 @@ class DemoDataGenerator:
                     attendance_status="ABSENT",
                 )
                 continue
-            check_in = datetime.combine(day, shift[1], tzinfo=tz) + timedelta(minutes=r.randint(-20, 10))
-            if is_today:
-                check_in = min(check_in, self.now - timedelta(minutes=5))
-                check_out = None
+            if is_today and "checked_out_today" in spec.flags:
+                check_in = datetime.combine(day, time(7, 30), tzinfo=tz) + timedelta(minutes=r.randint(0, 20))
+                check_out = min(
+                    check_in + timedelta(hours=2, minutes=r.randint(5, 20)),
+                    self.now.astimezone(tz) - timedelta(minutes=5),
+                )
+                status = "PRESENT"
             else:
-                check_out = datetime.combine(day, shift[2], tzinfo=tz) + timedelta(minutes=r.randint(-10, 35))
-            status = "REMOTE" if r.random() < 0.15 else "PRESENT"
+                check_in = datetime.combine(day, shift[1], tzinfo=tz) + timedelta(minutes=r.randint(-20, 10))
+                if is_today:
+                    check_in = min(check_in, self.now - timedelta(minutes=5))
+                    check_out = None
+                    status = "REMOTE" if ("remote_today" in spec.flags or r.random() < 0.15) else "PRESENT"
+                else:
+                    check_out = datetime.combine(day, shift[2], tzinfo=tz) + timedelta(minutes=r.randint(-10, 35))
+                    status = "REMOTE" if r.random() < 0.15 else "PRESENT"
             self.add(
                 "attendance_records",
                 id=key,

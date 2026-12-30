@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -495,33 +496,79 @@ class SchemaMapping:
 # Persistence
 
 _DEFAULT_MAPPING_FILE = Path("schema_mapping.json")
+_VERCEL_MAPPING_FILE = Path("/tmp/schema_mapping.json")  # noqa: S108
 
 
 def save_mapping(mapping: SchemaMapping, path: Path | str | None = None) -> Path:
     p = Path(path) if path else _DEFAULT_MAPPING_FILE
-    p.write_text(json.dumps(mapping.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
-    logger.info("schema mapping saved to %s", p)
-    return p
+    payload = json.dumps(mapping.to_dict(), indent=2, ensure_ascii=False)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(payload, encoding="utf-8")
+        logger.info("schema mapping saved to %s", p)
+        return p
+    except OSError as exc:
+        fallback = _VERCEL_MAPPING_FILE
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        fallback.write_text(payload, encoding="utf-8")
+        logger.warning(
+            "schema mapping path %s is not writable (%s); saved to %s",
+            p,
+            type(exc).__name__,
+            fallback,
+        )
+        return fallback
 
 
 def load_mapping(path: Path | str | None = None) -> SchemaMapping | None:
-    p = Path(path) if path else _DEFAULT_MAPPING_FILE
-    if not p.exists():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        m = SchemaMapping.from_dict(data)
-        logger.info("schema mapping loaded from %s", p)
-        return m
-    except Exception as exc:
-        logger.warning("could not load schema mapping from %s: %s", p, exc)
-        return None
+    candidates: list[Path] = []
+    if os.environ.get("VERCEL"):
+        candidates.append(_VERCEL_MAPPING_FILE)
+    candidates.append(Path(path) if path else _DEFAULT_MAPPING_FILE)
+    for p in candidates:
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            m = SchemaMapping.from_dict(data)
+            logger.info("schema mapping loaded from %s", p)
+            return m
+        except Exception as exc:
+            logger.warning("could not load schema mapping from %s: %s", p, exc)
+    return None
 
 # ===========================================================================
 # Schema Discovery Engine
 # ===========================================================================
 
-DISCOVERY_VERSION = "3.0"
+DISCOVERY_VERSION = "3.1"
+
+
+def _singularize_token(token: str) -> str:
+    if len(token) > 3 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 2 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _col_matches_parent_table(col: str, parent_table: str) -> bool:
+    col_stem = re.sub(r"_?id$", "", col.lower()).strip("_")
+    if not col_stem:
+        return False
+    _, base = split_table_ref(parent_table)
+    base_low = base.lower()
+    stripped_low = _strip_prefix(parent_table).lower()
+    allowed = {
+        base_low,
+        _singularize_token(base_low),
+        stripped_low,
+        _singularize_token(stripped_low),
+    }
+    last_tok = base_low.rsplit("_", 1)[-1]
+    allowed.add(last_tok)
+    allowed.add(_singularize_token(last_tok))
+    return col_stem in allowed or _singularize_token(col_stem) in allowed
 
 _NOISE_TABLE_RE = re.compile(
     r"(?:_wizard(?:_rel)?$|_summary_|^base_module_|^report_|_transient$|_report$|^gamification_|_merge_|_import$)",
@@ -1075,7 +1122,8 @@ _CONCEPT_SIGNATURES: dict[str, dict[str, Any]] = {
             r"(^|_)task_?requirement(s)?($|_)",
             r"(^|_)task_?required_?skill(s)?($|_)",
             r"(^|_)required_?skill(s)?($|_)",
-            r"(^|_)(?:task|issue|ticket|story)_?(?:tag|label)(s)?($|_)",
+            r"(^|_)(?:task|issue|ticket|story)_?(?:tag|label)(s)?(_?rel)?($|_)",
+            r"(^|_)(?:tag|label)(s)?_?(?:project_)?(?:task|issue|ticket|story)(s)?(_?rel)?($|_)",
         ],
         "strong": {},
         "weak": {
@@ -1136,12 +1184,20 @@ _CONCEPT_SIGNATURES: dict[str, dict[str, Any]] = {
         "expected_fks": {"employee_id": "employees"},
     },
     "holidays": {
-        "name_patterns": [r"(^|_)holiday(s)?($|_)", r"(^|_)public_?holiday(s)?($|_)", r"(^|_)day_?off($|_)"],
+        "name_patterns": [
+            r"(^|_)holiday(s)?($|_)",
+            r"(^|_)public_?holiday(s)?($|_)",
+            r"(^|_)day_?off($|_)",
+            r"(^|_)resource_?calendar_?leave(s)?($|_)",
+            r"(^|_)calendar_?leave(s)?($|_)",
+        ],
         "strong": {},
         "weak": {
-            "holiday_date": [r"holiday_?date", r"^date$", r"(^|_)day($|_)"],
+            "holiday_date": [r"holiday_?date", r"^date$", r"^date_?from$", r"date_?from", r"start_?date", r"(^|_)day($|_)"],
+            "end_date": [r"^date_?to$", r"date_?to", r"end_?date"],
             "name": [r"^name$", r"title", r"label"],
             "company_id": [r"company_?id", r"tenant_?id"],
+            "resource_id": [r"^resource_?id$"],
         },
     },
     "sprints": {
@@ -1330,7 +1386,7 @@ _DOMAIN_FIELDS: dict[str, list[str]] = {
     "leaves": ["id", "employee_id", "start_date", "end_date", "status", "leave_type", "hours", "days"],
     "attendance": ["employee_id", "check_in", "check_out", "worked_hours", "date"],
     "work_schedule": ["employee_id", "calendar_id", "weekday", "start_time", "end_time", "break_minutes"],
-    "holidays": ["holiday_date", "name", "company_id"],
+    "holidays": ["holiday_date", "end_date", "name", "company_id", "resource_id"],
     "sprints": ["id", "name", "start_date", "end_date", "project_id", "status"],
     "task_outcomes": [
         "task_id",
@@ -1502,8 +1558,8 @@ _EXTRA_FIELDS: dict[str, dict[str, list[str]]] = {
         ],
     },
     "task_required_skills": {
-        "task_id": [r"^task_?id$", r"ticket_?id", r"issue_?id", r"story_?id", r"work_?item_?id", r"card_?id"],
-        "skill_id": [r"^skill_?id$", r"competenc(?:e|y)_?id", r"label_?id", r"tag_?id"],
+        "task_id": [r"^task_?id$", r"(^|_)task_?id$", r"ticket_?id", r"issue_?id", r"story_?id", r"work_?item_?id", r"card_?id"],
+        "skill_id": [r"^skill_?id$", r"competenc(?:e|y)_?id", r"label(s)?_?id$", r"tag(s)?_?id$", r"label_?id", r"tag_?id"],
     },
     "project_members": {
         "project_id": [r"^project_?id$"],
@@ -2232,6 +2288,7 @@ class SchemaDiscovery:
             referred = {f.get("referred_table") for f in fks if f.get("referred_table")}
             matched = 0
             resolved_parents = 0
+            tag_skill_bridge = False
             for _field, parent_concept in expected_fks.items():
                 parent_table = resolved.get(parent_concept)
                 if parent_table:
@@ -2241,6 +2298,24 @@ class SchemaDiscovery:
                         and any(_USER_BRIDGE_NAME_RE.match(_strip_prefix(str(r)).lower()) for r in referred)
                     ):
                         matched += 1
+                    elif (
+                        concept == "task_required_skills"
+                        and parent_concept == "skills"
+                        and any(
+                            re.search(r"(^|_)(?:tag|label)(s)?($|_)", _strip_prefix(str(r)).lower())
+                            for r in referred
+                        )
+                    ):
+                        matched += 1
+                        tag_skill_bridge = True
+            # Reject task_required_skills tables whose task FK points to an unrelated table (e.g. helpdesk_ticket).
+            if (
+                concept == "task_required_skills"
+                and referred
+                and resolved.get("tasks")
+                and resolved["tasks"] not in referred
+            ):
+                return 0.0
             # When a junction table declares explicit SQL FKs and parent concepts are already resolved,
             # reject unrelated junction tables whose FKs point elsewhere (e.g. helpdesk_ticket != project_task).
             if concept in _JUNCTION_CONCEPTS and referred and resolved_parents > 0:
@@ -2249,25 +2324,37 @@ class SchemaDiscovery:
                 if resolved_parents >= 2 and matched < 2 and concept != "task_assignments":
                     return 0.0
             fk_score = 0.35 * (matched / len(expected_fks))
+            if tag_skill_bridge:
+                fk_score = max(0.0, fk_score - 0.04)
             extra_fks = _EXTRA_FIELDS.get(concept, {})
             if not strong and name_score == 0.0:
                 col_score = 0.0
                 if len(expected_fks) == 1 and weak_hits < 3:
                     return 0.0
                 fk_score = 0.6 * (matched / len(expected_fks))
-                # FK-less M2M junction tables (e.g. dev_work_map(story_id, dev_id)):
-                # when both parent link columns match by name without explicit SQL FKs.
-                if concept in _JUNCTION_CONCEPTS and matched == 0 and len(expected_fks) >= 2:
-                    all_parents_hinted = all(
-                        any(
-                            _compiled(p).search(c)
-                            for c in cols
-                            for p in (weak.get(field_name, []) + extra_fks.get(field_name, []))
-                        )
-                        for field_name in expected_fks
-                    )
-                    if all_parents_hinted and len(cols) <= 8:
-                        fk_score = 0.50 if len(cols) <= 5 else 0.42
+            # FK-less M2M junction tables (e.g. dev_work_map(story_id, dev_id),
+            # project_tags_project_task_rel(project_task_id, project_tags_id)):
+            # apply whenever no explicit SQL FKs matched, regardless of name_score.
+            if not strong and concept in _JUNCTION_CONCEPTS and matched == 0 and len(expected_fks) >= 2:
+                resolved_tasks = resolved.get("tasks")
+                all_parents_hinted = True
+                for field_name in expected_fks:
+                    field_patterns = weak.get(field_name, []) + extra_fks.get(field_name, [])
+                    matched_cols = [
+                        c for c in cols if any(_compiled(p).search(c) for p in field_patterns)
+                    ]
+                    if not matched_cols:
+                        all_parents_hinted = False
+                        break
+                    if (
+                        concept == "task_required_skills"
+                        and field_name == "task_id"
+                        and resolved_tasks
+                        and not any(_col_matches_parent_table(c, resolved_tasks) for c in matched_cols)
+                    ):
+                        return 0.0
+                if all_parents_hinted and len(cols) <= 8:
+                    fk_score = 0.50 if len(cols) <= 5 else 0.42
             # Junction/link tables with two expected parents must have at least one FK or column hint.
             if not strong and len(expected_fks) >= 2 and matched == 0:
                 has_fk_col_hint = any(
@@ -2350,6 +2437,14 @@ class SchemaDiscovery:
                         and not (
                             expected_parent_concept == "employees"
                             and _USER_BRIDGE_NAME_RE.match(_strip_prefix(fk_map[low]).lower())
+                        )
+                        and not (
+                            concept == "task_required_skills"
+                            and expected_parent_concept == "skills"
+                            and re.search(
+                                r"(^|_)(?:tag|label)(s)?($|_)",
+                                _strip_prefix(fk_map[low]).lower(),
+                            )
                         )
                     ):
                         continue

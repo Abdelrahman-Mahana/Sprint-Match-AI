@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import make_url
 
-from app import routes, routes_db
+from app import routes, routes_db, routes_git
 from app.adaptive import resolve
 from app.agent import AgentRuntime, CheckpointStore
 from app.core import (
@@ -233,6 +233,7 @@ def create_app(settings: Settings | None = None, container: AppContainer | None 
     app.include_router(routes.health_router)
     app.include_router(routes.v1_router, prefix="/api/v1")
     app.include_router(routes_db.router, prefix="/api/v1")
+    app.include_router(routes_git.router, prefix="/api/v1")
     return app
 
 

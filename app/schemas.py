@@ -13,6 +13,7 @@ from app.domain import (
     ActiveTaskSummary,
     AgentMode,
     AssignmentStatus,
+    AttendanceRecord,
     AvailabilityResult,
     AvailabilityStatus,
     CandidateEvaluation,
@@ -76,11 +77,35 @@ class TaskPage(BaseModel):
     offset: int
 
 
+class AttendanceSnapshotOut(BaseModel):
+    work_date: date
+    status: str
+    check_in: datetime | None = None
+    check_out: datetime | None = None
+    worked_hours: float | None = None
+
+    @classmethod
+    def from_record(cls, rec: AttendanceRecord) -> AttendanceSnapshotOut:
+        worked_hours: float | None = None
+        if rec.check_in is not None and rec.check_out is not None:
+            worked_hours = round(max(0.0, (rec.check_out - rec.check_in).total_seconds() / 3600.0), 2)
+        status_val = rec.status.value if hasattr(rec.status, "value") else str(rec.status)
+        return cls(
+            work_date=rec.work_date,
+            status=status_val,
+            check_in=rec.check_in,
+            check_out=rec.check_out,
+            worked_hours=worked_hours,
+        )
+
+
 class Employee360Out(BaseModel):
     """Employee 360: professional profile, effective skills, evidence-based performance and current capacity."""
 
     data: Employee360
     window: ExecutionWindow
+    today_attendance: AttendanceSnapshotOut | None = None
+    recent_attendance: list[AttendanceSnapshotOut] = Field(default_factory=list)
 
 
 class AvailabilityOut(BaseModel):
@@ -88,6 +113,30 @@ class AvailabilityOut(BaseModel):
     employee_code: str | None = None
     full_name: str | None = None
     availability: AvailabilityResult
+    today_attendance: AttendanceSnapshotOut | None = None
+
+
+class AssignedTaskDetailOut(BaseModel):
+    task_id: str
+    task_code: str
+    title: str
+    employee_id: str
+    employee_code: str
+    employee_name: str
+    job_title: str
+    assigned_at: str
+    allocated_hours: float
+    assignment_status: str = "ACTIVE"
+    scheduled_slots: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AssignTaskResponse(BaseModel):
+    status: str = "success"
+    message: str
+    assignment: AssignedTaskDetailOut
+    reassigned_from_employee_id: str | None = None
+    reassigned_from_employee_name: str | None = None
+    git_tracking: dict[str, Any] | None = None
 
 
 class WorkforceAnalysisRequest(BaseModel):
@@ -1563,3 +1612,51 @@ class TableRecordsOut(ToolOutput):
     limit: int = 10
     truncated: bool = False
     tenant_scoped: bool = False
+
+
+# git delivery intelligence
+class GitDeliveryItemToolOut(ToolOutput):
+    task_code: str | None = None
+    title: str = ""
+    provider: str = ""
+    repo_name: str = ""
+    branch: str | None = None
+    pr_number: int | None = None
+    issue_number: int | None = None
+    delivery_state: str = "NOT_SUBMITTED"
+    assignee_name: str | None = None
+    merged_by_name: str | None = None
+    comments_count: int = 0
+    latest_action_summary: str | None = None
+    updated_at: str | None = None
+
+
+class GitDeliveryOverviewOut(ToolOutput):
+    connected_repos: int = 0
+    providers: list[str] = Field(default_factory=list)
+    total_tracked: int = 0
+    merged_count: int = 0
+    submitted_count: int = 0
+    in_progress_count: int = 0
+    not_submitted_count: int = 0
+    overdue_count: int = 0
+    completion_rate_percent: float = 0.0
+    items: list[GitDeliveryItemToolOut] = Field(default_factory=list)
+
+
+class EmployeeGitActivityOut(ToolOutput):
+    employee_id: str
+    employee_name: str
+    git_handle: str | None = None
+    assigned_count: int = 0
+    submitted_count: int = 0
+    merged_count: int = 0
+    not_submitted_count: int = 0
+    overdue_count: int = 0
+    comments_count: int = 0
+    reviews_count: int = 0
+    commits_count: int = 0
+    delivery_score: float = 0.0
+    last_active_at: str | None = None
+    latest_action_summary: str | None = None
+    recent_items: list[GitDeliveryItemToolOut] = Field(default_factory=list)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections import defaultdict
 from collections.abc import Iterator
@@ -134,8 +135,17 @@ from app.domain import (
 # Engine & Session Factory
 # ===========================================================================
 
+def normalize_sqlalchemy_url(url: str) -> str:
+    """Normalize cloud Postgres URLs (postgres://, postgresql://) to postgresql+psycopg://."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def create_db_engine(settings: Settings, *, url: str | None = None) -> Engine:
-    target = url or settings.database_url.get_secret_value()
+    target = normalize_sqlalchemy_url(url or settings.database_url.get_secret_value())
     if target.startswith("sqlite"):
         return create_engine(
             target,
@@ -143,11 +153,16 @@ def create_db_engine(settings: Settings, *, url: str | None = None) -> Engine:
             pool_pre_ping=True,
             connect_args={"check_same_thread": False},
         )
+    is_vercel = bool(os.environ.get("VERCEL"))
+    pool_kwargs: dict[str, Any] = (
+        {"pool_size": 2, "max_overflow": 3, "pool_pre_ping": True}
+        if is_vercel
+        else {"pool_size": settings.database_pool_size, "pool_pre_ping": True}
+    )
     return create_engine(
         target,
         echo=settings.database_echo,
-        pool_size=settings.database_pool_size,
-        pool_pre_ping=True,
+        **pool_kwargs,
         connect_args={"connect_timeout": settings.database_connect_timeout_seconds}
         if "postgresql" in target
         else {},

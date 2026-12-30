@@ -1,0 +1,15 @@
+.local/
+.venv/
+tests/
+*.pdf
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+.env.*
+*.db
+__pycache__/
+/*.png
+docker/
+docker-compose.yml
+Dockerfile

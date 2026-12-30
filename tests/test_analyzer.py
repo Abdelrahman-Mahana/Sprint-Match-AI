@@ -389,7 +389,11 @@ def test_llm_arabic_and_domain_quotes_keep_mandatory_skills_grounded() -> None:
     assert analysis.status == "READY" and analysis.requirements is not None
     by_name = {s.skill_name: s for s in analysis.requirements.required_skills}
     assert by_name["Flutter"].mandatory is True
-    assert by_name["FastAPI"].mandatory is True
+    assert by_name["Flutter"].minimum_level <= 50
+    # Max 1 LLM-inferred mandatory skill: grounded FastAPI is adapted to high-weight preferred, not ungrounded-downgraded.
+    assert by_name["FastAPI"].mandatory is False
+    assert "ADAPTIVE_SKILL_TIERING:FastAPI_ADAPTED_TO_PREFERRED" in analysis.warnings
+    assert "LLM_MANDATORY_SKILL_DOWNGRADED:FastAPI" not in analysis.warnings
     assert by_name["PostgreSQL"].mandatory is False
     assert "LLM_MANDATORY_SKILL_DOWNGRADED:PostgreSQL" in analysis.warnings
     assert "LLM_MANDATORY_SKILL_DOWNGRADED:Flutter" not in analysis.warnings

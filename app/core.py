@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -18,7 +19,7 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain import ErrorCategory, Role
@@ -110,6 +111,19 @@ class Settings(BaseSettings):
     # Demo data
     demo_reference_date: date | None = None
     demo_seed: int = 20261103
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fallback_postgres_url(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("database_url"):
+            pg_url = (
+                data.get("POSTGRES_URL")
+                or data.get("postgres_url")
+                or os.environ.get("POSTGRES_URL")
+            )
+            if isinstance(pg_url, str) and pg_url.strip():
+                return {**data, "database_url": pg_url.strip()}
+        return data
 
     @field_validator("llm_api_key", mode="before")
     @classmethod

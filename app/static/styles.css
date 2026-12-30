@@ -301,7 +301,8 @@ select {
 }
 
 #topWorkforceCount,
-#topDbCount {
+#topDbCount,
+#topGitCount {
   white-space: nowrap;
   flex-shrink: 0;
   min-width: 1.75rem;
@@ -782,4 +783,876 @@ input[type="checkbox"] {
   background-color: rgb(var(--accent-soft) / 0.85);
   box-shadow: 0 0 0 3px rgb(var(--accent) / 0.18);
 }
+
+/* ==========================================================================
+   Studio Assign / Reassign Button States
+   ========================================================================== */
+
+.btn-assigned-active {
+  background-color: rgb(var(--success-soft));
+  color: rgb(var(--success-ink));
+  border: 1px solid rgb(var(--success) / 0.34);
+  font-weight: 600;
+  cursor: default;
+  box-shadow: none;
+}
+
+.dark .btn-assigned-active {
+  background-color: rgb(var(--success-soft));
+  color: rgb(var(--success-ink));
+  border-color: rgb(var(--success) / 0.38);
+}
+
+.btn-reassign-action {
+  background-color: rgb(var(--bg-surface));
+  color: rgb(var(--accent-ink));
+  border: 1px solid rgb(var(--accent-border));
+  box-shadow: 0 1px 1px rgba(20, 20, 19, 0.03);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.btn-reassign-action:hover:not(:disabled) {
+  background-color: rgb(var(--accent-solid));
+  border-color: rgb(var(--accent-solid));
+  color: #ffffff;
+}
+
+.btn-reassign-action:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.dark .btn-reassign-action {
+  background-color: rgb(var(--accent-soft));
+  color: rgb(var(--accent-ink));
+  border-color: rgb(var(--accent-border));
+}
+
+.dark .btn-reassign-action:hover:not(:disabled) {
+  background-color: rgb(var(--accent-solid));
+  border-color: rgb(var(--accent-solid));
+  color: #0e0e0d;
+}
+
+.btn-unassign-inline {
+  background-color: transparent;
+  color: rgb(var(--danger-ink));
+  border: 1px solid rgb(var(--danger) / 0.25);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn-unassign-inline:hover:not(:disabled) {
+  background-color: rgb(var(--danger-soft));
+  border-color: rgb(var(--danger) / 0.42);
+}
+
+/* ==========================================================================
+   Today's Presence Badges (Hero, Alternatives, Workforce & 360)
+   ========================================================================== */
+
+.presence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid rgb(var(--border-line));
+}
+
+.presence-pill-hero {
+  gap: 6px;
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.presence-pill i {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.presence-pill-present {
+  background-color: rgb(var(--success-soft));
+  color: rgb(var(--success-ink));
+  border-color: rgb(var(--success) / 0.30);
+}
+
+.presence-pill-remote {
+  background-color: rgb(239 246 255);
+  color: rgb(29 78 216);
+  border-color: rgb(191 219 254);
+}
+
+.dark .presence-pill-remote {
+  background-color: rgb(23 37 84 / 0.55);
+  color: rgb(147 197 253);
+  border-color: rgb(59 130 246 / 0.35);
+}
+
+.presence-pill-checked-out {
+  background-color: rgb(var(--info-soft));
+  color: rgb(var(--info-ink));
+  border-color: rgb(var(--border-strong));
+}
+
+.presence-pill-leave {
+  background-color: rgb(238 242 255);
+  color: rgb(55 48 163);
+  border-color: rgb(199 210 254);
+}
+
+.dark .presence-pill-leave {
+  background-color: rgb(49 46 129 / 0.42);
+  color: rgb(165 180 252);
+  border-color: rgb(129 140 248 / 0.34);
+}
+
+.presence-pill-absent {
+  background-color: rgb(var(--danger-soft));
+  color: rgb(var(--danger-ink));
+  border-color: rgb(var(--danger) / 0.30);
+}
+
+.presence-pill-unrecorded {
+  background-color: rgb(var(--warning-soft) / 0.78);
+  color: rgb(var(--warning-ink));
+  border-color: rgb(var(--warning) / 0.30);
+}
+
+.presence-pill-muted {
+  background-color: rgb(var(--bg-subtle));
+  color: rgb(var(--ink-muted));
+  border-color: rgb(var(--border-line));
+}
+
+/* ==========================================================================
+   Employee 360° Attendance & Today's Presence — Editorial Surface Suite
+   ========================================================================== */
+
+.att-hero-card {
+  position: relative;
+  border-radius: 0.75rem;
+  border: 1px solid rgb(var(--border-line));
+  border-left-width: 3.5px;
+  background-color: rgb(var(--bg-subtle) / 0.48);
+  padding: 0.875rem 1rem;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.dark .att-hero-card {
+  background-color: rgb(var(--bg-subtle) / 0.65);
+}
+
+.att-hero-present {
+  border-left-color: rgb(var(--success));
+  background: linear-gradient(90deg, rgb(var(--success-soft) / 0.65) 0%, rgb(var(--bg-surface)) 58%);
+}
+
+.dark .att-hero-present {
+  background: linear-gradient(90deg, rgb(var(--success-soft) / 0.82) 0%, rgb(var(--bg-subtle) / 0.5) 65%);
+}
+
+.att-hero-remote {
+  border-left-color: rgb(37 99 235);
+  background: linear-gradient(90deg, rgb(239 246 255 / 0.85) 0%, rgb(var(--bg-surface)) 58%);
+}
+
+.dark .att-hero-remote {
+  border-left-color: rgb(96 165 250);
+  background: linear-gradient(90deg, rgb(23 37 84 / 0.52) 0%, rgb(var(--bg-subtle) / 0.5) 65%);
+}
+
+.att-hero-checked-out {
+  border-left-color: rgb(var(--ink-secondary));
+  background: linear-gradient(90deg, rgb(var(--bg-subtle) / 0.85) 0%, rgb(var(--bg-surface)) 60%);
+}
+
+.att-hero-leave {
+  border-left-color: rgb(79 70 229);
+  background: linear-gradient(90deg, rgb(238 242 255 / 0.85) 0%, rgb(var(--bg-surface)) 58%);
+}
+
+.dark .att-hero-leave {
+  border-left-color: rgb(129 140 248);
+  background: linear-gradient(90deg, rgb(49 46 129 / 0.45) 0%, rgb(var(--bg-subtle) / 0.5) 65%);
+}
+
+.att-hero-absent {
+  border-left-color: rgb(var(--danger));
+  background: linear-gradient(90deg, rgb(var(--danger-soft) / 0.72) 0%, rgb(var(--bg-surface)) 58%);
+}
+
+.dark .att-hero-absent {
+  background: linear-gradient(90deg, rgb(var(--danger-soft) / 0.82) 0%, rgb(var(--bg-subtle) / 0.5) 65%);
+}
+
+.att-hero-unrecorded {
+  border-left-color: rgb(var(--warning));
+  background: linear-gradient(90deg, rgb(var(--warning-soft) / 0.58) 0%, rgb(var(--bg-surface)) 58%);
+}
+
+.dark .att-hero-unrecorded {
+  background: linear-gradient(90deg, rgb(var(--warning-soft) / 0.75) 0%, rgb(var(--bg-subtle) / 0.5) 65%);
+}
+
+.att-hero-muted {
+  border-left-color: rgb(var(--border-strong));
+  background-color: rgb(var(--bg-subtle) / 0.55);
+}
+
+@keyframes attPulseHalo {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgb(var(--success) / 0.42);
+  }
+  55% {
+    box-shadow: 0 0 0 6px rgb(var(--success) / 0);
+  }
+}
+
+@keyframes attPulseHaloRemote {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgb(59 130 246 / 0.42);
+  }
+  55% {
+    box-shadow: 0 0 0 6px rgb(59 130 246 / 0);
+  }
+}
+
+.att-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.att-status-dot.dot-present {
+  background-color: rgb(var(--success));
+  animation: attPulseHalo 2.1s ease-in-out infinite;
+}
+
+.att-status-dot.dot-remote {
+  background-color: rgb(37 99 235);
+  animation: attPulseHaloRemote 2.1s ease-in-out infinite;
+}
+
+.dark .att-status-dot.dot-remote {
+  background-color: rgb(96 165 250);
+}
+
+.att-status-dot.dot-checked-out {
+  background-color: rgb(var(--ink-secondary));
+}
+
+.att-status-dot.dot-leave {
+  background-color: rgb(79 70 229);
+}
+
+.dark .att-status-dot.dot-leave {
+  background-color: rgb(129 140 248);
+}
+
+.att-status-dot.dot-absent {
+  background-color: rgb(var(--danger));
+}
+
+.att-status-dot.dot-unrecorded {
+  background-color: rgb(var(--warning));
+}
+
+.att-status-dot.dot-muted {
+  background-color: rgb(var(--ink-muted));
+}
+
+.att-shift-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background-color: rgb(var(--bg-surface));
+  color: rgb(var(--ink-secondary));
+  border: 1px solid rgb(var(--border-line));
+  white-space: nowrap;
+}
+
+.dark .att-shift-pill {
+  background-color: rgb(var(--bg-canvas) / 0.72);
+  border-color: rgb(var(--border-strong));
+}
+
+.att-metric-tile {
+  background-color: rgb(var(--bg-surface));
+  border: 1px solid rgb(var(--border-line));
+  border-radius: 0.625rem;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.3rem;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease;
+}
+
+.att-metric-tile:hover {
+  border-color: rgb(var(--border-strong));
+}
+
+.dark .att-metric-tile {
+  background-color: rgb(var(--bg-subtle) / 0.52);
+}
+
+.att-active-shift-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: rgb(var(--success-soft));
+  color: rgb(var(--success-ink));
+  border: 1px solid rgb(var(--success) / 0.28);
+  width: fit-content;
+}
+
+.att-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: rgb(var(--bg-subtle));
+  overflow: hidden;
+}
+
+.dark .att-progress-track {
+  background-color: rgb(var(--bg-hover));
+}
+
+.att-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.att-day-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(26px, 1fr));
+  gap: 5px;
+}
+
+.att-day-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 2px;
+  border-radius: 0.45rem;
+  border: 1px solid rgb(var(--border-line));
+  background-color: rgb(var(--bg-subtle) / 0.45);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.att-day-chip:hover {
+  transform: translateY(-1.5px);
+  border-color: rgb(var(--border-strong));
+  box-shadow: 0 3px 8px -3px rgba(20, 20, 19, 0.14);
+}
+
+.att-day-bar {
+  width: 14px;
+  height: 4px;
+  border-radius: 9999px;
+}
+
+.att-day-chip.chip-present {
+  background-color: rgb(var(--success-soft) / 0.72);
+  border-color: rgb(var(--success) / 0.24);
+}
+.att-day-chip.chip-present .att-day-bar {
+  background-color: rgb(var(--success));
+}
+
+.att-day-chip.chip-remote {
+  background-color: rgb(239 246 255 / 0.85);
+  border-color: rgb(147 197 253 / 0.75);
+}
+.att-day-chip.chip-remote .att-day-bar {
+  background-color: rgb(37 99 235);
+}
+.dark .att-day-chip.chip-remote {
+  background-color: rgb(23 37 84 / 0.48);
+  border-color: rgb(59 130 246 / 0.32);
+}
+.dark .att-day-chip.chip-remote .att-day-bar {
+  background-color: rgb(96 165 250);
+}
+
+.att-day-chip.chip-leave {
+  background-color: rgb(238 242 255 / 0.82);
+  border-color: rgb(199 210 254 / 0.85);
+}
+.att-day-chip.chip-leave .att-day-bar {
+  background-color: rgb(79 70 229);
+}
+.dark .att-day-chip.chip-leave {
+  background-color: rgb(49 46 129 / 0.38);
+  border-color: rgb(129 140 248 / 0.32);
+}
+.dark .att-day-chip.chip-leave .att-day-bar {
+  background-color: rgb(129 140 248);
+}
+
+.att-day-chip.chip-absent {
+  background-color: rgb(var(--danger-soft) / 0.78);
+  border-color: rgb(var(--danger) / 0.26);
+}
+.att-day-chip.chip-absent .att-day-bar {
+  background-color: rgb(var(--danger));
+}
+
+.att-day-chip.chip-unrecorded {
+  background-color: rgb(var(--warning-soft) / 0.65);
+  border-color: rgb(var(--warning) / 0.26);
+}
+.att-day-chip.chip-unrecorded .att-day-bar {
+  background-color: rgb(var(--warning));
+}
+
+.att-day-chip.chip-muted {
+  background-color: rgb(var(--bg-subtle) / 0.55);
+  border-color: rgb(var(--border-line));
+}
+.att-day-chip.chip-muted .att-day-bar {
+  background-color: rgb(var(--ink-muted) / 0.5);
+}
+
+.att-daily-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  padding: 0.58rem 0.75rem;
+  border-radius: 0.55rem;
+  border: 1px solid rgb(var(--border-line));
+  background-color: rgb(var(--bg-surface));
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.att-daily-row:hover {
+  border-color: rgb(var(--border-strong));
+  background-color: rgb(var(--bg-subtle) / 0.45);
+}
+
+.dark .att-daily-row {
+  background-color: rgb(var(--bg-subtle) / 0.42);
+}
+
+.dark .att-daily-row:hover {
+  background-color: rgb(var(--bg-hover) / 0.55);
+}
+
+.att-duration-bar-track {
+  width: 44px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: rgb(var(--bg-subtle));
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.dark .att-duration-bar-track {
+  background-color: rgb(var(--bg-hover));
+}
+
+.att-duration-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+}
+
+.attendance-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.attendance-log-table th {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgb(var(--ink-muted));
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid rgb(var(--border-line));
+}
+
+.attendance-log-table td {
+  font-size: 11px;
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-line));
+  color: rgb(var(--ink-primary));
+}
+
+.attendance-log-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.attendance-log-table tbody tr:hover {
+  background-color: rgb(var(--bg-subtle) / 0.55);
+}
+
+/* ==========================================================================
+   Git & Delivery Hub — Executive Engineering Ledger (Light & Dark)
+   ========================================================================== */
+
+#gitItemInspectorDrawer {
+  box-shadow: var(--shadow-modal);
+}
+
+.git-provider-github {
+  color: rgb(var(--ink-primary));
+}
+
+.git-provider-gitlab {
+  color: #C2410C;
+}
+
+.dark .git-provider-gitlab {
+  color: #FB923C;
+}
+
+/* Repository Strip Chips */
+.git-repo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.65rem;
+  border-radius: 0.5rem;
+  background-color: rgb(var(--bg-surface));
+  border: 1px solid rgb(var(--border-line));
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgb(var(--ink-primary));
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.git-repo-chip:hover {
+  border-color: rgb(var(--border-strong));
+  background-color: rgb(var(--bg-subtle) / 0.55);
+}
+
+.git-repo-chip.is-selected {
+  background-color: rgb(var(--accent-soft));
+  border-color: rgb(var(--accent-border));
+  color: rgb(var(--accent-ink));
+}
+
+.git-live-dot {
+  display: inline-block;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 9999px;
+  background-color: rgb(var(--success));
+  flex-shrink: 0;
+  animation: attPulseHalo 2.4s ease-in-out infinite;
+}
+
+/* Multi-Segment Delivery Pulse Track */
+.git-pulse-track {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 9px;
+  gap: 2px;
+  border-radius: 9999px;
+  background-color: rgb(var(--bg-subtle));
+  overflow: hidden;
+}
+
+.dark .git-pulse-track {
+  background-color: rgb(var(--bg-hover));
+}
+
+.git-pulse-seg {
+  height: 100%;
+  min-width: 4px;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+  cursor: pointer;
+}
+
+.git-pulse-seg:first-child {
+  border-top-left-radius: 9999px;
+  border-bottom-left-radius: 9999px;
+}
+
+.git-pulse-seg:last-child {
+  border-top-right-radius: 9999px;
+  border-bottom-right-radius: 9999px;
+}
+
+.git-pulse-seg:hover {
+  opacity: 0.84;
+}
+
+.git-seg-merged {
+  background-color: rgb(var(--success));
+}
+
+.git-seg-submitted {
+  background-color: #2563EB;
+}
+.dark .git-seg-submitted {
+  background-color: #60A5FA;
+}
+
+.git-seg-changes {
+  background-color: #D97706;
+}
+.dark .git-seg-changes {
+  background-color: #F59E0B;
+}
+
+.git-seg-progress {
+  background-color: #475569;
+}
+.dark .git-seg-progress {
+  background-color: #94A3B8;
+}
+
+.git-seg-unsubmitted {
+  background-color: rgb(var(--danger));
+}
+
+/* Interactive 5-KPI Filter Tiles */
+.git-kpi-tile {
+  position: relative;
+  text-align: left;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-kpi-tile:hover {
+  background-color: rgb(var(--bg-subtle) / 0.52);
+}
+
+.git-kpi-tile.is-active {
+  background-color: rgb(var(--accent-soft) / 0.68);
+  box-shadow: inset 0 -2.5px 0 0 rgb(var(--accent-solid));
+}
+
+.dark .git-kpi-tile.is-active {
+  background-color: rgb(var(--accent-soft) / 0.82);
+  box-shadow: inset 0 -2.5px 0 0 rgb(var(--accent));
+}
+
+/* Semantic Delivery State Badges */
+.git-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8.5px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.git-state-merged {
+  background-color: rgb(var(--success-soft));
+  color: rgb(var(--success-ink));
+  border-color: rgb(var(--success) / 0.30);
+}
+
+.git-state-submitted {
+  background-color: rgb(239 246 255);
+  color: rgb(29 78 216);
+  border-color: rgb(191 219 254);
+}
+.dark .git-state-submitted {
+  background-color: rgb(23 37 84 / 0.58);
+  color: rgb(147 197 253);
+  border-color: rgb(59 130 246 / 0.36);
+}
+
+.git-state-changes {
+  background-color: rgb(var(--warning-soft));
+  color: rgb(var(--warning-ink));
+  border-color: rgb(var(--warning) / 0.34);
+}
+
+.git-state-progress {
+  background-color: rgb(241 245 249);
+  color: rgb(51 65 85);
+  border-color: rgb(203 213 225);
+}
+.dark .git-state-progress {
+  background-color: rgb(30 41 59 / 0.72);
+  color: rgb(203 213 225);
+  border-color: rgb(100 116 139 / 0.42);
+}
+
+.git-state-not-submitted {
+  background-color: rgb(var(--bg-subtle));
+  color: rgb(var(--ink-secondary));
+  border-color: rgb(var(--border-strong));
+}
+
+.git-state-overdue {
+  background-color: rgb(var(--danger-soft));
+  color: rgb(var(--danger-ink));
+  border-color: rgb(var(--danger) / 0.34);
+}
+
+/* Delivery Item Card & Left Status Accent */
+.git-delivery-card {
+  position: relative;
+  border-left-width: 3px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.git-delivery-card:hover {
+  box-shadow: 0 4px 14px -4px rgba(20, 20, 19, 0.06);
+}
+
+.dark .git-delivery-card:hover {
+  box-shadow: 0 4px 18px -4px rgba(0, 0, 0, 0.38);
+}
+
+.git-card-merged {
+  border-left-color: rgb(var(--success));
+}
+
+.git-card-submitted {
+  border-left-color: #2563EB;
+}
+.dark .git-card-submitted {
+  border-left-color: #60A5FA;
+}
+
+.git-card-changes {
+  border-left-color: rgb(var(--warning));
+}
+
+.git-card-progress {
+  border-left-color: #475569;
+}
+.dark .git-card-progress {
+  border-left-color: #94A3B8;
+}
+
+.git-card-not-submitted {
+  border-left-color: rgb(var(--border-strong));
+}
+
+.git-card-overdue {
+  border-left-color: rgb(var(--danger));
+}
+
+/* Copyable Mono Branch Chip */
+.git-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background-color: rgb(var(--bg-subtle) / 0.85);
+  border: 1px solid rgb(var(--border-line));
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  color: rgb(var(--ink-secondary));
+  transition: border-color 130ms ease, background-color 130ms ease, color 130ms ease;
+}
+
+.git-branch-chip:hover {
+  border-color: rgb(var(--accent-border));
+  background-color: rgb(var(--accent-soft) / 0.65);
+  color: rgb(var(--accent-ink));
+}
+
+/* Inset Review Comment & Latest Action Box */
+.git-comment-box {
+  border-radius: 0.625rem;
+  background-color: rgb(var(--bg-subtle) / 0.48);
+  border: 1px solid rgb(var(--border-line));
+  padding: 0.65rem 0.8rem;
+}
+
+.dark .git-comment-box {
+  background-color: rgb(var(--bg-subtle) / 0.68);
+}
+
+.git-comment-quote {
+  border-left: 2px solid rgb(var(--border-strong));
+  padding-left: 0.6rem;
+  color: rgb(var(--ink-secondary));
+}
+
+/* Inspector Chronological Timeline Rail */
+.git-timeline-rail {
+  position: relative;
+  padding-left: 1.35rem;
+  border-left: 1.5px solid rgb(var(--border-line));
+}
+
+.git-timeline-dot {
+  position: absolute;
+  left: -1.8rem;
+  top: 0.15rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  background-color: rgb(var(--bg-surface));
+  border: 1px solid rgb(var(--border-strong));
+  color: rgb(var(--ink-secondary));
+}
+
+/* Provider Selection Cards in Connect Modal */
+.git-provider-card {
+  border: 1px solid rgb(var(--border-line));
+  background-color: rgb(var(--bg-surface));
+  border-radius: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.git-provider-card:hover {
+  border-color: rgb(var(--border-strong));
+  background-color: rgb(var(--bg-subtle) / 0.45);
+}
+
+.git-provider-card.is-selected {
+  border-color: rgb(var(--accent-solid));
+  background-color: rgb(var(--accent-soft) / 0.62);
+  box-shadow: 0 0 0 1px rgb(var(--accent-solid));
+}
+
+.dark .git-provider-card.is-selected {
+  border-color: rgb(var(--accent));
+  background-color: rgb(var(--accent-soft) / 0.85);
+  box-shadow: 0 0 0 1px rgb(var(--accent));
+}
+
 

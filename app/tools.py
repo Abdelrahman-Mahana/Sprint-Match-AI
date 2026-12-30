@@ -1,4 +1,4 @@
-"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 26 LangGraph @tool definitions."""
+"""Agent tool plane: run workspace context/limits, tenant-scoped read-only query service, 7-step ToolCallPolicy guardrails, and 28 LangGraph @tool definitions."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
@@ -31,7 +31,7 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.prebuilt import ToolNode, ToolRuntime
 from langgraph.prebuilt.tool_node import ToolCallRequest, ToolInvocationError
 from langgraph.types import Command
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
@@ -113,6 +113,7 @@ from app.schemas import (
     EmployeeActiveTasksOut,
     EmployeeAvailabilityOut,
     EmployeeExperienceOut,
+    EmployeeGitActivityOut,
     EmployeePastTasksOut,
     EmployeePerformanceOut,
     EmployeeProfileOut,
@@ -123,6 +124,8 @@ from app.schemas import (
     ExclusionOut,
     ExperienceEntryOut,
     FreeBlockOut,
+    GitDeliveryItemToolOut,
+    GitDeliveryOverviewOut,
     LeaveOut,
     LeavesOut,
     MappedConceptSchemaOut,
@@ -226,8 +229,8 @@ class RunWorkspace:
             for r in records:
                 args = r.get("arguments_summary") or {}
                 ref = args.get("employee_id")
-                if isinstance(ref, str) and r.get("status") in EXECUTED:
-                    self._expanded.add(ref.strip().upper())
+                if isinstance(ref, str | UUID) and r.get("status") in EXECUTED:
+                    self._expanded.add(str(ref).strip().upper())
                 sig = args.get("_signature")
                 content = contents.get(r.get("tool_call_id"))
                 if r.get("status") == ToolExecutionStatus.OK.value and sig and isinstance(content, str):
@@ -537,6 +540,96 @@ def _exclusions(reasons: tuple[ExclusionDetail, ...]) -> list[ExclusionOut]:
     return [ExclusionOut(code=r.code.value, message=r.message, details=dict(r.details)) for r in reasons]
 
 
+_VALID_GIT_PROVIDERS = frozenset({"github", "gitlab"})
+_VALID_GIT_DELIVERY_STATES = frozenset(
+    {"MERGED", "SUBMITTED", "CHANGES_REQUESTED", "IN_PROGRESS", "NOT_SUBMITTED", "OVERDUE"}
+)
+
+
+def _empty_git_snapshot() -> dict[str, Any]:
+    return {
+        "connections": [],
+        "kpis": {
+            "total_tracked": 0,
+            "merged_count": 0,
+            "submitted_count": 0,
+            "changes_requested_count": 0,
+            "in_progress_count": 0,
+            "not_submitted_count": 0,
+            "overdue_count": 0,
+            "total_comments": 0,
+            "total_commits": 0,
+            "completion_rate_percent": 0.0,
+        },
+        "items": [],
+        "developer_summary": None,
+        "developer_matrix": [],
+    }
+
+
+def _optional_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        cleaned = val.strip().lstrip("#!")
+        if cleaned.isdigit():
+            return int(cleaned)
+    return None
+
+
+def _git_item_to_tool_out(raw: Mapping[str, Any]) -> GitDeliveryItemToolOut:
+    action_summary: str | None = None
+    raw_summary = raw.get("latest_action_summary")
+    if isinstance(raw_summary, str) and raw_summary.strip():
+        action_summary = _truncate_text(raw_summary.strip())
+    else:
+        latest_action = raw.get("latest_action")
+        if isinstance(latest_action, Mapping):
+            cand = latest_action.get("summary") or latest_action.get("message") or latest_action.get("text")
+            if isinstance(cand, str) and cand.strip():
+                action_summary = _truncate_text(cand.strip())
+        elif isinstance(latest_action, str) and latest_action.strip():
+            action_summary = _truncate_text(latest_action.strip())
+
+    updated_raw = raw.get("updated_at")
+    if isinstance(updated_raw, datetime | date):
+        updated_str: str | None = updated_raw.isoformat()
+    elif updated_raw is not None and str(updated_raw).strip():
+        updated_str = _truncate_text(str(updated_raw).strip())
+    else:
+        updated_str = None
+
+    task_code_raw = raw.get("task_code")
+    branch_raw = raw.get("branch")
+    assignee_raw = raw.get("assignee_name")
+    merged_by_raw = raw.get("merged_by_name")
+    return GitDeliveryItemToolOut(
+        task_code=_truncate_text(str(task_code_raw).strip())
+        if task_code_raw is not None and str(task_code_raw).strip()
+        else None,
+        title=_truncate_text(str(raw.get("title") or raw.get("pr_title") or "").strip()),
+        provider=str(raw.get("provider") or "").strip().lower(),
+        repo_name=_truncate_text(str(raw.get("repo_name") or raw.get("repo") or "").strip()),
+        branch=_truncate_text(str(branch_raw).strip())
+        if branch_raw is not None and str(branch_raw).strip()
+        else None,
+        pr_number=_optional_int(raw.get("pr_number")),
+        issue_number=_optional_int(raw.get("issue_number")),
+        delivery_state=str(raw.get("delivery_state") or "NOT_SUBMITTED").strip().upper(),
+        assignee_name=_truncate_text(str(assignee_raw).strip())
+        if assignee_raw is not None and str(assignee_raw).strip()
+        else None,
+        merged_by_name=_truncate_text(str(merged_by_raw).strip())
+        if merged_by_raw is not None and str(merged_by_raw).strip()
+        else None,
+        comments_count=max(0, int(raw.get("comments_count") or 0)),
+        latest_action_summary=action_summary,
+        updated_at=updated_str,
+    )
+
+
 class AgentQueryService:
     def __init__(
         self,
@@ -551,6 +644,7 @@ class AgentQueryService:
         current_window: ExecutionWindow | None = None,
         adapter_kind: str = "native",
         schema_mapping: Any | None = None,
+        container: AppContainer | None = None,
     ) -> None:
         if analyzer.llm is not None:  # pragma: no cover - guarded by the container
             raise ValueError("tool queries must use the deterministic analyzer (no nested LLM calls)")
@@ -563,6 +657,7 @@ class AgentQueryService:
         self.current_requirements = current_requirements
         self.current_task_code = current_task_code
         self.current_window = current_window
+        self.container = container
         uow_mapping = getattr(self.uow, "mapping", None)
         if schema_mapping is None and uow_mapping is not None:
             schema_mapping = uow_mapping
@@ -2025,6 +2120,192 @@ class AgentQueryService:
             tenant_scoped=tenant_scoped,
         )
 
+    # git delivery intelligence
+    def _load_git_snapshot(self, **kwargs: Any) -> dict[str, Any]:
+        try:
+            from app.routes_git import get_git_intelligence_snapshot
+        except Exception as exc:
+            logger.debug("routes_git.get_git_intelligence_snapshot unavailable: %s", exc)
+            return _empty_git_snapshot()
+        try:
+            snap = get_git_intelligence_snapshot(self.container, **kwargs)
+            return snap if isinstance(snap, dict) else _empty_git_snapshot()
+        except Exception as exc:
+            logger.warning("get_git_intelligence_snapshot failed; using empty fallback: %s", exc)
+            return _empty_git_snapshot()
+
+    def git_delivery_overview(
+        self,
+        *,
+        provider: str | None = None,
+        delivery_state: str | None = None,
+        limit: int = 15,
+    ) -> GitDeliveryOverviewOut:
+        clamped_limit = max(1, min(25, int(limit)))
+        norm_provider = provider.strip().lower() if provider and provider.strip() else None
+        if norm_provider == "all":
+            norm_provider = None
+        if norm_provider is not None and norm_provider not in _VALID_GIT_PROVIDERS:
+            raise InputValidationError(
+                f"Invalid Git provider {provider!r}; expected 'github' or 'gitlab'"
+            )
+
+        norm_state = delivery_state.strip().upper() if delivery_state and delivery_state.strip() else None
+        if norm_state == "ALL":
+            norm_state = None
+        if norm_state is not None and norm_state not in _VALID_GIT_DELIVERY_STATES:
+            raise InputValidationError(
+                f"Invalid delivery_state {delivery_state!r}; expected one of "
+                f"{', '.join(sorted(_VALID_GIT_DELIVERY_STATES))}"
+            )
+
+        snap = self._load_git_snapshot(
+            company_id=self.company.id,
+            provider=norm_provider,
+            delivery_state=norm_state,
+            limit=clamped_limit,
+        )
+        raw_conns = snap.get("connections")
+        connections = (
+            [c for c in raw_conns if isinstance(c, Mapping)] if isinstance(raw_conns, list) else []
+        )
+        if norm_provider is not None and connections:
+            connections = [
+                c for c in connections if str(c.get("provider") or "").strip().lower() == norm_provider
+            ]
+
+        kpis_raw = snap.get("kpis")
+        kpis: Mapping[str, Any] = kpis_raw if isinstance(kpis_raw, Mapping) else {}
+
+        raw_items = snap.get("items")
+        parsed_items = (
+            [_git_item_to_tool_out(it) for it in raw_items if isinstance(it, Mapping)]
+            if isinstance(raw_items, list)
+            else []
+        )
+        if norm_provider is not None:
+            parsed_items = [it for it in parsed_items if not it.provider or it.provider == norm_provider]
+        if norm_state is not None:
+            parsed_items = [it for it in parsed_items if it.delivery_state == norm_state]
+        items_out = parsed_items[:clamped_limit]
+
+        providers_set = {
+            str(c.get("provider")).strip().lower()
+            for c in connections
+            if c.get("provider") and str(c.get("provider")).strip()
+        }
+        if not providers_set:
+            raw_providers = snap.get("providers")
+            if isinstance(raw_providers, list):
+                providers_set = {str(p).strip().lower() for p in raw_providers if str(p).strip()}
+            else:
+                providers_set = {it.provider for it in items_out if it.provider}
+
+        connected_repos = int(snap.get("connected_repos", len(connections)))
+        total_tracked = int(kpis.get("total_tracked", len(parsed_items)))
+        merged_count = int(kpis.get("merged_count", 0))
+        submitted_count = int(kpis.get("submitted_count", 0))
+        in_progress_count = int(kpis.get("in_progress_count", 0))
+        not_submitted_count = int(kpis.get("not_submitted_count", 0))
+        overdue_count = int(kpis.get("overdue_count", 0))
+        if "completion_rate_percent" in kpis and kpis.get("completion_rate_percent") is not None:
+            completion_rate = round(float(kpis["completion_rate_percent"]), 1)
+        else:
+            completion_rate = (
+                round((merged_count / total_tracked) * 100.0, 1) if total_tracked > 0 else 0.0
+            )
+
+        return GitDeliveryOverviewOut(
+            connected_repos=max(0, connected_repos),
+            providers=sorted(providers_set),
+            total_tracked=max(0, total_tracked),
+            merged_count=max(0, merged_count),
+            submitted_count=max(0, submitted_count),
+            in_progress_count=max(0, in_progress_count),
+            not_submitted_count=max(0, not_submitted_count),
+            overdue_count=max(0, overdue_count),
+            completion_rate_percent=completion_rate,
+            items=items_out,
+        )
+
+    def employee_git_activity(self, ref: str) -> EmployeeGitActivityOut:
+        e = self.employee(ref)
+        snap = self._load_git_snapshot(company_id=self.company.id, employee_id=e.id)
+
+        dev: Mapping[str, Any] = {}
+        raw_summary = snap.get("developer_summary")
+        if isinstance(raw_summary, Mapping):
+            sum_emp_id = raw_summary.get("employee_id")
+            if sum_emp_id is None or str(sum_emp_id) == str(e.id):
+                dev = raw_summary
+        if not dev:
+            raw_matrix = snap.get("developer_matrix")
+            if isinstance(raw_matrix, list):
+                emp_id_str = str(e.id)
+                for row in raw_matrix:
+                    if isinstance(row, Mapping) and str(row.get("employee_id") or "") == emp_id_str:
+                        dev = row
+                        break
+
+        raw_recent = (
+            dev.get("recent_items") if isinstance(dev.get("recent_items"), list) else snap.get("items")
+        )
+        recent_items: list[GitDeliveryItemToolOut] = []
+        if isinstance(raw_recent, list):
+            emp_id_str = str(e.id)
+            for it in raw_recent:
+                if not isinstance(it, Mapping):
+                    continue
+                item_emp_id = it.get("assignee_employee_id")
+                if (
+                    item_emp_id is not None
+                    and str(item_emp_id) != emp_id_str
+                    and str(it.get("merged_by_name") or "").strip().lower() != e.full_name.strip().lower()
+                ):
+                    continue
+                recent_items.append(_git_item_to_tool_out(it))
+                if len(recent_items) >= 15:
+                    break
+
+        git_handle_raw = dev.get("git_handle")
+        git_handle = (
+            _truncate_text(str(git_handle_raw).strip())
+            if git_handle_raw is not None and str(git_handle_raw).strip()
+            else None
+        )
+        last_active_raw = dev.get("last_active_at")
+        if isinstance(last_active_raw, datetime | date):
+            last_active: str | None = last_active_raw.isoformat()
+        elif last_active_raw is not None and str(last_active_raw).strip():
+            last_active = _truncate_text(str(last_active_raw).strip())
+        else:
+            last_active = None
+
+        latest_summary_raw = dev.get("latest_action_summary")
+        latest_summary = (
+            _truncate_text(str(latest_summary_raw).strip())
+            if latest_summary_raw is not None and str(latest_summary_raw).strip()
+            else (recent_items[0].latest_action_summary if recent_items else None)
+        )
+
+        return EmployeeGitActivityOut(
+            employee_id=str(e.id),
+            employee_name=e.full_name,
+            git_handle=git_handle,
+            assigned_count=max(0, int(dev.get("assigned_count") or 0)),
+            submitted_count=max(0, int(dev.get("submitted_count") or 0)),
+            merged_count=max(0, int(dev.get("merged_count") or 0)),
+            not_submitted_count=max(0, int(dev.get("not_submitted_count") or 0)),
+            overdue_count=max(0, int(dev.get("overdue_count") or 0)),
+            comments_count=max(0, int(dev.get("comments_count") or 0)),
+            reviews_count=max(0, int(dev.get("reviews_count") or 0)),
+            commits_count=max(0, int(dev.get("commits_count") or 0)),
+            delivery_score=round(float(dev.get("delivery_score") or 0.0), 2),
+            last_active_at=last_active,
+            latest_action_summary=latest_summary,
+            recent_items=recent_items,
+        )
+
 
 logger = logging.getLogger(__name__)
 
@@ -2091,6 +2372,7 @@ def query_service(ctx: AgentContext, state: dict[str, Any], services: Any) -> Ag
         current_window=ExecutionWindow.model_validate(window) if window else None,
         adapter_kind=getattr(ctx.container, "adapter_kind", "native"),
         schema_mapping=getattr(ctx.container, "schema_mapping", None),
+        container=ctx.container,
     )
 
 
@@ -2171,6 +2453,9 @@ _SCALAR_RESULT_KEYS = (
     "dialect",
     "unmapped_tables_count",
     "tenant_scoped",
+    "connected_repos",
+    "total_tracked",
+    "delivery_score",
 )
 
 
@@ -2179,6 +2464,8 @@ def summarize_arguments(args: dict[str, Any], signature: str) -> dict[str, Any]:
     for key, value in list(args.items())[:12]:
         if isinstance(value, str):
             out[key] = value[:80]
+        elif isinstance(value, UUID):
+            out[key] = str(value)
         elif isinstance(value, list):
             out[key] = [str(v)[:40] for v in value[:10]]
         elif isinstance(value, int | float | bool) or value is None:
@@ -2279,7 +2566,9 @@ class ToolCallPolicy:
     def _limit_reason(self, c: _Call) -> tuple[str, str] | None:
         limits = c.ctx.limits
         ref = c.args.get("employee_id")
-        if isinstance(ref, str) and not c.ctx.workspace.expand_employee(ref, limits.max_profile_expansions):
+        if isinstance(ref, str | UUID) and not c.ctx.workspace.expand_employee(
+            str(ref), limits.max_profile_expansions
+        ):
             return (
                 "PROFILE_EXPANSION_LIMIT",
                 f"At most {limits.max_profile_expansions} distinct employees can be inspected per run",
@@ -2300,6 +2589,18 @@ class ToolCallPolicy:
         error_code: str | None = None,
     ) -> Command[Any]:
         duration = int((time.perf_counter() - c.started) * 1000)
+        res_summary = summarize_result(content)
+        if (
+            status in (ToolExecutionStatus.OK, ToolExecutionStatus.DUPLICATE)
+            and c.name == "get_employee_git_activity"
+            and not res_summary.get("employee_codes")
+        ):
+            raw_ref = c.args.get("employee_id")
+            if isinstance(raw_ref, str) and raw_ref.strip():
+                try:
+                    uuid.UUID(raw_ref.strip())
+                except ValueError:
+                    res_summary["employee_codes"] = [raw_ref.strip()]
         record = {
             "sequence": c.sequence,
             "research_round": c.round,
@@ -2307,7 +2608,7 @@ class ToolCallPolicy:
             "tool_name": c.name,
             "status": status.value,
             "arguments_summary": summarize_arguments(c.args, c.signature),
-            "result_summary": summarize_result(content),
+            "result_summary": res_summary,
             "error_code": error_code,
             "duration_ms": duration,
         }
@@ -2895,6 +3196,68 @@ def inspect_table_records(
 DATABASE_TOOLS = [inspect_database_schema, inspect_table_records]
 
 # ===========================================================================
+# Read-Only GitHub & GitLab Delivery Intelligence Tools
+# ===========================================================================
+
+
+def _coerce_employee_ref(value: Any) -> Any:
+    return str(value) if isinstance(value, UUID) else value
+
+
+GitEmployeeId = Annotated[
+    str,
+    BeforeValidator(_coerce_employee_ref),
+    Field(description="Employee UUID or employee code (e.g. EMP-001)", min_length=1, max_length=64),
+]
+
+
+@tool("get_git_delivery_overview")
+def get_git_delivery_overview(
+    runtime: AgentRuntimeArg,
+    provider: Annotated[
+        str | None,
+        Field(description="Optional Git provider filter ('github' or 'gitlab')", max_length=32),
+    ] = None,
+    delivery_state: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional delivery state filter: MERGED, SUBMITTED, CHANGES_REQUESTED, "
+                "IN_PROGRESS, NOT_SUBMITTED, or OVERDUE"
+            ),
+            max_length=40,
+        ),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(description="Maximum delivery items to return (clamped to 1..25)"),
+    ] = 15,
+) -> str:
+    """Return repository delivery health across connected GitHub and GitLab repositories, including
+    merged PRs/MRs, open reviews, in-progress branches, and unsubmitted or overdue tasks."""
+    return run_query(
+        runtime,
+        lambda q: q.git_delivery_overview(
+            provider=provider,
+            delivery_state=delivery_state,
+            limit=limit,
+        ),
+    )
+
+
+@tool("get_employee_git_activity")
+def get_employee_git_activity(
+    employee_id: GitEmployeeId,
+    runtime: AgentRuntimeArg,
+) -> str:
+    """Retrieve an employee's GitHub and GitLab delivery activity: assigned tasks, submitted and merged
+    PRs/MRs, unsubmitted or overdue items, code review comments, commits, delivery score, and recent items."""
+    return run_query(runtime, lambda q: q.employee_git_activity(employee_id))
+
+
+GIT_TOOLS = [get_git_delivery_overview, get_employee_git_activity]
+
+# ===========================================================================
 # ToolNode Builder & Registry
 # ===========================================================================
 
@@ -2904,11 +3267,16 @@ ALL_TOOLS: list[BaseTool] = [
     *TASK_TOOLS,
     *RECOMMENDATION_TOOLS,
     *DATABASE_TOOLS,
+    *GIT_TOOLS,
 ]
 TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in ALL_TOOLS)
 TOOL_NODE_NAME = "tool_execution"
 
 assert len(set(TOOL_NAMES)) == len(TOOL_NAMES), "tool names must be unique"
+
+
+def build_tools() -> list[BaseTool]:
+    return list(ALL_TOOLS)
 
 
 def build_tool_node() -> ToolNode:

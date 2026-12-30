@@ -380,6 +380,8 @@ REQUIRED_TOOLS = {
     "explain_exclusion_reason",
     "inspect_database_schema",
     "inspect_table_records",
+    "get_git_delivery_overview",
+    "get_employee_git_activity",
 }
 
 
@@ -1178,7 +1180,7 @@ def test_odoo_job_id_jsonb_contract_partner_and_grounded_titles(tmp_path) -> Non
     from app.adaptive import SYNTHETIC_COMPANY_ID, AdaptiveUnitOfWorkFactory
     from app.discovery import DISCOVERY_VERSION
 
-    assert DISCOVERY_VERSION == "3.0"
+    assert DISCOVERY_VERSION == "3.1"
     url = f"sqlite:///{tmp_path / 'odoo_titles.db'}"
     engine = create_engine(url)
     with engine.begin() as conn:

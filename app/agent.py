@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import operator
+import os
 import sys
 import threading
 import time
@@ -42,6 +43,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 
 from app.analyzer import PROMPT_VERSION
 from app.core import (
@@ -68,6 +70,7 @@ from app.domain import (
     RecommendationRunRecord,
     RecommendationStatus,
     RemainingEffortBasis,
+    RequirementSource,
     RunErrorRecord,
     StoredRecommendation,
     TaskRequirements,
@@ -261,6 +264,12 @@ def _connection_kwargs(schema: str) -> dict[str, Any]:
 class CheckpointStore:
     def __init__(self, settings: Settings, database_url: str | None = None) -> None:
         self.backend = settings.checkpointer
+        if (
+            os.environ.get("VERCEL")
+            and self.backend == "postgres"
+            and "CHECKPOINTER" not in os.environ
+        ):
+            self.backend = "memory"
         self.schema = settings.checkpoint_schema
         self.retention_days = settings.checkpoint_retention_days
         raw_url = database_url or settings.database_url.get_secret_value()
@@ -315,7 +324,7 @@ class CheckpointStore:
             if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop):
                 raise RuntimeError(
                     "psycopg async needs a selector event loop on Windows: run uvicorn with "
-                    "--loop app.core.event_loop:selector_loop_factory (see README)"
+                    "--loop app.core:selector_loop_factory (see README)"
                 )
             pool = AsyncConnectionPool(
                 self._url, min_size=1, max_size=8, kwargs=_connection_kwargs(self.schema), open=False
@@ -392,11 +401,16 @@ shift blocks.
 unmapped tables (such as certifications, custom attributes, or client/project notes), call \
 inspect_database_schema to see mapped coverage and unmapped tables, then inspect_table_records to read \
 bounded, redacted samples from relevant tables.
+- For technical tasks, you may call get_git_delivery_overview and get_employee_git_activity to inspect \
+repository delivery health, candidates' GitHub/GitLab PR/MR merge velocity, code review participation, and \
+unsubmitted or overdue PR bottlenecks.
 - Employees are identified by employee codes such as EMP-001.
 
 When you have enough evidence, reply WITHOUT calling tools, with ONE JSON object and nothing else:
 {{"relevant_employee_codes": ["EMP-..."], "findings": [{{"employee_code": "EMP-...", "observation": "...", \
 "tools": ["tool_name"]}}], "missing_information": ["..."], "risks": ["..."]}}"""
+
+RESEARCH_PROMPT = RESEARCH_SYSTEM
 
 
 def research_messages(
@@ -1072,10 +1086,33 @@ def track_current_work(state: State, ctx: AgentContext) -> dict[str, Any]:
 @traced("eligibility_filter")
 def eligibility_filter(state: State, ctx: AgentContext) -> dict[str, Any]:
     req = requirements(state)
+    warnings: list[str] = []
     with ctx.services() as s:
         p = pipeline_for(ctx, s)
-        results = p.eligibility(req, candidates(state, ctx, p, with_performance=False), as_of(state))
-    return {"eligibility_results": {str(k): v.model_dump(mode="json") for k, v in results.items()}}
+        cands = candidates(state, ctx, p, with_performance=False)
+        results = p.eligibility(req, cands, as_of(state))
+        has_eligible = any(r.eligible for r in results.values())
+        has_llm_mandatory = any(
+            sk.mandatory and sk.source == RequirementSource.LLM_SUGGESTED
+            for sk in req.required_skills
+        )
+        if not has_eligible and has_llm_mandatory:
+            relaxed_skills = tuple(
+                sk.model_copy(update={"mandatory": False, "weight": 1.0})
+                if (sk.mandatory and sk.source == RequirementSource.LLM_SUGGESTED)
+                else sk
+                for sk in req.required_skills
+            )
+            req = req.model_copy(update={"required_skills": relaxed_skills})
+            results = p.eligibility(req, cands, as_of(state))
+            warnings.append("LLM_MANDATORY_SKILLS_RELAXED")
+    update: dict[str, Any] = {
+        "eligibility_results": {str(k): v.model_dump(mode="json") for k, v in results.items()},
+    }
+    if warnings:
+        update["requirements"] = req.model_dump(mode="json")
+        update["agent_warnings"] = warnings
+    return update
 
 
 @traced("performance_analysis")
@@ -1500,6 +1537,24 @@ def save_recommendation(state: State, ctx: AgentContext) -> dict[str, Any]:
             "finished_at": now,
         }
         final = persist_run({**state, "trace": [*state.get("trace", []), own]}, ctx, response)
+    except IntegrityError as exc:
+        logger.warning(
+            "persisting recommendation skipped due to integrity error",
+            extra={"error_type": type(exc).__name__},
+        )
+        failed = response.model_copy(
+            update={
+                "errors": [
+                    *response.errors,
+                    ErrorOut(
+                        code="PERSISTENCE_FAILED",
+                        message="Recommendation could not be persisted due to a database integrity constraint",
+                        node="save_recommendation",
+                    ),
+                ]
+            }
+        )
+        return {"final_recommendation": failed.model_dump(mode="json"), "persisted": False}
     except SprintMatchError as exc:
         if exc.retryable:
             raise  # database unavailable: retried, then a resumable stop right before persistence
