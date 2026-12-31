@@ -49,6 +49,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core import (
     ConflictError,
@@ -154,18 +155,23 @@ def create_db_engine(settings: Settings, *, url: str | None = None) -> Engine:
             connect_args={"check_same_thread": False},
         )
     is_vercel = bool(os.environ.get("VERCEL"))
+    is_pg = "postgresql" in target
+    is_pooler = is_pg and (":6543" in target or "pooler.supabase.com" in target)
     pool_kwargs: dict[str, Any] = (
-        {"pool_size": 2, "max_overflow": 3, "pool_pre_ping": True}
+        {"poolclass": NullPool}
         if is_vercel
         else {"pool_size": settings.database_pool_size, "pool_pre_ping": True}
     )
+    connect_args: dict[str, Any] = {}
+    if is_pg:
+        connect_args["connect_timeout"] = settings.database_connect_timeout_seconds
+        if is_vercel or is_pooler:
+            connect_args["prepare_threshold"] = None
     return create_engine(
         target,
         echo=settings.database_echo,
         **pool_kwargs,
-        connect_args={"connect_timeout": settings.database_connect_timeout_seconds}
-        if "postgresql" in target
-        else {},
+        connect_args=connect_args,
     )
 
 

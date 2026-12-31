@@ -49,6 +49,7 @@ _VALID_DELIVERY_STATES = frozenset(
 _TASK_CODE_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,11}-\d{1,6})\b")
 _ISSUE_REF_RE = re.compile(r"(?:^|[\s(\[])#(\d{1,7})\b")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", flags=re.S)
 _BLOCKED_HOSTNAMES = frozenset(
     {
         "localhost",
@@ -105,6 +106,18 @@ def _parse_iso(value: Any) -> datetime | None:
 def _sort_epoch(value: Any) -> int:
     parsed = _parse_iso(value)
     return int(parsed.timestamp()) if parsed is not None else 0
+
+
+def _clean_comment_text(text: Any) -> str:
+    """Strip HTML comments (e.g. GitHub bot markers like <!-- walkthrough_start -->) from comment previews."""
+    return _HTML_COMMENT_RE.sub("", str(text or "")).strip()
+
+
+def _sanitize_comment_entry(comment: dict[str, Any]) -> dict[str, Any]:
+    cleaned = _clean_comment_text(comment.get("body"))
+    if cleaned == comment.get("body"):
+        return comment
+    return {**comment, "body": cleaned}
 
 
 def mask_git_token(token: str | None) -> str | None:
@@ -741,7 +754,7 @@ def fetch_live_repository_snapshot(
                         "id": f"gh-cm-{cm.get('id') or uuid.uuid4().hex[:8]}",
                         "author_name": str(user_obj.get("name") or user_obj.get("login") or "GitHub User"),
                         "author_handle": str(user_obj.get("login") or "github"),
-                        "body": str(cm.get("body") or "").strip(),
+                        "body": _clean_comment_text(cm.get("body")),
                         "created_at": str(cm.get("created_at") or cm.get("updated_at") or synced_at),
                         "url": str(cm.get("html_url") or ""),
                     }
@@ -930,7 +943,7 @@ def fetch_live_repository_snapshot(
                         "id": f"gl-note-{note.get('id') or uuid.uuid4().hex[:8]}",
                         "author_name": str(n_author.get("name") or n_author.get("username") or "GitLab User"),
                         "author_handle": str(n_author.get("username") or "gitlab"),
-                        "body": str(note.get("body") or "").strip(),
+                        "body": _clean_comment_text(note.get("body")),
                         "created_at": str(note.get("created_at") or synced_at),
                         "url": f"{mr.get('web_url') or f'{web_url}/-/merge_requests/{iid}'}#note_{note.get('id') or ''}",
                     }
@@ -2131,18 +2144,19 @@ def _build_demo_workspace(
         # Merge any locally posted comments for this item
         extra_comments = local_comments.get(item_id) or []
         for ec in extra_comments:
-            comments.append(ec)
+            clean_ec = _sanitize_comment_entry(ec)
+            comments.append(clean_ec)
             timeline.append(
                 {
                     "event_type": "COMMENTED",
-                    "actor_name": str(ec.get("author_name") or "Manager"),
-                    "actor_handle": str(ec.get("author_handle") or "manager"),
-                    "summary": f"Posted comment: {str(ec.get('body') or '')[:90]}",
-                    "created_at": ec.get("created_at"),
+                    "actor_name": str(clean_ec.get("author_name") or "Manager"),
+                    "actor_handle": str(clean_ec.get("author_handle") or "manager"),
+                    "summary": f"Posted comment: {str(clean_ec.get('body') or '')[:90]}",
+                    "created_at": clean_ec.get("created_at"),
                 }
             )
 
-        latest_comment = comments[-1] if comments else None
+        latest_comment = _sanitize_comment_entry(comments[-1]) if comments else None
         items.append(
             {
                 "id": item_id,
@@ -2299,7 +2313,11 @@ def _build_live_items_and_feed(
             iss_num = None
             iss_url = None
 
-        comments = list(pr.get("comments") or []) + list(local_comments.get(item_id) or [])
+        comments = [
+            _sanitize_comment_entry(c)
+            for c in (list(pr.get("comments") or []) + list(local_comments.get(item_id) or []))
+            if isinstance(c, dict)
+        ]
         comments_cnt = max(int(pr.get("comments_count") or 0), len(comments))
 
         assignee_name = (
@@ -2421,7 +2439,7 @@ def _build_live_items_and_feed(
                     if is_merged
                     else f"Submitted {pr_prefix}{num}: {pr.get('title')}"
                 ),
-                "comment_body": comments[-1]["body"] if comments else None,
+                "comment_body": (_clean_comment_text(comments[-1].get("body")) or None) if comments else None,
                 "task_code": t_code,
                 "target_label": f"{pr_prefix}{num}",
                 "target_url": pr.get("url"),
@@ -2445,7 +2463,7 @@ def _build_live_items_and_feed(
                     "actor_handle": matcher.git_handle_of(cm_emp, str(cm.get("author_handle") or "")),
                     "actor_employee_id": str(cm_emp["employee_id"]) if cm_emp else None,
                     "summary": f"Commented on {pr_prefix}{num}",
-                    "comment_body": str(cm.get("body") or ""),
+                    "comment_body": _clean_comment_text(cm.get("body")),
                     "task_code": t_code,
                     "target_label": f"{pr_prefix}{num}",
                     "target_url": cm.get("url") or pr.get("url"),
@@ -2524,7 +2542,11 @@ def _build_live_items_and_feed(
             d_state = "NOT_SUBMITTED"
 
         item_id = f"live-{conn_id}-issue-{num}"
-        comments = list(iss.get("comments") or []) + list(local_comments.get(item_id) or [])
+        comments = [
+            _sanitize_comment_entry(c)
+            for c in (list(iss.get("comments") or []) + list(local_comments.get(item_id) or []))
+            if isinstance(c, dict)
+        ]
         assignee_name = (
             str(emp["full_name"])
             if emp
@@ -2620,7 +2642,11 @@ def _build_live_items_and_feed(
         )
         iss_num = int(li["issue_number"]) if li else None
         iss_url = str(li["issue_url"]) if li else None
-        comments = list(local_comments.get(item_id) or [])
+        comments = [
+            _sanitize_comment_entry(c)
+            for c in (local_comments.get(item_id) or [])
+            if isinstance(c, dict)
+        ]
 
         items.append(
             {
@@ -2865,7 +2891,11 @@ def _assemble_git_workspace(
 
     for loc_ev in state.get("local_events") or []:
         if isinstance(loc_ev, dict):
-            all_feed.append(loc_ev)
+            if loc_ev.get("comment_body") is not None:
+                cleaned_cb = _clean_comment_text(loc_ev.get("comment_body"))
+                all_feed.append({**loc_ev, "comment_body": cleaned_cb or None})
+            else:
+                all_feed.append(loc_ev)
 
     state_priority = {
         "OVERDUE": 0,
@@ -3778,7 +3808,7 @@ def post_git_item_comment(
                 "actor_handle": comment_obj["author_handle"],
                 "actor_employee_id": target.get("assignee_employee_id"),
                 "summary": f"Commented on {pr_label} ({target.get('task_code') or target['title']})",
-                "comment_body": text_body,
+                "comment_body": _clean_comment_text(text_body) or None,
                 "task_code": target.get("task_code"),
                 "target_label": pr_label,
                 "target_url": comment_obj.get("url") or None,

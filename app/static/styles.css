@@ -204,43 +204,66 @@ th,
   box-shadow: none !important;
 }
 
-/* Dark Mode Native Date Picker Icon Clarity */
-input[type="date"]::-webkit-calendar-picker-indicator {
+/* Dark Mode Native Date & Time Picker Icon Clarity */
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"] {
+  color-scheme: light;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
   cursor: pointer;
+  opacity: 0.85;
 }
 
 html.dark {
   color-scheme: dark;
 }
 
-html.dark input[type="date"]::-webkit-calendar-picker-indicator {
-  filter: invert(0.88);
-  opacity: 0.85;
+html.dark input[type="date"],
+html.dark input[type="datetime-local"],
+html.dark input[type="time"],
+.dark input[type="date"],
+.dark input[type="datetime-local"],
+.dark input[type="time"] {
+  color-scheme: dark !important;
+}
+
+html.dark input[type="date"]::-webkit-calendar-picker-indicator,
+html.dark input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+html.dark input[type="time"]::-webkit-calendar-picker-indicator,
+.dark input[type="date"]::-webkit-calendar-picker-indicator,
+.dark input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+.dark input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: none !important;
+  opacity: 0.9;
   cursor: pointer;
 }
 
-/* Bespoke Select Chevron (Single Arrow Across All Browsers) */
+/* Single Native Select Arrow Across All Browsers (No Duplicate SVG Chevron) */
 select,
 select.ui-field {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2357534E' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 0.7rem center !important;
-  background-size: 0.85rem !important;
-  padding-right: 2.15rem !important;
-}
-
-select::-ms-expand {
-  display: none;
+  appearance: auto;
+  -webkit-appearance: menulist;
+  -moz-appearance: menulist;
+  background-image: none !important;
+  color-scheme: light;
 }
 
 html.dark select,
 html.dark select.ui-field,
 .dark select,
 .dark select.ui-field {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A8A29E' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
+  background-image: none !important;
+  color-scheme: dark !important;
+}
+
+html.dark select option,
+.dark select option {
+  background-color: rgb(var(--bg-surface));
+  color: rgb(var(--ink-primary));
 }
 
 /* ==========================================================================

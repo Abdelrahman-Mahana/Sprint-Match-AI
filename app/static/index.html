@@ -71,7 +71,7 @@
   </script>
 
   <!-- Custom Enterprise Design System -->
-  <link rel="stylesheet" href="/static/styles.css?v=9">
+  <link rel="stylesheet" href="/static/styles.css?v=10">
 </head>
 
 <body
@@ -1104,17 +1104,16 @@
       <!-- Content Area 2: Table View (Hidden by default) -->
       <div id="wfTableContainer" class="hidden panel rounded-xl overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
+          <table class="table-auto w-full text-left text-xs">
             <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
               <tr>
-                <th class="px-3 py-2.5">Employee</th>
-                <th class="px-2.5 py-2.5">Dept &amp; Team</th>
-                <th class="px-2.5 py-2.5 whitespace-nowrap">Schedule</th>
-                <th class="px-2.5 py-2.5 whitespace-nowrap">Availability</th>
-                <th class="px-2.5 py-2.5 whitespace-nowrap">Presence</th>
-                <th class="px-2.5 py-2.5 whitespace-nowrap">Days Present</th>
-                <th class="px-2.5 py-2.5 whitespace-nowrap">Monthly Hours</th>
-                <th class="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>
+                <th class="px-2.5 py-2.5">Employee &amp; Role</th>
+                <th class="px-2 py-2.5 whitespace-nowrap">Today's Presence</th>
+                <th class="px-2 py-2.5 whitespace-nowrap">Availability</th>
+                <th class="px-2 py-2.5 whitespace-nowrap">Schedule</th>
+                <th class="px-2 py-2.5 whitespace-nowrap">Attendance</th>
+                <th class="px-2 py-2.5 whitespace-nowrap">Logged</th>
+                <th class="px-2.5 py-2.5 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody id="wfTableBody" class="divide-y divide-line">
@@ -1132,53 +1131,56 @@
       <div id="databaseInspectorSection" class="space-y-4">
 
         <!-- Live Active Database Summary Panel -->
-        <div class="panel rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
-            <div
-              class="w-10 h-10 rounded-lg bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center text-base font-bold shrink-0">
-              <i class="fa-solid fa-server"></i>
+        <div class="panel rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <div
+                class="w-10 h-10 rounded-lg bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center text-base font-bold shrink-0">
+                <i class="fa-solid fa-server"></i>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
+                  <span class="text-sm font-bold text-ink" id="inspectorActiveDbTitle">Connected Database</span>
+                  <span id="inspectorAdapterKindBadge"
+                    class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent/20 font-semibold">Native</span>
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-semibold"
+                    id="inspectorPingBadge">--ms</span>
+                </div>
+              </div>
             </div>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
-                <span class="text-sm font-bold text-ink" id="inspectorActiveDbTitle">Connected Database</span>
-                <span id="inspectorAdapterKindBadge"
-                  class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-accent-soft text-accent-ink border border-accent/20 font-semibold">Native</span>
-                <span
-                  class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-semibold"
-                  id="inspectorPingBadge">--ms</span>
-              </div>
-              <div class="mt-1.5 max-w-full overflow-x-auto no-scrollbar">
-                <span id="inspectorDbUriDisplay"
-                  class="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-md bg-subtle/80 border border-line text-[11px] text-ink-secondary font-mono"></span>
-              </div>
+
+            <div class="flex items-center gap-2 flex-wrap shrink-0">
+              <span
+                class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold whitespace-nowrap"
+                id="inspectorTablesCountBadge">-- Tables</span>
+              <span
+                class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold whitespace-nowrap"
+                id="inspectorRecordsCountBadge">-- Key Records</span>
+              <button type="button" onclick="remapActiveDatabase()"
+                class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                title="Auto-discover tables and column mappings on connected DB">
+                <i class="fa-solid fa-compass text-[11px] text-accent"></i>
+                <span>Re-Discover</span>
+              </button>
+              <button type="button" onclick="loadDatabaseTables()"
+                class="btn-secondary p-2 px-2.5 rounded-lg text-xs cursor-pointer"
+                title="Refresh Tables and Schema">
+                <i class="fa-solid fa-rotate"></i>
+              </button>
+              <button type="button" onclick="openDatabaseModal()"
+                class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Connect to PostgreSQL or SQLite database">
+                <i class="fa-solid fa-plug text-xs"></i>
+                <span>Connect DB</span>
+              </button>
             </div>
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap shrink-0">
-            <span
-              class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold"
-              id="inspectorTablesCountBadge">-- Tables</span>
-            <span
-              class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold"
-              id="inspectorRecordsCountBadge">-- Key Records</span>
-            <button type="button" onclick="remapActiveDatabase()"
-              class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-              title="Auto-discover tables and column mappings on connected DB">
-              <i class="fa-solid fa-compass text-[11px] text-accent"></i>
-              <span>Re-Discover</span>
-            </button>
-            <button type="button" onclick="loadDatabaseTables()"
-              class="btn-secondary p-2 px-2.5 rounded-lg text-xs cursor-pointer"
-              title="Refresh Tables and Schema">
-              <i class="fa-solid fa-rotate"></i>
-            </button>
-            <button type="button" onclick="openDatabaseModal()"
-              class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              title="Connect to PostgreSQL or SQLite database">
-              <i class="fa-solid fa-plug text-xs"></i>
-              <span>Connect DB</span>
-            </button>
+          <div class="w-full min-w-0">
+            <span id="inspectorDbUriDisplay"
+              class="block w-full break-all leading-relaxed px-2.5 py-1 rounded-md bg-subtle/80 border border-line text-[11px] text-ink-secondary font-mono"></span>
           </div>
         </div>
 
@@ -1199,7 +1201,7 @@
         <div class="flex flex-col lg:flex-row gap-4 items-start">
 
           <!-- Left Column: Tables Catalog -->
-          <div class="w-full lg:w-80 shrink-0">
+          <div class="w-full lg:w-64 xl:w-72 shrink-0">
             <div class="panel rounded-xl overflow-hidden divide-y divide-line">
 
               <div class="p-3.5 space-y-2.5">
@@ -1241,8 +1243,8 @@
             <div class="panel rounded-xl overflow-hidden divide-y divide-line">
 
               <!-- Table Header & Controls -->
-              <div class="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0 flex-1">
+              <div class="p-4 flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1 basis-[220px]">
                   <span
                     class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink flex items-center justify-center text-xs font-bold font-mono shrink-0">
                     <i class="fa-solid fa-table"></i>
@@ -1257,7 +1259,7 @@
                   </div>
                 </div>
 
-                <div class="flex items-center gap-2 flex-wrap shrink-0">
+                <div class="flex flex-wrap items-center gap-2 max-w-full">
                   <!-- Sub-tabs -->
                   <div class="flex items-center bg-subtle p-0.5 rounded-lg border border-line text-xs shrink-0">
                     <button type="button" onclick="switchInspectorTableSubTab('data')" id="btnInspectorSubData"
@@ -1279,13 +1281,13 @@
 
                   <div class="flex items-center gap-1.5 shrink-0">
                     <button type="button" onclick="exportInspectedTableCSV()"
-                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                       title="Export Table as CSV">
                       <i class="fa-solid fa-file-csv text-success"></i>
                       <span>CSV</span>
                     </button>
                     <button type="button" onclick="exportInspectedTableJSON()"
-                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                       title="Export Table as JSON">
                       <i class="fa-solid fa-file-code text-warning"></i>
                       <span>JSON</span>
@@ -1295,9 +1297,9 @@
               </div>
 
               <!-- Search rows toolbar -->
-              <div id="inspectorRowSearchWrapper" class="px-4 sm:px-5 py-3 bg-subtle/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2 flex-1 min-w-0">
-                  <div class="ui-field flex-1 min-w-[160px] max-w-sm rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs">
+              <div id="inspectorRowSearchWrapper" class="px-4 py-2.5 bg-subtle/40 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                  <div class="ui-field flex-1 min-w-[150px] max-w-xs rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs">
                     <i class="fa-solid fa-magnifying-glass text-ink-muted text-[11px] shrink-0"></i>
                     <input type="text" id="inspectorRowSearchInput"
                       oninput="toggleRowSearchClear()"
@@ -1310,25 +1312,25 @@
                     </button>
                   </div>
                   <button type="button" onclick="searchInspectorRows()"
-                    class="px-3 py-1.5 bg-surface hover:bg-hover text-ink border border-line rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0">
+                    class="px-2.5 py-1.5 bg-surface hover:bg-hover text-ink border border-line rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap">
                     Search
                   </button>
                   <button type="button" onclick="openAddTableRowModal()" id="btnInspectorInsertRow"
-                    class="px-3 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
+                    class="px-2.5 py-1.5 bg-accent-solid hover:bg-accent-solid-hover text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                     title="Insert New Row into this Table">
                     <i class="fa-solid fa-plus text-xs"></i>
-                    <span class="hidden sm:inline">Insert Row</span>
+                    <span>Insert Row</span>
                   </button>
                 </div>
-                <div class="flex items-center justify-between sm:justify-end gap-2 text-xs text-ink-muted">
-                  <span id="inspectorPaginationLabel" class="font-mono text-[11px]">Showing 0</span>
-                  <div class="flex items-center gap-1">
+                <div class="flex items-center justify-end gap-2 text-xs text-ink-muted shrink-0 ml-auto">
+                  <span id="inspectorPaginationLabel" class="font-mono text-[11px] whitespace-nowrap">Showing 0</span>
+                  <div class="flex items-center gap-1 shrink-0">
                     <button type="button" onclick="changeInspectorPage(-1)" id="btnInspectorPrev"
-                      class="w-7 h-7 rounded-lg bg-surface border border-line hover:bg-hover flex items-center justify-center text-xs disabled:opacity-40 cursor-pointer">
+                      class="w-7 h-7 rounded-lg bg-surface border border-line hover:bg-hover flex items-center justify-center text-xs disabled:opacity-40 cursor-pointer shrink-0">
                       <i class="fa-solid fa-chevron-left"></i>
                     </button>
                     <button type="button" onclick="changeInspectorPage(1)" id="btnInspectorNext"
-                      class="w-7 h-7 rounded-lg bg-surface border border-line hover:bg-hover flex items-center justify-center text-xs disabled:opacity-40 cursor-pointer">
+                      class="w-7 h-7 rounded-lg bg-surface border border-line hover:bg-hover flex items-center justify-center text-xs disabled:opacity-40 cursor-pointer shrink-0">
                       <i class="fa-solid fa-chevron-right"></i>
                     </button>
                   </div>
@@ -1707,18 +1709,18 @@
           </div>
 
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
+            <table class="table-fixed w-full min-w-[780px] text-left text-xs">
               <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
                 <tr>
-                  <th class="px-3 py-2.5">Developer</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Assigned</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">PR / MR</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Merged</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Not Submitted</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Reviews</th>
-                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Commits</th>
-                  <th class="px-2.5 py-2.5 whitespace-nowrap">Delivery Score</th>
-                  <th class="px-3 py-2.5 whitespace-nowrap">Latest Action</th>
+                  <th class="w-[22%] px-2.5 py-2.5">Developer</th>
+                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Assigned</th>
+                  <th class="w-[8%] px-1.5 py-2.5 text-center whitespace-nowrap">Submitted</th>
+                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Merged</th>
+                  <th class="w-[12%] px-1.5 py-2.5 text-center whitespace-nowrap">Pending / Late</th>
+                  <th class="w-[8%] px-1.5 py-2.5 text-center whitespace-nowrap">Reviews</th>
+                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Commits</th>
+                  <th class="w-[10%] px-2 py-2.5 whitespace-nowrap">Score</th>
+                  <th class="w-[19%] px-2.5 py-2.5 whitespace-nowrap">Latest Action</th>
                 </tr>
               </thead>
               <tbody id="gitDeveloperMatrixBody" class="divide-y divide-line">
@@ -2481,9 +2483,10 @@
     <!-- ================= 8B. CONNECT GITHUB / GITLAB REPOSITORY MODAL ================= -->
     <div id="gitConnectModal"
       class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-5 max-h-[88vh] overflow-y-auto">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full max-h-[85vh] flex flex-col overflow-hidden">
 
-        <div class="flex items-center justify-between pb-3 border-b border-line">
+        <!-- Fixed Modal Header -->
+        <div class="shrink-0 px-5 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-line bg-surface">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-9 h-9 rounded-lg bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-base shrink-0">
               <i class="fa-solid fa-code-branch"></i>
@@ -2499,113 +2502,118 @@
           </button>
         </div>
 
-        <!-- Provider Selector Cards -->
-        <div class="space-y-1.5">
-          <label class="block text-xs font-bold text-ink-secondary">Git Provider</label>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button type="button" id="gitProviderCardGithub" onclick="selectGitConnectProvider('github')"
-              class="git-provider-card is-selected flex items-center gap-3 cursor-pointer">
-              <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
-                <i class="fa-brands fa-github git-provider-github"></i>
-              </span>
-              <div class="min-w-0">
-                <div class="text-xs font-bold text-ink flex items-center gap-1.5">
-                  <span>GitHub</span>
-                  <span id="gitProvCheckGithub" class="text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
-                </div>
-                <div class="text-[11px] text-ink-muted truncate">GitHub.com or Enterprise</div>
-              </div>
-            </button>
+        <!-- Scrollable Form Body -->
+        <div class="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
 
-            <button type="button" id="gitProviderCardGitlab" onclick="selectGitConnectProvider('gitlab')"
-              class="git-provider-card flex items-center gap-3 cursor-pointer">
-              <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
-                <i class="fa-brands fa-gitlab git-provider-gitlab"></i>
-              </span>
-              <div class="min-w-0">
-                <div class="text-xs font-bold text-ink flex items-center gap-1.5">
-                  <span>GitLab</span>
-                  <span id="gitProvCheckGitlab" class="hidden text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
-                </div>
-                <div class="text-[11px] text-ink-muted truncate">GitLab.com or Self-Hosted</div>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <!-- Repository Path & PAT Fields -->
-        <div class="space-y-3.5 text-xs">
+          <!-- Provider Selector Cards -->
           <div class="space-y-1.5">
-            <label for="gitInputRepo" class="block text-xs font-bold text-ink-secondary">
-              Repository Path or HTTPS URL <span class="text-danger">*</span>
-            </label>
-            <input type="text" id="gitInputRepo"
-              placeholder="owner/repository or https://github.com/owner/repository"
-              class="ui-field w-full rounded-lg p-2.5 font-mono text-xs">
-            <p id="gitRepoHelperText" class="text-[11px] text-ink-muted">Accepts <code class="font-mono text-accent-ink">owner/repo</code> or a full repository URL.</p>
-          </div>
+            <label class="block text-xs font-bold text-ink-secondary">Git Provider</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button type="button" id="gitProviderCardGithub" onclick="selectGitConnectProvider('github')"
+                class="git-provider-card is-selected flex items-center gap-3 cursor-pointer">
+                <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
+                  <i class="fa-brands fa-github git-provider-github"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink flex items-center gap-1.5">
+                    <span>GitHub</span>
+                    <span id="gitProvCheckGithub" class="text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
+                  </div>
+                  <div class="text-[11px] text-ink-muted truncate">GitHub.com or Enterprise</div>
+                </div>
+              </button>
 
-          <div class="space-y-1.5">
-            <label for="gitInputToken" class="block text-xs font-bold text-ink-secondary flex items-center justify-between gap-2">
-              <span>Personal Access Token (PAT)</span>
-              <span class="text-[11px] font-normal text-ink-muted">Optional for public read-only</span>
-            </label>
-            <div class="relative">
-              <input type="password" id="gitInputToken"
-                placeholder="ghp_•••••••••••••••••••• or glpat-••••••••••••••••"
-                class="ui-field w-full rounded-lg p-2.5 pr-9 font-mono text-xs">
-              <button type="button" onclick="togglePasswordVisibility('gitInputToken', 'gitTokenEyeIcon')"
-                class="absolute right-3 top-2.5 text-ink-muted hover:text-ink cursor-pointer"
-                title="Show or hide token">
-                <i id="gitTokenEyeIcon" class="fa-regular fa-eye text-xs"></i>
+              <button type="button" id="gitProviderCardGitlab" onclick="selectGitConnectProvider('gitlab')"
+                class="git-provider-card flex items-center gap-3 cursor-pointer">
+                <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
+                  <i class="fa-brands fa-gitlab git-provider-gitlab"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink flex items-center gap-1.5">
+                    <span>GitLab</span>
+                    <span id="gitProvCheckGitlab" class="hidden text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
+                  </div>
+                  <div class="text-[11px] text-ink-muted truncate">GitLab.com or Self-Hosted</div>
+                </div>
               </button>
             </div>
-            <p class="text-[11px] text-ink-muted">Required for private repositories, pushing issues, and posting code review comments. Tokens are masked and never returned in responses.</p>
           </div>
 
-          <!-- Collapsible Self-Hosted Base URL -->
-          <details id="gitSelfHostedDetails" class="rounded-lg border border-line bg-subtle/35 overflow-hidden group">
-            <summary class="px-3.5 py-2.5 text-xs font-semibold text-ink-secondary hover:text-ink flex items-center justify-between cursor-pointer select-none">
-              <span class="flex items-center gap-2">
-                <i class="fa-solid fa-server text-[11px] text-ink-muted"></i>
-                <span>Self-Hosted Base URL (GitLab / GitHub Enterprise)</span>
-              </span>
-              <i class="fa-solid fa-chevron-down text-[10px] text-ink-muted transition-transform group-open:rotate-180"></i>
-            </summary>
-            <div class="px-3.5 pb-3.5 pt-1 space-y-1.5 border-t border-line bg-surface">
-              <label for="gitInputBaseUrl" class="block text-[11px] font-semibold text-ink-secondary">Custom HTTPS API / Host Base URL</label>
-              <input type="text" id="gitInputBaseUrl"
-                placeholder="https://gitlab.company.com or https://ghe.company.com/api/v3"
-                class="ui-field w-full rounded-lg p-2 font-mono text-xs">
-              <p class="text-[10.5px] text-ink-muted">Leave empty for standard <code class="font-mono">github.com</code> or <code class="font-mono">gitlab.com</code>.</p>
+          <!-- Repository Path & PAT Fields -->
+          <div class="space-y-3.5 text-xs">
+            <div class="space-y-1.5">
+              <label for="gitInputRepo" class="block text-xs font-bold text-ink-secondary">
+                Repository Path or HTTPS URL <span class="text-danger">*</span>
+              </label>
+              <input type="text" id="gitInputRepo"
+                placeholder="owner/repository or https://github.com/owner/repository"
+                class="ui-field w-full rounded-lg p-2.5 font-mono text-xs">
+              <p id="gitRepoHelperText" class="text-[11px] text-ink-muted">Accepts <code class="font-mono text-accent-ink">owner/repo</code> or a full repository URL.</p>
             </div>
-          </details>
 
-          <!-- Automation & Demo Options -->
-          <div class="space-y-2 pt-0.5">
-            <label class="flex items-start gap-2.5 p-3 rounded-lg bg-subtle/50 border border-line cursor-pointer">
-              <input type="checkbox" id="gitInputAutoIssue" checked class="mt-0.5 rounded text-accent focus:ring-accent">
-              <div>
-                <span class="font-semibold text-ink">Auto-create Issue when Agent assigns a developer</span>
-                <p class="text-[11px] text-ink-muted">Automatically opens or updates a linked GitHub/GitLab issue whenever a task is assigned in Task Allocation Studio.</p>
+            <div class="space-y-1.5">
+              <label for="gitInputToken" class="block text-xs font-bold text-ink-secondary flex items-center justify-between gap-2">
+                <span>Personal Access Token (PAT)</span>
+                <span class="text-[11px] font-normal text-ink-muted">Optional for public read-only</span>
+              </label>
+              <div class="relative">
+                <input type="password" id="gitInputToken"
+                  placeholder="ghp_•••••••••••••••••••• or glpat-••••••••••••••••"
+                  class="ui-field w-full rounded-lg p-2.5 pr-9 font-mono text-xs">
+                <button type="button" onclick="togglePasswordVisibility('gitInputToken', 'gitTokenEyeIcon')"
+                  class="absolute right-3 top-2.5 text-ink-muted hover:text-ink cursor-pointer"
+                  title="Show or hide token">
+                  <i id="gitTokenEyeIcon" class="fa-regular fa-eye text-xs"></i>
+                </button>
               </div>
-            </label>
+              <p class="text-[11px] text-ink-muted">Required for private repositories, pushing issues, and posting code review comments. Tokens are masked and never returned in responses.</p>
+            </div>
 
-            <label class="flex items-start gap-2.5 p-3 rounded-lg bg-surface border border-line cursor-pointer">
-              <input type="checkbox" id="gitInputReplaceDemo" class="mt-0.5 rounded text-accent focus:ring-accent">
-              <div>
-                <span class="font-semibold text-ink">Replace sample workspace items</span>
-                <p class="text-[11px] text-ink-muted">Remove sample workspace repositories once this live repository connects.</p>
+            <!-- Collapsible Self-Hosted Base URL -->
+            <details id="gitSelfHostedDetails" class="rounded-lg border border-line bg-subtle/35 overflow-hidden group">
+              <summary class="px-3.5 py-2.5 text-xs font-semibold text-ink-secondary hover:text-ink flex items-center justify-between cursor-pointer select-none">
+                <span class="flex items-center gap-2">
+                  <i class="fa-solid fa-server text-[11px] text-ink-muted"></i>
+                  <span>Self-Hosted Base URL (GitLab / GitHub Enterprise)</span>
+                </span>
+                <i class="fa-solid fa-chevron-down text-[10px] text-ink-muted transition-transform group-open:rotate-180"></i>
+              </summary>
+              <div class="px-3.5 pb-3.5 pt-1 space-y-1.5 border-t border-line bg-surface">
+                <label for="gitInputBaseUrl" class="block text-[11px] font-semibold text-ink-secondary">Custom HTTPS API / Host Base URL</label>
+                <input type="text" id="gitInputBaseUrl"
+                  placeholder="https://gitlab.company.com or https://ghe.company.com/api/v3"
+                  class="ui-field w-full rounded-lg p-2 font-mono text-xs">
+                <p class="text-[10.5px] text-ink-muted">Leave empty for standard <code class="font-mono">github.com</code> or <code class="font-mono">gitlab.com</code>.</p>
               </div>
-            </label>
+            </details>
+
+            <!-- Automation & Demo Options -->
+            <div class="space-y-2 pt-0.5">
+              <label class="flex items-start gap-2.5 p-3 rounded-lg bg-subtle/50 border border-line cursor-pointer">
+                <input type="checkbox" id="gitInputAutoIssue" checked class="mt-0.5 rounded text-accent focus:ring-accent">
+                <div>
+                  <span class="font-semibold text-ink">Auto-create Issue when Agent assigns a developer</span>
+                  <p class="text-[11px] text-ink-muted">Automatically opens or updates a linked GitHub/GitLab issue whenever a task is assigned in Task Allocation Studio.</p>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2.5 p-3 rounded-lg bg-surface border border-line cursor-pointer">
+                <input type="checkbox" id="gitInputReplaceDemo" class="mt-0.5 rounded text-accent focus:ring-accent">
+                <div>
+                  <span class="font-semibold text-ink">Replace sample workspace items</span>
+                  <p class="text-[11px] text-ink-muted">Remove sample workspace repositories once this live repository connects.</p>
+                </div>
+              </label>
+            </div>
           </div>
+
+          <!-- Live Connection Diagnostic Card -->
+          <div id="gitTestFeedbackBox" class="hidden rounded-lg p-3.5 text-xs space-y-1.5"></div>
+
         </div>
 
-        <!-- Live Connection Diagnostic Card -->
-        <div id="gitTestFeedbackBox" class="hidden rounded-lg p-3.5 text-xs space-y-1.5"></div>
-
-        <!-- Modal Footer -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-line">
+        <!-- Sticky Modal Footer -->
+        <div class="shrink-0 px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-line bg-surface">
           <button type="button" id="btnTestGitConnection" onclick="testGitRepositoryConnection()"
             class="btn-secondary w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-vial-circle-check text-xs text-success"></i>
@@ -7237,9 +7245,9 @@
                   <div class="min-w-0 flex-1">
                     <h4 class="font-bold text-ink text-xs leading-tight truncate">${escapeHtml(emp.full_name)}</h4>
                     <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
-                      ${emp.employee_code ? `<span class="font-mono text-[10px] text-ink-muted font-medium shrink-0">${escapeHtml(emp.employee_code)}</span>` : ''}
-                      ${emp.employee_code && emp.job_title ? '<span class="text-ink-muted shrink-0">·</span>' : ''}
-                      ${emp.job_title ? `<span class="text-[11px] text-ink-secondary truncate">${escapeHtml(emp.job_title)}</span>` : ''}
+                      ${String(emp.employee_code || '').trim() ? `<span class="font-mono text-[10px] text-ink-muted font-medium shrink-0">${escapeHtml(String(emp.employee_code).trim())}</span>` : ''}
+                      ${String(emp.employee_code || '').trim() && String(emp.job_title || '').trim() ? '<span class="text-ink-muted shrink-0">·</span>' : ''}
+                      ${String(emp.job_title || '').trim() ? `<span class="text-[11px] text-ink-secondary truncate">${escapeHtml(String(emp.job_title).trim())}</span>` : ''}
                     </div>
                   </div>
                 </div>
@@ -7350,51 +7358,36 @@
         tbody.innerHTML = '';
 
         if (!list || list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" class="p-8 text-center text-ink-muted">No employees match your active filters.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="p-8 text-center text-ink-muted">No employees match your active filters.</td></tr>';
           return;
         }
 
         list.forEach(emp => {
           const initials = (emp.full_name || 'EM').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
           const st = _wfStatusStyle(emp.availability_status);
-          const empMetaParts = [];
-          if (emp.employee_code) empMetaParts.push(`<span class="font-mono text-[10px] text-ink-muted font-medium">${escapeHtml(emp.employee_code)}</span>`);
-          if (emp.job_title) empMetaParts.push(`<span class="text-[11px] text-ink-secondary truncate max-w-[140px]">${escapeHtml(emp.job_title)}</span>`);
-          empMetaParts.push(`<span class="text-[10px] text-ink-muted font-mono whitespace-nowrap"><i class="fa-solid fa-list-check text-[9px]"></i> ${emp.completed_tasks_count || 0}${emp.average_quality_score ? ` (${emp.average_quality_score}%)` : ''}</span>`);
-          const empMetaHtml = empMetaParts.join('<span class="text-ink-muted">·</span>');
+          const empCode = String(emp.employee_code || '').trim();
+          const jobTitle = String(emp.job_title || '').trim();
+          const deptName = String(emp.department_name || '').trim();
+          const teamName = String(emp.team_name || '').trim();
+          const roleLine = [empCode, jobTitle].filter(Boolean).join(' · ');
+          const orgLine = [deptName, teamName].filter(Boolean).join(' · ');
 
           const tr = document.createElement('tr');
           tr.className = 'hover:bg-subtle/60 transition-colors';
           tr.innerHTML = `
-            <td class="px-3 py-2.5">
+            <td class="px-2.5 py-2.5">
               <div class="flex items-center gap-2 min-w-0">
                 <div class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center font-bold text-[11px] font-mono shrink-0">
                   ${escapeHtml(initials)}
                 </div>
                 <div class="min-w-0">
-                  <span class="font-bold text-ink text-xs block truncate max-w-[175px]">${escapeHtml(emp.full_name)}</span>
-                  <div class="flex items-center gap-1 mt-0.5 flex-wrap">
-                    ${empMetaHtml}
-                  </div>
+                  <span class="font-bold text-ink text-xs block truncate max-w-[170px]" title="${escapeHtml(emp.full_name)}">${escapeHtml(emp.full_name)}</span>
+                  ${roleLine ? `<div class="text-[10.5px] text-ink-secondary truncate max-w-[185px]" title="${escapeHtml(roleLine)}">${escapeHtml(roleLine)}</div>` : ''}
+                  ${orgLine ? `<div class="text-[10px] text-ink-muted truncate max-w-[185px]" title="${escapeHtml(orgLine)}">${escapeHtml(orgLine)}</div>` : ''}
                 </div>
               </div>
             </td>
-            <td class="px-2.5 py-2.5">
-              <div class="text-[11px] font-medium text-ink truncate max-w-[130px]">${escapeHtml(emp.department_name || '—')}</div>
-              ${emp.team_name ? `<div class="text-[10px] text-ink-muted truncate max-w-[130px]">${escapeHtml(emp.team_name)}</div>` : ''}
-            </td>
-            <td class="px-2.5 py-2.5 whitespace-nowrap">
-              <div class="font-mono font-medium text-[11px] text-ink whitespace-nowrap">${escapeHtml(emp.shift_start)} – ${escapeHtml(emp.shift_end)}</div>
-              <div class="text-[10px] text-ink-muted whitespace-nowrap">${emp.weekly_working_days}d/wk · ${emp.break_minutes}m</div>
-            </td>
-            <td class="px-2.5 py-2.5 whitespace-nowrap">
-              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1 whitespace-nowrap">
-                <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
-                <span>${st.short}</span>
-              </span>
-              <span class="block text-[10px] font-mono text-success-ink mt-0.5 whitespace-nowrap">${emp.available_capacity_hours}h Free</span>
-            </td>
-            <td class="px-2.5 py-2.5 whitespace-nowrap">
+            <td class="px-2 py-2.5 whitespace-nowrap">
               ${_renderPresencePillHtml(emp.presence_status || (emp.present_today ? 'PRESENT' : 'NO_RECORD'), {
                 compact: true,
                 checkIn: emp.today_check_in,
@@ -7412,15 +7405,29 @@
                     : escapeHtml(emp.today_date || ''))}
               </span>
             </td>
-            <td class="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
-              <span class="font-bold text-ink">${emp.monthly_days_present}</span>
-              <span class="text-ink-muted text-[10.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd' : `/ ${emp.monthly_total_working_days || 22}d`}</span>
+            <td class="px-2 py-2.5 whitespace-nowrap">
+              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1 whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
+                <span>${st.short}</span>
+              </span>
+              <span class="block text-[10px] font-mono text-success-ink mt-0.5 whitespace-nowrap">${emp.available_capacity_hours}h Free</span>
             </td>
-            <td class="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
+            <td class="px-2 py-2.5 whitespace-nowrap">
+              <div class="font-mono font-medium text-[11px] text-ink whitespace-nowrap">${escapeHtml(emp.shift_start)}–${escapeHtml(emp.shift_end)}</div>
+              <div class="text-[10px] text-ink-muted whitespace-nowrap">${emp.weekly_working_days}d/wk · ${emp.break_minutes}m</div>
+            </td>
+            <td class="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
+              <div>
+                <span class="font-bold text-ink">${emp.monthly_days_present}</span>
+                <span class="text-ink-muted text-[10px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd' : `/${emp.monthly_total_working_days || 22}d`}</span>
+              </div>
+              <div class="text-[10px] text-ink-muted whitespace-nowrap" title="Completed tasks">${emp.completed_tasks_count || 0} tasks${emp.average_quality_score ? ` · ${emp.average_quality_score}%` : ''}</div>
+            </td>
+            <td class="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
               <span class="font-bold text-ink">${emp.monthly_hours_worked}</span>
-              <span class="text-ink-muted text-[10.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h' : `/ ${emp.monthly_expected_hours || 154}h`}</span>
+              <span class="text-ink-muted text-[10px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h' : `/${emp.monthly_expected_hours || 154}h`}</span>
             </td>
-            <td class="px-3 py-2.5 text-right whitespace-nowrap">
+            <td class="px-2.5 py-2.5 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1">
                 <button type="button" onclick="openEditEmployeeModal('${emp.employee_id}')"
                   class="px-2 py-1 text-[11px] bg-surface hover:bg-hover text-ink border border-line rounded-md transition-colors font-medium cursor-pointer whitespace-nowrap"
@@ -10853,63 +10860,66 @@
           const revAndComments = Number(dev.reviews_count || 0) + Number(dev.comments_count || 0);
 
           const unsubmittedCell = unsubmitted === 0
-            ? `<span class="px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-mono text-[10.5px] font-semibold whitespace-nowrap">0 · Clear</span>`
+            ? `<span class="px-1.5 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-mono text-[10px] font-semibold whitespace-nowrap">0 · Clear</span>`
             : `
               <div class="inline-flex items-center gap-1 flex-nowrap justify-center whitespace-nowrap">
-                <span class="px-1.5 py-0.5 rounded-md ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-xs font-bold">${unsubmitted}</span>
-                ${overdue > 0 ? `<span class="px-1.5 py-0.5 rounded bg-danger text-white font-mono text-[10px] font-bold whitespace-nowrap">${overdue} overdue</span>` : ''}
+                <span class="px-1.5 py-0.5 rounded-md ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-[11px] font-bold">${unsubmitted}</span>
+                ${overdue > 0 ? `<span class="px-1.5 py-0.5 rounded bg-danger text-white font-mono text-[9.5px] font-bold whitespace-nowrap">${overdue} late</span>` : ''}
               </div>
             `;
 
+          const devSubtitle = [dev.job_title || 'Engineer', dev.department_name].filter(Boolean).join(' · ');
+
           return `
             <tr class="hover:bg-subtle/50 transition-colors">
-              <td class="px-3 py-2.5">
+              <td class="px-2.5 py-2.5">
                 <div class="flex items-center gap-2 min-w-0">
                   <div class="w-7 h-7 rounded-lg bg-accent-soft text-accent-ink border border-accent-border font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
                     ${escapeHtml(initials)}
                   </div>
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <button type="button" onclick="openEmployee360Modal('${escapeHtml(String(dev.employee_id))}')"
-                        class="font-bold text-xs text-ink hover:text-accent transition-colors cursor-pointer text-left truncate max-w-[140px]">
-                        ${escapeHtml(dev.employee_name || 'Developer')}
-                      </button>
+                  <div class="min-w-0 flex-1">
+                    <button type="button" onclick="openEmployee360Modal('${escapeHtml(String(dev.employee_id))}')"
+                      class="font-bold text-xs text-ink hover:text-accent transition-colors cursor-pointer text-left block w-full truncate"
+                      title="${escapeHtml(dev.employee_name || 'Developer')}">
+                      ${escapeHtml(dev.employee_name || 'Developer')}
+                    </button>
+                    <div class="flex items-center gap-1 min-w-0 text-[10px] text-ink-secondary">
                       <button type="button" onclick="filterGitTrackerByDeveloper('${escapeHtml(String(dev.employee_id))}')"
-                        class="font-mono text-[10px] text-accent-ink hover:underline cursor-pointer whitespace-nowrap" title="Filter Delivery Tracker by this developer">
+                        class="font-mono text-[10px] text-accent-ink hover:underline cursor-pointer whitespace-nowrap shrink-0" title="Filter Delivery Tracker by this developer">
                         ${escapeHtml(handle)}
                       </button>
+                      <span class="truncate text-ink-muted" title="${escapeHtml(devSubtitle)}">· ${escapeHtml(devSubtitle)}</span>
                     </div>
-                    <div class="text-[10.5px] text-ink-secondary truncate max-w-[190px]">${escapeHtml(dev.job_title || 'Engineer')}${dev.department_name ? ` · ${escapeHtml(dev.department_name)}` : ''}</div>
                   </div>
                 </div>
               </td>
-              <td class="px-2 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.assigned_count || 0)}</td>
-              <td class="px-2 py-2.5 text-center font-mono whitespace-nowrap">
-                <span class="px-2 py-0.5 rounded-md git-state-submitted font-bold text-xs">${Number(dev.submitted_count || 0)}</span>
+              <td class="px-1.5 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.assigned_count || 0)}</td>
+              <td class="px-1.5 py-2.5 text-center font-mono whitespace-nowrap">
+                <span class="px-1.5 py-0.5 rounded-md git-state-submitted font-bold text-[11px]">${Number(dev.submitted_count || 0)}</span>
               </td>
-              <td class="px-2 py-2.5 text-center font-mono whitespace-nowrap">
-                <span class="px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-bold text-xs">${Number(dev.merged_count || 0)}</span>
+              <td class="px-1.5 py-2.5 text-center font-mono whitespace-nowrap">
+                <span class="px-1.5 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-bold text-[11px]">${Number(dev.merged_count || 0)}</span>
               </td>
-              <td class="px-2 py-2.5 text-center whitespace-nowrap">${unsubmittedCell}</td>
-              <td class="px-2 py-2.5 text-center font-mono text-ink-secondary whitespace-nowrap">
+              <td class="px-1.5 py-2.5 text-center whitespace-nowrap">${unsubmittedCell}</td>
+              <td class="px-1.5 py-2.5 text-center font-mono text-ink-secondary whitespace-nowrap" title="${Number(dev.reviews_count || 0)} reviews · ${Number(dev.comments_count || 0)} comments">
                 <strong class="text-ink">${revAndComments}</strong>
-                <span class="text-[10px] text-ink-muted block whitespace-nowrap">${Number(dev.reviews_count || 0)} rev · ${Number(dev.comments_count || 0)} cmt</span>
+                <span class="text-[10px] text-ink-muted block whitespace-nowrap">${Number(dev.reviews_count || 0)}r · ${Number(dev.comments_count || 0)}c</span>
               </td>
-              <td class="px-2 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.commits_count || 0)}</td>
-              <td class="px-2.5 py-2.5 min-w-[96px]">
+              <td class="px-1.5 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.commits_count || 0)}</td>
+              <td class="px-2 py-2.5">
                 <div class="flex items-center justify-between gap-1 text-[11px] font-mono mb-1 whitespace-nowrap">
                   <span class="font-bold text-ink">${score}%</span>
-                  ${Number(dev.in_progress_count || 0) > 0 ? `<span class="text-[10px] text-ink-muted">${Number(dev.in_progress_count)} active</span>` : ''}
+                  ${Number(dev.in_progress_count || 0) > 0 ? `<span class="text-[9.5px] text-ink-muted">${Number(dev.in_progress_count)} wip</span>` : ''}
                 </div>
                 <div class="w-full bg-subtle h-1.5 rounded-full overflow-hidden">
                   <div class="${scoreColor} h-full rounded-full transition-all duration-300" style="width: ${score}%;"></div>
                 </div>
               </td>
-              <td class="px-3 py-2.5 max-w-[165px]">
+              <td class="px-2.5 py-2.5">
                 <div class="text-[11px] text-ink-secondary truncate" title="${escapeHtml(dev.latest_action_summary || '')}">
                   ${escapeHtml(dev.latest_action_summary || 'No recent activity')}
                 </div>
-                ${dev.last_active_at ? `<span class="text-[10px] font-mono text-ink-muted whitespace-nowrap">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
+                ${dev.last_active_at ? `<span class="text-[10px] font-mono text-ink-muted whitespace-nowrap block">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
               </td>
             </tr>
           `;
@@ -11490,6 +11500,7 @@
           feedback.classList.remove('hidden');
           feedback.className = 'rounded-lg p-3.5 text-xs bg-subtle border border-line text-ink-secondary';
           feedback.innerHTML = '<div class="flex items-center gap-2"><i class="fa-solid fa-spinner fa-spin text-accent"></i><span>Verifying repository access, PRs/MRs, and token permissions...</span></div>';
+          feedback.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
         try {
@@ -11558,6 +11569,9 @@
           }
           showToast(`Test error: ${err.message}`, 'error');
         } finally {
+          if (feedback && !feedback.classList.contains('hidden')) {
+            feedback.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
           if (btn) {
             btn.disabled = false;
             btn.innerHTML = '<i class="fa-solid fa-vial-circle-check text-xs text-success"></i><span>Test Connection</span>';

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 
 from app import discovery, routes_git
 from app.agent import CheckpointStore, libpq_url
@@ -103,9 +104,44 @@ def test_create_db_engine_vercel_pool_settings(monkeypatch: pytest.MonkeyPatch) 
     create_db_engine(settings)
 
     assert captured["url"] == "postgresql+psycopg://u:p@host.neon.tech/db?sslmode=require"
-    assert captured["kwargs"]["pool_size"] == 2
-    assert captured["kwargs"]["max_overflow"] == 3
+    assert captured["kwargs"]["poolclass"] is NullPool
+    assert "pool_size" not in captured["kwargs"]
+    assert "max_overflow" not in captured["kwargs"]
+    assert captured["kwargs"]["connect_args"]["prepare_threshold"] is None
+
+    # Non-Vercel Supabase transaction pooler (:6543 / pooler.supabase.com) also disables prepared statements
+    captured.clear()
+    monkeypatch.delenv("VERCEL", raising=False)
+    pooler_settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_url=SecretStr("postgresql://u:p@aws-2-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require"),
+    )
+    create_db_engine(pooler_settings)
+    assert captured["kwargs"]["pool_size"] == pooler_settings.database_pool_size
     assert captured["kwargs"]["pool_pre_ping"] is True
+    assert captured["kwargs"]["connect_args"]["prepare_threshold"] is None
+
+    # Direct non-pooler Postgres outside Vercel keeps default psycopg prepare_threshold
+    captured.clear()
+    direct_settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_url=SecretStr("postgresql://u:p@localhost:5432/sprintmatch"),
+    )
+    create_db_engine(direct_settings)
+    assert "prepare_threshold" not in captured["kwargs"]["connect_args"]
+
+
+def test_routes_git_strips_html_comments_from_previews() -> None:
+    raw_bot_comment = (
+        "<!-- walkthrough_start -->\n"
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "Walkthrough summary ready for review.\n"
+        "<!-- walkthrough_end -->"
+    )
+    assert routes_git._clean_comment_text(raw_bot_comment) == "Walkthrough summary ready for review."
+    sanitized = routes_git._sanitize_comment_entry({"id": "c1", "body": raw_bot_comment})
+    assert sanitized["body"] == "Walkthrough summary ready for review."
+    assert "<!--" not in sanitized["body"]
 
 
 def test_settings_accepts_postgres_url_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
