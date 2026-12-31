@@ -138,14 +138,16 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-def _attendance_snapshot(rec: Any) -> AttendanceSnapshotOut | None:
+def _attendance_snapshot(
+    rec: Any, *, as_of: datetime | None = None
+) -> AttendanceSnapshotOut | None:
     if rec is None:
         return None
     if isinstance(rec, AttendanceSnapshotOut):
         return rec
     if isinstance(rec, dict):
         return AttendanceSnapshotOut(**rec)
-    return AttendanceSnapshotOut.from_record(rec)
+    return AttendanceSnapshotOut.from_record(rec, as_of=as_of)
 
 
 def _safe_zoneinfo(tz_name: str | None) -> ZoneInfo:
@@ -599,10 +601,20 @@ def get_employee_360(
 ) -> Employee360Out:
     resolved, _ = svc.workforce.resolve_window(ctx.company, as_of, window)
     data = svc.employees.get_360(ctx.company, employee_id, as_of=as_of, window=resolved)
-    today_att = _attendance_snapshot(getattr(data.availability, "today_attendance", None))
+    today_att = _attendance_snapshot(
+        getattr(data.availability, "today_attendance", None), as_of=as_of
+    )
     raw_recent = getattr(data, "recent_attendance", ()) or ()
+    today_date = today_att.work_date if today_att is not None else as_of.date()
     recent_att = [
-        snap for r in raw_recent if (snap := _attendance_snapshot(r)) is not None
+        snap
+        for r in raw_recent
+        if (
+            snap := _attendance_snapshot(
+                r, as_of=as_of if getattr(r, "work_date", None) == today_date else None
+            )
+        )
+        is not None
     ]
     return Employee360Out(
         data=data,
@@ -624,7 +636,9 @@ def get_employee_availability(
         employee_code=employee.employee_code,
         full_name=employee.full_name,
         availability=avail,
-        today_attendance=_attendance_snapshot(getattr(avail, "today_attendance", None)),
+        today_attendance=_attendance_snapshot(
+            getattr(avail, "today_attendance", None), as_of=as_of
+        ),
     )
 
 
@@ -1978,7 +1992,9 @@ def _analyze(
                 employee_code=profiles[eid].employee.employee_code,
                 full_name=profiles[eid].employee.full_name,
                 availability=a,
-                today_attendance=_attendance_snapshot(getattr(a, "today_attendance", None)),
+                today_attendance=_attendance_snapshot(
+                    getattr(a, "today_attendance", None), as_of=as_of
+                ),
             )
             for eid, a in results.items()
         ),

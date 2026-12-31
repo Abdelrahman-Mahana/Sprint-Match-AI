@@ -16,6 +16,12 @@ def _bootstrap_vercel_standby_db() -> None:
     if not os.environ.get("VERCEL"):
         return
     os.environ.setdefault("CHECKPOINTER", "memory")
+    # Lean serverless defaults to keep Vercel recommendations fast and avoid provider TPM stalls.
+    os.environ.setdefault("AGENT_TOOL_MODE", "native")
+    os.environ.setdefault("LLM_MAX_RETRY_WAIT_SECONDS", "4.0")
+    os.environ.setdefault("AGENT_MAX_TOOL_CALLS", "6")
+    os.environ.setdefault("AGENT_MAX_TOOL_RESULT_CHARS", "4000")
+    os.environ.setdefault("AGENT_MAX_PROFILE_EXPANSIONS", "4")
     configured = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
     if configured and "localhost" not in configured and "127.0.0.1" not in configured:
         return

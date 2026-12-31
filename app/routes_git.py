@@ -159,6 +159,30 @@ def _check_ip_public(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, host
         )
 
 
+def _provider_display_name(provider: str) -> str:
+    low = (provider or "").strip().lower()
+    if low == "github":
+        return "GitHub"
+    if low == "gitlab":
+        return "GitLab"
+    return provider.strip().title() if provider else "Git"
+
+
+_HUMAN_DELIVERY_STATE_LABELS: dict[str, str] = {
+    "MERGED": "Merged",
+    "SUBMITTED": "Submitted for review",
+    "CHANGES_REQUESTED": "Changes requested",
+    "IN_PROGRESS": "In progress",
+    "NOT_SUBMITTED": "Not submitted",
+    "OVERDUE": "Overdue",
+}
+
+
+def _humanize_delivery_state(state: str) -> str:
+    key = (state or "").strip().upper()
+    return _HUMAN_DELIVERY_STATE_LABELS.get(key, key.replace("_", " ").capitalize() or "Tracked")
+
+
 def validate_and_normalize_base_url(
     provider: str,
     base_url: str | None,
@@ -625,7 +649,9 @@ def test_live_repository(
             "authenticated_as": None,
             "can_write_issues": False,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
-            "message": _scrub_secret_text(f"Network error contacting {prov}: {exc}", token),
+            "message": _scrub_secret_text(
+                f"Network error contacting {_provider_display_name(prov)}: {exc}", token
+            ),
         }
 
 
@@ -1583,16 +1609,59 @@ def _build_demo_workspace(
             }
         )
 
+    emp_order: dict[str, int] = {str(e["employee_id"]): i for i, e in enumerate(employees)}
+    seen_emp_ids: set[str] = set()
+    for st in seed_tasks:
+        st_eid = str(st.get("employee_id") or "")
+        if st_eid:
+            seen_emp_ids.add(st_eid)
+
+    eligible_db_tasks: list[dict[str, Any]] = []
     for dbt in db_tasks:
         code = str(dbt.get("task_code") or "").strip()
         if not code or code in seen_codes:
             continue
         if code in agent_assignments and agent_assignments[code].get("unassigned"):
             continue
-        seen_codes.add(code)
-        seed_tasks.append(dict(dbt))
+        eligible_db_tasks.append(dict(dbt))
+
+    def _task_emp_id(task_row: dict[str, Any]) -> str | None:
+        raw_eid = str(task_row.get("employee_id") or "").strip()
+        if raw_eid and raw_eid in matcher.by_id:
+            return raw_eid
+        if task_row.get("employee_name"):
+            m_emp = matcher.match(name=str(task_row["employee_name"]))
+            if m_emp is not None:
+                return str(m_emp["employee_id"])
+        return None
+
+    # Pass 1: select 1 task per distinct employee first, preferring earliest/senior employees (including index 0).
+    distinct_candidates: list[tuple[int, int, str, dict[str, Any]]] = []
+    for orig_idx, dbt in enumerate(eligible_db_tasks):
+        eid = _task_emp_id(dbt)
+        if eid is not None and eid not in seen_emp_ids:
+            distinct_candidates.append((emp_order.get(eid, 10_000), orig_idx, eid, dbt))
+    distinct_candidates.sort(key=lambda x: (x[0], x[1]))
+
+    for _, _, eid, dbt in distinct_candidates:
         if len(seed_tasks) >= 12:
             break
+        code = str(dbt.get("task_code") or "").strip()
+        if code in seen_codes or eid in seen_emp_ids:
+            continue
+        seen_codes.add(code)
+        seen_emp_ids.add(eid)
+        seed_tasks.append(dbt)
+
+    # Pass 2: fill any remaining slots up to 12 from remaining DB tasks.
+    for dbt in eligible_db_tasks:
+        if len(seed_tasks) >= 12:
+            break
+        code = str(dbt.get("task_code") or "").strip()
+        if not code or code in seen_codes:
+            continue
+        seen_codes.add(code)
+        seed_tasks.append(dbt)
 
     for fb_code, fb_title, fb_prio, fb_hours in _FALLBACK_TASK_TEMPLATES:
         if len(seed_tasks) >= 8:
@@ -1650,8 +1719,18 @@ def _build_demo_workspace(
         if emp is None:
             emp = employees[idx % len(employees)]
 
-        reviewer = employees[(idx + 1) % len(employees)]
-        merger = employees[(idx + 2) % len(employees)]
+        lead_pool = min(len(employees), 6)
+        emp_idx = emp_order.get(str(emp["employee_id"]), idx % len(employees))
+        rev_idx = (idx - 1) % lead_pool if lead_pool > 1 else 0
+        if len(employees) > 1 and rev_idx == emp_idx:
+            rev_idx = (rev_idx + 1) % len(employees)
+        merger_idx = (idx - 2) % lead_pool if lead_pool > 2 else ((rev_idx + 1) % len(employees))
+        if len(employees) > 1 and merger_idx == emp_idx:
+            merger_idx = (merger_idx + 1) % len(employees)
+        if len(employees) > 2 and merger_idx == rev_idx:
+            merger_idx = (merger_idx + 1) % len(employees)
+        reviewer = employees[rev_idx]
+        merger = employees[merger_idx]
         emp_handle = matcher.git_handle_of(emp)
         rev_handle = matcher.git_handle_of(reviewer)
         merger_handle = matcher.git_handle_of(merger)
@@ -2277,7 +2356,7 @@ def _build_live_items_and_feed(
             "summary": (
                 f"Merged {pr_prefix}{num} by {merged_by_name or assignee_name}"
                 if is_merged
-                else f"{pr_prefix}{num} ({d_state.replace('_', ' ').title()})"
+                else f"{pr_prefix}{num} ({_humanize_delivery_state(d_state)})"
             ),
             "created_at": pr.get("merged_at") if is_merged else pr.get("updated_at"),
         }
@@ -3323,7 +3402,10 @@ def connect_git_repository(
     return {
         "connection": _public_connection(conn_record),
         "synced_items": synced_count,
-        "message": f"Connected {prov.title()} repository {conn_record['repo']} ({synced_count} tracked delivery items).",
+        "message": (
+            f"Connected {_provider_display_name(prov)} repository {conn_record['repo']} "
+            f"({synced_count} tracked delivery items)."
+        ),
     }
 
 

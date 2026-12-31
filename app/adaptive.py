@@ -1154,6 +1154,11 @@ class AdaptiveTaskSkillCache:
         task_skills: dict[UUID, tuple[str, ...]] = {}
         all_skills_seen: dict[str, str] = {}
 
+        skills_text_col = tasks_tm.col("skills_text")
+        use_skills_text = bool(
+            skills_text_col and (not desc_col or skills_text_col.casefold() != desc_col.casefold())
+        )
+
         for t_uid, fast_skills in zip(batch_uids, extracted_batch, strict=False):
             row = task_meta_by_uid[t_uid]
             merged: list[str] = []
@@ -1163,7 +1168,7 @@ class AdaptiveTaskSkillCache:
                 if k and k not in seen_low:
                     seen_low.add(k)
                     merged.append(sname.strip())
-            raw_st = row.get("skills_text")
+            raw_st = row.get("skills_text") if use_skills_text else None
             if raw_st is not None:
                 for sname in _split_skill_text(raw_st):
                     k = sname.strip().casefold()
@@ -3517,7 +3522,7 @@ def _parse_skill_entries(raw: Any, default_level: int = 70) -> list[tuple[str, i
                     return _parse_skill_entries(pg_items, default_level)
         for chunk in re.split(r"[,;|/\n]+", text_val):
             part = chunk.strip()
-            if not part or len(part) > 100:
+            if not part or _is_prose_skill_token(part):
                 continue
             parsed.append(_parse_skill_token(part))
 
@@ -3540,6 +3545,32 @@ def _parse_skill_entries(raw: Any, default_level: int = 70) -> list[tuple[str, i
             score = round(lvl * scale)
         out.append((name, max(0, min(100, score))))
     return out
+
+
+_PROSE_SKILL_PREFIXES: tuple[str, ...] = (
+    "and ",
+    "or ",
+    "to ",
+    "for ",
+    "with ",
+    "from ",
+    "that ",
+    "which ",
+    "expose ",
+    "configure ",
+    "implement ",
+    "build ",
+    "create ",
+)
+
+
+def _is_prose_skill_token(part: str) -> bool:
+    """Reject comma-split prose sentence fragments so they never pollute skills."""
+    if len(part) > 45 or len(part.split()) > 5:
+        return True
+    if part[-1] in ".!?;:":
+        return True
+    return part.lower().startswith(_PROSE_SKILL_PREFIXES)
 
 
 def _split_skill_text(raw: Any) -> list[str]:
@@ -6476,7 +6507,13 @@ class AdaptivePerformanceRepository(AdaptiveRepository):
             inferred_names: list[str] = []
             seen_names: set[str] = set()
 
-            raw_st = row.get("skills_text")
+            tasks_st_col = self._m.tasks.col("skills_text")
+            tasks_desc_col = self._m.tasks.col("description")
+            use_task_st = bool(
+                tasks_st_col
+                and (not tasks_desc_col or tasks_st_col.casefold() != tasks_desc_col.casefold())
+            )
+            raw_st = row.get("skills_text") if use_task_st else None
             if raw_st is not None:
                 for sname in _split_skill_text(raw_st):
                     matched_s = cat_by_lower.get(sname.lower())

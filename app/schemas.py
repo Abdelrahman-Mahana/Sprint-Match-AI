@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -85,10 +85,39 @@ class AttendanceSnapshotOut(BaseModel):
     worked_hours: float | None = None
 
     @classmethod
-    def from_record(cls, rec: AttendanceRecord) -> AttendanceSnapshotOut:
+    def from_record(
+        cls, rec: AttendanceRecord, *, as_of: datetime | None = None
+    ) -> AttendanceSnapshotOut:
         worked_hours: float | None = None
         if rec.check_in is not None and rec.check_out is not None:
-            worked_hours = round(max(0.0, (rec.check_out - rec.check_in).total_seconds() / 3600.0), 2)
+            check_in_utc = (
+                rec.check_in.astimezone(UTC)
+                if rec.check_in.tzinfo is not None
+                else rec.check_in.replace(tzinfo=UTC)
+            )
+            check_out_utc = (
+                rec.check_out.astimezone(UTC)
+                if rec.check_out.tzinfo is not None
+                else rec.check_out.replace(tzinfo=UTC)
+            )
+            worked_hours = round(
+                max(0.0, (check_out_utc - check_in_utc).total_seconds() / 3600.0), 2
+            )
+        elif rec.check_in is not None and rec.check_out is None and as_of is not None:
+            check_in_utc = (
+                rec.check_in.astimezone(UTC)
+                if rec.check_in.tzinfo is not None
+                else rec.check_in.replace(tzinfo=UTC)
+            )
+            as_of_utc = (
+                as_of.astimezone(UTC)
+                if as_of.tzinfo is not None
+                else as_of.replace(tzinfo=UTC)
+            )
+            worked_hours = round(
+                max(0.0, min(16.0, (as_of_utc - check_in_utc).total_seconds() / 3600.0)),
+                2,
+            )
         status_val = rec.status.value if hasattr(rec.status, "value") else str(rec.status)
         return cls(
             work_date=rec.work_date,

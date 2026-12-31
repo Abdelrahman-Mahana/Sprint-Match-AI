@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_timeout_seconds: float = Field(default=45.0, gt=0)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
-    llm_max_retry_wait_seconds: float = Field(default=20.0, ge=0, le=120)
+    llm_max_retry_wait_seconds: float = Field(default=6.0, ge=0, le=120)
     llm_structured_output_mode: Literal["json_schema", "json_object"] = "json_schema"
     explanation_mode: Literal["deterministic", "llm"] = "deterministic"
 

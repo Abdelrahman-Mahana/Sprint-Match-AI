@@ -890,6 +890,22 @@ def _initial_messages(state: State, ctx: AgentContext) -> list[BaseMessage]:
     )
 
 
+# Focused subset bound to the research LLM to keep prompt tokens lean while ALL_TOOLS
+# remains registered in ToolNode and exposed for full tool execution & health reporting.
+RESEARCH_CORE_TOOL_NAMES: tuple[str, ...] = (
+    "rank_task_candidates",
+    "get_employee_profile",
+    "get_employee_availability",
+    "get_employee_past_tasks",
+    "get_team_workload",
+    "get_employee_active_tasks",
+    "get_employee_git_activity",
+    "inspect_database_schema",
+    "get_git_delivery_overview",
+)
+RESEARCH_CORE_TOOLS = [t for t in ALL_TOOLS if t.name in RESEARCH_CORE_TOOL_NAMES]
+
+
 @traced("workforce_research_agent")
 def workforce_research_agent(state: State, ctx: AgentContext) -> dict[str, Any]:
     if ctx.agent_mode == AgentMode.DISABLED or ctx.chat_model is None:
@@ -903,7 +919,7 @@ def workforce_research_agent(state: State, ctx: AgentContext) -> dict[str, Any]:
     new_messages: list[BaseMessage] = [] if state.get("messages") else _initial_messages(state, ctx)
     conversation = [*state.get("messages", []), *new_messages]
     try:
-        ai = ctx.chat_model.bind_tools(ALL_TOOLS).invoke(conversation)
+        ai = ctx.chat_model.bind_tools(RESEARCH_CORE_TOOLS).invoke(conversation)
     except LLMError as exc:
         out = _finalize(state, ctx, "failed", error=exc.code)
         return {**out, "trace": trace, "agent_warnings": [f"RESEARCH_AGENT_UNAVAILABLE:{exc.code}"]}

@@ -129,8 +129,9 @@ class LLMConfig:
     temperature: float = 0.0
     timeout_seconds: float = 45.0
     max_retries: int = 2
-    max_retry_wait_seconds: float = 20.0  # upper bound for a provider-requested Retry-After
+    max_retry_wait_seconds: float = 6.0  # upper bound for a provider-requested Retry-After
     structured_output_mode: Literal["json_schema", "json_object"] = "json_schema"
+    max_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -538,10 +539,12 @@ class OpenAICompatibleProvider(HttpLLMProvider):
     def _complete(
         self, messages: list[ChatMessage], *, json_schema: dict[str, Any] | None, schema_name: str | None
     ) -> Completion:
+        default_max_tokens = 1024 if json_schema is not None else 600
         body: dict[str, Any] = {
             "model": self.config.model,
             "messages": [m.model_dump() for m in messages],
             "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens if self.config.max_tokens is not None else default_max_tokens,
         }
         if json_schema is not None:
             if self.config.structured_output_mode == "json_schema":
@@ -569,6 +572,7 @@ class OpenAICompatibleProvider(HttpLLMProvider):
             "model": self.config.model,
             "messages": messages,
             "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens if self.config.max_tokens is not None else 1024,
         }
         if tools:
             body["tools"] = tools

@@ -71,7 +71,7 @@
   </script>
 
   <!-- Custom Enterprise Design System -->
-  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 
 <body
@@ -174,7 +174,7 @@
 
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <button type="button" onclick="toggleModal('settingsModal')"
-            class="flex items-center gap-2.5 cursor-pointer group min-w-0 text-left" title="System Settings">
+            class="flex items-center gap-2.5 cursor-pointer group min-w-0 text-left" title="Workspace Settings">
             <div
               class="w-8 h-8 rounded-full bg-subtle border border-line flex items-center justify-center font-semibold text-[11px] text-ink uppercase font-mono shrink-0">
               PM
@@ -193,7 +193,7 @@
             </button>
             <button type="button" onclick="toggleModal('settingsModal')"
               class="w-7 h-7 rounded-md bg-subtle/70 hover:bg-hover text-ink-muted hover:text-ink border border-line flex items-center justify-center transition-colors cursor-pointer"
-              title="API &amp; Settings">
+              title="Workspace Settings" aria-label="Workspace Settings">
               <i class="fa-solid fa-sliders text-[11px]"></i>
             </button>
           </div>
@@ -340,7 +340,7 @@
             <!-- Left: Live Status Indicator & Monospace Timer -->
             <div class="flex items-center gap-2.5 min-w-0">
               <span id="voiceCaptureDot" class="voice-rec-dot" aria-hidden="true"></span>
-              <span id="voiceCaptureStatusText" class="text-xs font-medium text-ink truncate">Listening — speak naturally in Arabic or English</span>
+              <span id="voiceCaptureStatusText" class="text-xs font-medium text-ink truncate">Listening — speak in Arabic or English...</span>
               <span id="voiceTimer" class="font-mono text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md bg-surface border border-line text-ink shrink-0">00:00</span>
             </div>
 
@@ -374,7 +374,7 @@
               </div>
 
               <button type="button" id="btnVoiceCancel" onclick="cancelVoiceDictation()"
-                class="btn-ghost px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer">
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-ink-secondary bg-surface border border-line hover:bg-hover hover:text-ink hover:border-line-strong transition-colors cursor-pointer">
                 Cancel
               </button>
 
@@ -497,7 +497,7 @@
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="w-2 h-2 rounded-full bg-accent shrink-0"></span>
           <span class="text-ink-secondary truncate">
-            <strong class="font-semibold text-ink">Engine ready</strong> — run recommendation to evaluate skills, live sprint capacity, and 7-factor rankings.
+            <strong class="font-semibold text-ink">Engine ready</strong> — run recommendation to evaluate skills, live sprint capacity, and 6-factor rankings.
           </span>
         </div>
         <span class="text-[11px] font-mono text-ink-muted shrink-0">Ctrl ↵ to run</span>
@@ -683,7 +683,7 @@
               <div class="min-w-0">
                 <span class="text-xs font-bold text-ink uppercase tracking-wider block"
                   id="resultStatusHeading">AI Recommendation: Match Verified</span>
-                <p class="text-[11px] text-ink-secondary" id="resultStatusSub">Evaluation completed with deterministic 7-factor verification.</p>
+                <p class="text-[11px] text-ink-secondary" id="resultStatusSub">Evaluation completed with deterministic multi-factor verification.</p>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -1081,14 +1081,14 @@
 
         <!-- Bottom Row: Status Filter Pills + Filter Summary -->
         <div class="px-3.5 py-2.5 bg-subtle/40 flex flex-wrap items-center justify-between gap-2">
-          <div id="wfStatusPills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div id="wfStatusPills" class="flex flex-wrap items-center gap-1.5">
             <!-- Dynamically rendered with live counts -->
           </div>
-          <div class="flex items-center gap-2 text-xs">
+          <div class="flex items-center gap-2 text-xs shrink-0">
             <span id="wfFilterSummary" class="font-medium text-ink-secondary">Showing all staff records</span>
             <button type="button" id="wfResetFiltersBtn" onclick="resetWorkforceFilters()"
               class="hidden px-2 py-0.5 rounded bg-surface hover:bg-hover border border-line text-ink text-[11px] font-medium transition-colors cursor-pointer">
-              Reset filters
+              Reset Filters
             </button>
           </div>
         </div>
@@ -1107,14 +1107,14 @@
           <table class="w-full text-left text-xs">
             <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
               <tr>
-                <th class="px-4 py-3">Employee</th>
-                <th class="px-4 py-3">Department &amp; Team</th>
-                <th class="px-4 py-3">Work Schedule</th>
-                <th class="px-4 py-3">Availability</th>
-                <th class="px-4 py-3">Today's Presence</th>
-                <th class="px-4 py-3">Days Present</th>
-                <th class="px-4 py-3">Monthly Hours</th>
-                <th class="px-4 py-3 text-right">Actions</th>
+                <th class="px-3 py-2.5">Employee</th>
+                <th class="px-2.5 py-2.5">Dept &amp; Team</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">Schedule</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">Availability</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">Presence</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">Days Present</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">Monthly Hours</th>
+                <th class="px-3 py-2.5 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody id="wfTableBody" class="divide-y divide-line">
@@ -1133,12 +1133,12 @@
 
         <!-- Live Active Database Summary Panel -->
         <div class="panel rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-start sm:items-center gap-3.5 min-w-0">
+          <div class="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
             <div
               class="w-10 h-10 rounded-lg bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center text-base font-bold shrink-0">
               <i class="fa-solid fa-server"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
                 <span class="text-sm font-bold text-ink" id="inspectorActiveDbTitle">Connected Database</span>
@@ -1148,11 +1148,14 @@
                   class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-semibold"
                   id="inspectorPingBadge">--ms</span>
               </div>
-              <p class="text-xs text-ink-muted font-mono mt-0.5 break-all" id="inspectorDbUriDisplay"></p>
+              <div class="mt-1.5 max-w-full overflow-x-auto no-scrollbar">
+                <span id="inspectorDbUriDisplay"
+                  class="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-md bg-subtle/80 border border-line text-[11px] text-ink-secondary font-mono"></span>
+              </div>
             </div>
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap shrink-0">
             <span
               class="px-2.5 py-1 rounded-md bg-subtle border border-line text-ink-secondary font-mono text-xs font-semibold"
               id="inspectorTablesCountBadge">-- Tables</span>
@@ -1219,7 +1222,7 @@
                   </button>
                 </div>
 
-                <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px] no-scrollbar" id="inspectorCategoryPills">
+                <div class="flex flex-wrap items-center gap-1.5 pb-0.5 text-[11px]" id="inspectorCategoryPills">
                   <button type="button" onclick="filterInspectorByCat('ALL')"
                     class="inspector-cat-btn px-2.5 py-1 rounded-md bg-accent-solid text-white font-semibold transition-colors shrink-0 cursor-pointer"
                     data-cat="ALL">All</button>
@@ -1254,9 +1257,9 @@
                   </div>
                 </div>
 
-                <div class="flex items-center gap-2 flex-wrap">
+                <div class="flex items-center gap-2 flex-wrap shrink-0">
                   <!-- Sub-tabs -->
-                  <div class="flex items-center bg-subtle p-0.5 rounded-lg border border-line text-xs overflow-x-auto no-scrollbar">
+                  <div class="flex items-center bg-subtle p-0.5 rounded-lg border border-line text-xs shrink-0">
                     <button type="button" onclick="switchInspectorTableSubTab('data')" id="btnInspectorSubData"
                       class="px-2.5 py-1 rounded-md bg-surface text-ink font-semibold shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer shrink-0">
                       <i class="fa-solid fa-table-list text-xs text-accent"></i>
@@ -1274,30 +1277,32 @@
                     </button>
                   </div>
 
-                  <button type="button" onclick="exportInspectedTableCSV()"
-                    class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Export Table as CSV">
-                    <i class="fa-solid fa-file-csv text-success"></i>
-                    <span>CSV</span>
-                  </button>
-                  <button type="button" onclick="exportInspectedTableJSON()"
-                    class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Export Table as JSON">
-                    <i class="fa-solid fa-file-code text-warning"></i>
-                    <span>JSON</span>
-                  </button>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="exportInspectedTableCSV()"
+                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Export Table as CSV">
+                      <i class="fa-solid fa-file-csv text-success"></i>
+                      <span>CSV</span>
+                    </button>
+                    <button type="button" onclick="exportInspectedTableJSON()"
+                      class="px-2.5 py-1.5 bg-surface hover:bg-subtle text-ink rounded-lg border border-line text-xs transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Export Table as JSON">
+                      <i class="fa-solid fa-file-code text-warning"></i>
+                      <span>JSON</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
               <!-- Search rows toolbar -->
               <div id="inspectorRowSearchWrapper" class="px-4 sm:px-5 py-3 bg-subtle/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div class="flex items-center gap-2 flex-1 min-w-0">
-                  <div class="ui-field flex-1 max-w-sm rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs min-w-0">
+                  <div class="ui-field flex-1 min-w-[160px] max-w-sm rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs">
                     <i class="fa-solid fa-magnifying-glass text-ink-muted text-[11px] shrink-0"></i>
                     <input type="text" id="inspectorRowSearchInput"
                       oninput="toggleRowSearchClear()"
                       onkeydown="if(event.key==='Enter') searchInspectorRows()"
-                      placeholder="Filter records... (Enter or Search)"
+                      placeholder="Filter records..."
                       class="w-full bg-transparent border-none outline-none text-xs text-ink placeholder:text-ink-muted min-w-0">
                     <button type="button" id="inspectorRowSearchClearBtn" onclick="clearInspectorRowSearch()"
                       class="hidden text-ink-muted hover:text-ink cursor-pointer shrink-0" title="Clear row search">
@@ -1371,8 +1376,8 @@
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <button type="button" onclick="insertDiscoveredSqlTemplate('employees')"
                         class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Select Employees</button>
-                      <button type="button" onclick="insertSqlTemplate('UPDATE employees SET employment_status = \'ACTIVE\' WHERE employee_code = \'EMP-002\';')"
-                        class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Update Status</button>
+                      <button type="button" onclick="insertDiscoveredSqlTemplate('active_tasks')"
+                        class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Active Tasks</button>
                       <button type="button" onclick="insertDiscoveredSqlTemplate('tasks')"
                         class="text-[11px] px-2 py-0.5 rounded bg-subtle hover:bg-hover border border-line text-ink-secondary cursor-pointer">Select Tasks</button>
                     </div>
@@ -1487,106 +1492,106 @@
 
         <!-- 5 Clickable Hairline KPI Tiles -->
         <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 divide-y xl:divide-y-0 sm:divide-x divide-line">
-          <!-- KPI 1: Delivered & Merged -->
+          <!-- KPI 1: Merged -->
           <button type="button" id="gitKpiMergedBtn" onclick="toggleGitKpiFilter('MERGED')"
-            class="git-kpi-tile p-4 space-y-1 cursor-pointer">
-            <div class="flex items-center justify-between text-xs text-ink-secondary gap-2">
-              <span class="font-medium truncate">Delivered &amp; Merged</span>
+            class="git-kpi-tile p-3.5 space-y-1 cursor-pointer">
+            <div class="flex items-center justify-between text-xs text-ink-secondary gap-1.5">
+              <span class="font-medium whitespace-nowrap">Merged</span>
               <span class="w-6 h-6 rounded-md bg-success-soft text-success-ink flex items-center justify-center text-[11px] shrink-0">
                 <i class="fa-solid fa-code-merge"></i>
               </span>
             </div>
             <div class="text-xl sm:text-2xl font-bold text-success font-mono" id="gitKpiMergedVal">--</div>
-            <p class="text-[11px] text-ink-muted truncate" id="gitKpiMergedSub">Merged &amp; shipped to branch</p>
+            <p class="text-[11px] text-ink-muted" id="gitKpiMergedSub">Shipped to branch</p>
           </button>
 
-          <!-- KPI 2: Submitted · PR / MR Open -->
+          <!-- KPI 2: Open PR / MR -->
           <button type="button" id="gitKpiSubmittedBtn" onclick="toggleGitKpiFilter('SUBMITTED_OPEN')"
-            class="git-kpi-tile p-4 space-y-1 cursor-pointer">
-            <div class="flex items-center justify-between text-xs text-ink-secondary gap-2">
-              <span class="font-medium truncate">Submitted · PR / MR Open</span>
+            class="git-kpi-tile p-3.5 space-y-1 cursor-pointer">
+            <div class="flex items-center justify-between text-xs text-ink-secondary gap-1.5">
+              <span class="font-medium whitespace-nowrap">Open PR / MR</span>
               <span class="w-6 h-6 rounded-md git-state-submitted flex items-center justify-center text-[11px] shrink-0">
                 <i class="fa-solid fa-code-pull-request"></i>
               </span>
             </div>
             <div class="text-xl sm:text-2xl font-bold text-ink font-mono" id="gitKpiSubmittedVal">--</div>
-            <p class="text-[11px] text-ink-muted truncate" id="gitKpiSubmittedSub">Open for code review</p>
+            <p class="text-[11px] text-ink-muted" id="gitKpiSubmittedSub">In code review</p>
           </button>
 
-          <!-- KPI 3: In Progress · Commits -->
+          <!-- KPI 3: In Progress -->
           <button type="button" id="gitKpiProgressBtn" onclick="toggleGitKpiFilter('IN_PROGRESS')"
-            class="git-kpi-tile p-4 space-y-1 cursor-pointer">
-            <div class="flex items-center justify-between text-xs text-ink-secondary gap-2">
-              <span class="font-medium truncate">In Progress · Commits</span>
+            class="git-kpi-tile p-3.5 space-y-1 cursor-pointer">
+            <div class="flex items-center justify-between text-xs text-ink-secondary gap-1.5">
+              <span class="font-medium whitespace-nowrap">In Progress</span>
               <span class="w-6 h-6 rounded-md bg-subtle text-ink-secondary flex items-center justify-center text-[11px] shrink-0">
                 <i class="fa-solid fa-code-branch"></i>
               </span>
             </div>
             <div class="text-xl sm:text-2xl font-bold text-ink font-mono" id="gitKpiProgressVal">--</div>
-            <p class="text-[11px] text-ink-muted truncate" id="gitKpiProgressSub">Active branch, no PR/MR yet</p>
+            <p class="text-[11px] text-ink-muted" id="gitKpiProgressSub">Active branches</p>
           </button>
 
-          <!-- KPI 4: Not Submitted / Overdue -->
+          <!-- KPI 4: Not Submitted -->
           <button type="button" id="gitKpiNotSubmittedBtn" onclick="toggleGitKpiFilter('NOT_SUBMITTED_ANY')"
-            class="git-kpi-tile p-4 space-y-1 cursor-pointer">
-            <div class="flex items-center justify-between text-xs text-ink-secondary gap-2">
-              <span class="font-medium truncate">Not Submitted / Overdue</span>
+            class="git-kpi-tile p-3.5 space-y-1 cursor-pointer">
+            <div class="flex items-center justify-between text-xs text-ink-secondary gap-1.5">
+              <span class="font-medium whitespace-nowrap">Not Submitted</span>
               <span class="w-6 h-6 rounded-md bg-danger-soft text-danger-ink flex items-center justify-center text-[11px] shrink-0">
                 <i class="fa-solid fa-triangle-exclamation"></i>
               </span>
             </div>
-            <div class="flex items-baseline gap-2 flex-wrap">
+            <div class="flex items-baseline gap-1.5 flex-wrap">
               <span class="text-xl sm:text-2xl font-bold text-ink font-mono" id="gitKpiNotSubmittedVal">--</span>
               <span id="gitKpiOverduePill"
-                class="hidden px-2 py-0.5 rounded-md bg-danger-soft text-danger-ink border border-danger/30 text-[10px] font-mono font-bold">
+                class="hidden px-1.5 py-0.5 rounded-md bg-danger-soft text-danger-ink border border-danger/30 text-[10px] font-mono font-bold whitespace-nowrap">
                 0 Overdue
               </span>
             </div>
-            <p class="text-[11px] text-ink-muted truncate" id="gitKpiNotSubmittedSub">No PR/MR submitted yet</p>
+            <p class="text-[11px] text-ink-muted" id="gitKpiNotSubmittedSub">No PR/MR yet</p>
           </button>
 
-          <!-- KPI 5: Comments & Commits -->
+          <!-- KPI 5: Review Activity -->
           <button type="button" id="gitKpiActivityBtn" onclick="toggleGitKpiFilter('WITH_ACTIVITY')"
-            class="git-kpi-tile p-4 space-y-1 cursor-pointer col-span-2 sm:col-span-1">
-            <div class="flex items-center justify-between text-xs text-ink-secondary gap-2">
-              <span class="font-medium truncate">Comments &amp; Commits</span>
+            class="git-kpi-tile p-3.5 space-y-1 cursor-pointer col-span-2 sm:col-span-1">
+            <div class="flex items-center justify-between text-xs text-ink-secondary gap-1.5">
+              <span class="font-medium whitespace-nowrap">Review Activity</span>
               <span class="w-6 h-6 rounded-md bg-accent-soft text-accent-ink flex items-center justify-center text-[11px] shrink-0">
                 <i class="fa-regular fa-comments"></i>
               </span>
             </div>
-            <div class="flex items-baseline gap-1.5 font-mono">
+            <div class="flex items-baseline gap-1 font-mono whitespace-nowrap">
               <span class="text-xl sm:text-2xl font-bold text-ink" id="gitKpiCommentsVal">--</span>
-              <span class="text-xs text-ink-muted">comments</span>
+              <span class="text-[11px] text-ink-muted">cmt</span>
               <span class="text-ink-muted">·</span>
               <span class="text-sm font-bold text-ink-secondary" id="gitKpiCommitsVal">--</span>
               <span class="text-[11px] text-ink-muted">commits</span>
             </div>
-            <p class="text-[11px] text-ink-muted truncate" id="gitKpiActivitySub">Review notes &amp; commit velocity</p>
+            <p class="text-[11px] text-ink-muted" id="gitKpiActivitySub">Comments &amp; commits</p>
           </button>
         </div>
       </div>
 
       <!-- C. Sub-Navigation Tabs Bar -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-line pb-2.5">
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="Git Delivery Hub views">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-2.5">
+        <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Git Delivery Hub views">
           <button type="button" id="gitSubTabTrackerBtn" onclick="switchGitSubTab('tracker')"
-            class="px-3.5 py-2 rounded-lg bg-cta text-cta-ink text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer shrink-0">
+            class="px-3 py-1.5 rounded-lg bg-cta text-cta-ink text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0">
             <i class="fa-solid fa-code-pull-request text-[11px]"></i>
-            <span>Delivery Tracker &amp; Activity</span>
+            <span>Delivery Tracker</span>
             <span id="gitSubTabTrackerCount" class="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-mono tabular-nums">0</span>
           </button>
 
           <button type="button" id="gitSubTabDevelopersBtn" onclick="switchGitSubTab('developers')"
-            class="px-3.5 py-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer shrink-0">
+            class="px-3 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0">
             <i class="fa-solid fa-user-check text-[11px]"></i>
             <span>Developer Accountability</span>
             <span id="gitSubTabDevelopersCount" class="px-1.5 py-0.5 rounded bg-subtle text-ink-secondary text-[10px] font-mono tabular-nums">0</span>
           </button>
 
           <button type="button" id="gitSubTabReposBtn" onclick="switchGitSubTab('repos')"
-            class="px-3.5 py-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer shrink-0">
+            class="px-3 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0">
             <i class="fa-solid fa-sliders text-[11px]"></i>
-            <span>Repositories &amp; Handle Mapping</span>
+            <span>Repos &amp; Mapping</span>
             <span id="gitSubTabReposCount" class="px-1.5 py-0.5 rounded bg-subtle text-ink-secondary text-[10px] font-mono tabular-nums">0</span>
           </button>
         </div>
@@ -1595,10 +1600,13 @@
           <span id="gitFilterSummaryText" class="text-ink-muted text-[11px] font-mono">All tracked items</span>
           <button type="button" id="gitResetFiltersBtn" onclick="resetGitFilters()"
             class="hidden px-2.5 py-1 rounded-md bg-surface hover:bg-subtle text-ink border border-line text-[11px] font-semibold transition-colors cursor-pointer">
-            Reset filters
+            Reset Filters
           </button>
         </div>
       </div>
+
+      <!-- Active Developer / Scope Removable Filter Pill Banner -->
+      <div id="gitActiveScopePills" class="hidden flex flex-wrap items-center gap-2 text-xs"></div>
 
       <!-- SUB-TAB 1: DELIVERY TRACKER & LIVE ACTIVITY STREAM -->
       <div id="gitTabTrackerPanel" class="space-y-4">
@@ -1702,15 +1710,15 @@
             <table class="w-full text-left text-xs">
               <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
                 <tr>
-                  <th class="px-4 py-3">Developer &amp; Handle</th>
-                  <th class="px-3 py-3 text-center">Assigned</th>
-                  <th class="px-3 py-3 text-center">Submitted (PR/MR)</th>
-                  <th class="px-3 py-3 text-center">Merged</th>
-                  <th class="px-3 py-3 text-center">Not Submitted / Overdue</th>
-                  <th class="px-3 py-3 text-center">Reviews &amp; Comments</th>
-                  <th class="px-3 py-3 text-center">Commits</th>
-                  <th class="px-4 py-3">Delivery Score</th>
-                  <th class="px-4 py-3">Latest Action</th>
+                  <th class="px-3 py-2.5">Developer</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Assigned</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">PR / MR</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Merged</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Not Submitted</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Reviews</th>
+                  <th class="px-2 py-2.5 text-center whitespace-nowrap">Commits</th>
+                  <th class="px-2.5 py-2.5 whitespace-nowrap">Delivery Score</th>
+                  <th class="px-3 py-2.5 whitespace-nowrap">Latest Action</th>
                 </tr>
               </thead>
               <tbody id="gitDeveloperMatrixBody" class="divide-y divide-line">
@@ -1736,9 +1744,9 @@
             <div class="flex items-center gap-2 flex-wrap">
               <button type="button" onclick="resetGitDemoWorkspace()" id="btnGitRestoreDemo"
                 class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                title="Restore DB-synced GitHub &amp; GitLab workspace baseline repositories">
+                title="Load DB-synced sample GitHub &amp; GitLab workspace repositories">
                 <i class="fa-solid fa-rotate-left text-[11px] text-ink-muted"></i>
-                <span>Restore Workspace Demo</span>
+                <span>Load Sample Workspace</span>
               </button>
               <button type="button" onclick="openGitConnectModal()"
                 class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
@@ -1761,7 +1769,7 @@
                 <i class="fa-solid fa-user-tag text-accent"></i>
                 <span>Git Handle &harr; Workforce Employee Mapper</span>
               </h3>
-              <p class="text-xs text-ink-secondary mt-0.5">Link GitHub and GitLab usernames (`@handle`) to database employee profiles for accurate PR/MR, review, and merge attribution.</p>
+              <p class="text-xs text-ink-secondary mt-0.5">Link GitHub and GitLab usernames (<span class="font-mono">@handle</span>) to database employee profiles for accurate PR/MR, review, and merge attribution.</p>
             </div>
 
             <div class="flex items-center gap-2 flex-wrap">
@@ -1834,7 +1842,7 @@
     <!-- ================= 5. EMPLOYEE 360 SLIDE-OVER DRAWER ================= -->
     <div id="drawerBackdrop" onclick="closeEmployee360Modal()"
       class="fixed inset-0 modal-backdrop z-50 hidden transition-opacity"></div>
-    <aside id="employee360Drawer"
+    <aside id="employee360Drawer" aria-hidden="true" inert
       class="fixed inset-y-0 right-0 w-full max-w-2xl bg-surface border-l border-line shadow-2xl z-50 transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col">
       <div class="px-5 py-4 border-b border-line flex items-center justify-between bg-subtle/50 text-ink">
         <div class="flex items-center gap-3 min-w-0">
@@ -2334,7 +2342,7 @@
             </div>
             <div class="bg-surface p-2 rounded-md border border-line">
               <span class="text-[10px] text-ink-muted block">Host &amp; Port</span>
-              <span id="activeDbHostPort" class="font-bold text-ink font-mono truncate block">localhost:55432</span>
+              <span id="activeDbHostPort" class="font-bold text-ink font-mono truncate block">--</span>
             </div>
             <div class="bg-surface p-2 rounded-md border border-line">
               <span class="text-[10px] text-ink-muted block">Records Loaded</span>
@@ -2359,20 +2367,20 @@
         <div class="space-y-1.5">
           <label class="text-xs font-bold text-ink-secondary">Quick Configuration Presets:</label>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <button type="button" onclick="selectDbPreset('local_55432')"
-              class="db-preset-btn p-2.5 rounded-lg border border-line hover:border-accent text-left transition-colors text-xs space-y-0.5 bg-subtle/60 cursor-pointer">
-              <div class="font-bold text-ink">Local PostgreSQL</div>
-              <div class="text-[10px] text-ink-muted font-mono">Port 55432 (Default)</div>
-            </button>
             <button type="button" onclick="selectDbPreset('standard_5432')"
               class="db-preset-btn p-2.5 rounded-lg border border-line hover:border-accent text-left transition-colors text-xs space-y-0.5 bg-subtle/60 cursor-pointer">
               <div class="font-bold text-ink">Standard PostgreSQL</div>
-              <div class="text-[10px] text-ink-muted font-mono">Port 5432 (System)</div>
+              <div class="text-[10px] text-ink-muted font-mono">Port 5432 (Default)</div>
             </button>
             <button type="button" onclick="selectDbPreset('custom_cloud')"
               class="db-preset-btn p-2.5 rounded-lg border border-line hover:border-accent text-left transition-colors text-xs space-y-0.5 bg-subtle/60 cursor-pointer">
-              <div class="font-bold text-ink">Cloud / Remote DB</div>
-              <div class="text-[10px] text-ink-muted font-mono">Supabase / Neon / AWS</div>
+              <div class="font-bold text-ink">Cloud / Managed DB</div>
+              <div class="text-[10px] text-ink-muted font-mono">Neon / Supabase / RDS</div>
+            </button>
+            <button type="button" onclick="selectDbPreset('docker_pg')"
+              class="db-preset-btn p-2.5 rounded-lg border border-line hover:border-accent text-left transition-colors text-xs space-y-0.5 bg-subtle/60 cursor-pointer">
+              <div class="font-bold text-ink">Container PostgreSQL</div>
+              <div class="text-[10px] text-ink-muted font-mono">Custom Host / Port</div>
             </button>
             <button type="button" onclick="selectDbPreset('sqlite_local')"
               class="db-preset-btn p-2.5 rounded-lg border border-line hover:border-accent text-left transition-colors text-xs space-y-0.5 bg-subtle/60 cursor-pointer">
@@ -2402,11 +2410,11 @@
             <label class="block text-xs font-bold text-ink-secondary">
               Database Connection String (URI) <span class="text-danger">*</span>
             </label>
-            <input type="text" id="inputDatabaseUrl"
-              placeholder="postgresql+psycopg://username:password@hostname:5432/dbname"
+            <input type="text" id="inputDatabaseUrl" value=""
+              placeholder="postgresql://user:password@host:5432/database"
               class="ui-field w-full rounded-lg p-2.5 font-mono text-xs">
-            <p class="text-[11px] text-ink-muted break-all">Example: <code
-                class="font-mono text-accent-ink">postgresql+psycopg://sprintmatch:password@localhost:55432/sprintmatch</code>
+            <p class="text-[11px] text-ink-muted break-all">Format: <code
+                class="font-mono text-accent-ink">postgresql://user:password@host:5432/database</code>
             </p>
           </div>
 
@@ -2414,26 +2422,26 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label class="block font-bold text-ink-secondary mb-1">Host / Server</label>
-                <input type="text" id="inputDbHost" value="localhost" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
+                <input type="text" id="inputDbHost" value="" placeholder="db.company.com or localhost" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
               </div>
               <div>
                 <label class="block font-bold text-ink-secondary mb-1">Port</label>
-                <input type="number" id="inputDbPort" value="55432" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
+                <input type="number" id="inputDbPort" value="5432" placeholder="5432" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
               </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label class="block font-bold text-ink-secondary mb-1">Database Name</label>
-                <input type="text" id="inputDbName" value="sprintmatch" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
+                <input type="text" id="inputDbName" value="" placeholder="database_name" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
               </div>
               <div>
                 <label class="block font-bold text-ink-secondary mb-1">Username</label>
-                <input type="text" id="inputDbUser" value="sprintmatch" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
+                <input type="text" id="inputDbUser" value="" placeholder="db_user" class="ui-field w-full rounded-lg p-2 text-xs font-mono">
               </div>
               <div>
                 <label class="block font-bold text-ink-secondary mb-1">Password</label>
                 <div class="relative">
-                  <input type="password" id="inputDbPassword" value="sprintmatch_dev_pw"
+                  <input type="password" id="inputDbPassword" value="" placeholder="Enter password"
                     class="ui-field w-full rounded-lg p-2 pr-8 text-xs font-mono">
                   <button type="button" onclick="togglePasswordVisibility('inputDbPassword', 'dbEyeIcon')"
                     class="absolute right-2.5 top-2 text-ink-muted hover:text-ink cursor-pointer">
@@ -2473,7 +2481,7 @@
     <!-- ================= 8B. CONNECT GITHUB / GITLAB REPOSITORY MODAL ================= -->
     <div id="gitConnectModal"
       class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full p-5 sm:p-6 space-y-5 max-h-[88vh] overflow-y-auto">
 
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <div class="flex items-center gap-3 min-w-0">
@@ -2586,8 +2594,8 @@
             <label class="flex items-start gap-2.5 p-3 rounded-lg bg-surface border border-line cursor-pointer">
               <input type="checkbox" id="gitInputReplaceDemo" class="mt-0.5 rounded text-accent focus:ring-accent">
               <div>
-                <span class="font-semibold text-ink">Replace demo workspace data</span>
-                <p class="text-[11px] text-ink-muted">Remove the DB-synced workspace baseline repositories once this live repository connects.</p>
+                <span class="font-semibold text-ink">Replace sample workspace items</span>
+                <p class="text-[11px] text-ink-muted">Remove sample workspace repositories once this live repository connects.</p>
               </div>
             </label>
           </div>
@@ -2623,7 +2631,7 @@
     <!-- ================= 8C. DELIVERY ITEM INSPECTOR SLIDE-OVER DRAWER ================= -->
     <div id="gitInspectorBackdrop" onclick="closeGitItemInspector()"
       class="fixed inset-0 modal-backdrop z-50 hidden transition-opacity"></div>
-    <aside id="gitItemInspectorDrawer"
+    <aside id="gitItemInspectorDrawer" aria-hidden="true" inert
       class="fixed inset-y-0 right-0 w-full max-w-2xl bg-surface border-l border-line shadow-2xl z-50 transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col">
       <div class="px-5 py-4 border-b border-line flex items-center justify-between gap-3 bg-subtle/50 text-ink">
         <div class="flex items-center gap-3 min-w-0">
@@ -2662,7 +2670,7 @@
         <div class="flex items-center justify-between pb-3 border-b border-line">
           <h3 class="text-sm font-bold text-ink flex items-center gap-2">
             <i class="fa-solid fa-sliders text-accent"></i>
-            <span>Connection &amp; Configuration</span>
+            <span>Workspace Settings</span>
           </h3>
           <button type="button" onclick="toggleModal('settingsModal')" class="text-ink-muted hover:text-ink p-1 cursor-pointer">
             <i class="fa-solid fa-xmark text-lg"></i>
@@ -2671,12 +2679,12 @@
 
         <div class="space-y-3 text-xs">
           <div>
-            <label class="block text-ink-secondary font-medium mb-1">API Key (X-API-Key)</label>
-            <input type="password" id="configApiKey" value="dev-manager-key"
+            <label for="configApiKey" class="block text-ink-secondary font-medium mb-1">API Key (X-API-Key)</label>
+            <input type="password" id="configApiKey" value="" placeholder="Enter workspace API key"
               class="ui-field w-full rounded-lg p-2 font-mono text-xs">
           </div>
           <div>
-            <label class="block text-ink-secondary font-medium mb-1">As-Of Execution Timestamp</label>
+            <label for="asOfInput" class="block text-ink-secondary font-medium mb-1">As-Of Execution Timestamp</label>
             <input type="text" id="asOfInput" value="" placeholder="Real-time (Current UTC Timestamp)"
               class="ui-field w-full rounded-lg p-2 font-mono text-xs">
           </div>
@@ -2686,7 +2694,7 @@
           <button type="button" onclick="toggleModal('settingsModal')"
             class="btn-ghost px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer">Cancel</button>
           <button type="button" onclick="saveSettings()"
-            class="btn-primary px-4 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Save &amp; Reconnect</button>
+            class="btn-primary px-4 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Save Settings</button>
         </div>
       </div>
     </div>
@@ -3153,7 +3161,7 @@
           if (label) label.textContent = 'Stop & Enhance';
           if (bar) bar.classList.remove('hidden');
           if (dot) dot.className = 'voice-rec-dot';
-          if (statusText) statusText.textContent = 'Listening — speak naturally in Arabic or English';
+          if (statusText) statusText.textContent = 'Listening — speak in Arabic or English...';
           if (btnCancel) btnCancel.disabled = false;
           if (btnFinish) btnFinish.disabled = false;
           if (langGroup) langGroup.querySelectorAll('button').forEach(b => { b.disabled = false; });
@@ -3846,7 +3854,7 @@
             if (typeof fetchTasks === 'function') fetchTasks();
             if (typeof fetchEmployeesCache === 'function') fetchEmployeesCache();
             if (typeof loadWorkforceAttendanceData === 'function') {
-              loadWorkforceAttendanceData(true);
+              loadWorkforceAttendanceData(true, true);
             }
             const drawerEl = document.getElementById('employee360Drawer');
             if (drawerEl && !drawerEl.classList.contains('translate-x-full') && currentDrawerEmployeeId) {
@@ -3890,18 +3898,28 @@
         }, 3500);
       }
 
+      let openModalStack = [];
+
       function toggleModal(id) {
         const el = document.getElementById(id);
         if (!el) return;
         const willShow = el.classList.contains('hidden');
         el.classList.toggle('hidden');
         if (willShow) {
+          openModalStack = openModalStack.filter(m => m !== id);
+          openModalStack.push(id);
+          if (id === 'settingsModal') {
+            const keyInput = document.getElementById('configApiKey');
+            if (keyInput) keyInput.value = API_KEY || '';
+          }
           const panel = el.querySelector('.modal-panel, .panel');
           if (panel) {
             panel.classList.remove('animate-modal-enter');
             void panel.offsetWidth;
             panel.classList.add('animate-modal-enter');
           }
+        } else {
+          openModalStack = openModalStack.filter(m => m !== id);
         }
       }
 
@@ -3930,19 +3948,32 @@
       }
 
       function saveSettings() {
-        const key = document.getElementById('configApiKey').value.trim();
+        const keyInput = document.getElementById('configApiKey');
+        const asOfEl = document.getElementById('asOfInput');
+        const key = (keyInput?.value || '').trim();
+        const asOfVal = (asOfEl?.value || '').trim();
+
         if (key) {
           API_KEY = key;
           localStorage.setItem('sprintmatch_api_key', key);
-          showToast('Settings saved. Refreshing data...', 'success');
-          checkHealth();
-          fetchEmployeesCache();
-          fetchTasks();
-          if (typeof refreshGitDashboardSilent === 'function') {
-            refreshGitDashboardSilent();
-          }
-          toggleModal('settingsModal');
         }
+        if (asOfEl) {
+          asOfEl.value = asOfVal;
+        }
+        if (asOfVal) {
+          localStorage.setItem('sprintmatch_as_of', asOfVal);
+        } else {
+          localStorage.removeItem('sprintmatch_as_of');
+        }
+
+        showToast('Workspace settings saved. Refreshing data...', 'success');
+        checkHealth();
+        fetchEmployeesCache();
+        fetchTasks();
+        if (typeof refreshGitDashboardSilent === 'function') {
+          refreshGitDashboardSilent();
+        }
+        toggleModal('settingsModal');
       }
 
       // ================= MAIN VIEW SWITCHER =================
@@ -4279,7 +4310,7 @@
         track_current_work: { label: 'Track Active Work & Team Load', labelAr: 'تتبع المهام الجارية وحمل الفرق', step: 3 },
         eligibility_filter: { label: 'Hard Eligibility & WIP Gate', labelAr: 'فلترة التأهل وسقف المهام', step: 3 },
         performance_analysis: { label: 'Analyze Delivery History', labelAr: 'تحليل سجل الأداء', step: 4 },
-        recommendation_engine: { label: '7-Factor Ranking Engine', labelAr: 'محرك الترتيب السباعي', step: 4 },
+        recommendation_engine: { label: 'Multi-Factor Ranking Engine', labelAr: 'محرك الترتيب متعدد المعايير', step: 4 },
         plan_schedule: { label: 'Plan Multi-Task Time Slots', labelAr: 'جدولة الفترات الزمنية للمهام', step: 4 },
         explanation_agent: { label: 'Grounded Decision Rationale', labelAr: 'صياغة مبررات القرار', step: 5 },
         final_validation: { label: 'Verify Schedule & Invariants', labelAr: 'التحقق النهائي وسلامة الجدول', step: 5 },
@@ -4517,7 +4548,7 @@
             }
             renderThinkingStep(3, true, thinkingIsArabic
               ? `تأهل ${d.eligible} مرشحاً — جاري حساب التوافق الموزون...`
-              : `${d.eligible} eligible candidate(s) passed hard gates — computing 7-factor score...`);
+              : `${d.eligible} eligible candidate(s) passed hard gates — computing multi-factor score...`);
           }
         } else if (ev.node === 'performance_analysis' || ev.node === 'recommendation_engine' || ev.node === 'plan_schedule') {
           stepTimeEl(4, ev.duration_ms);
@@ -5024,20 +5055,104 @@
       let currentPrimaryFactorsMap = {};
       let selectedFactorKey = null;
 
+      const _HUMAN_TOKEN_MAP = {
+        SKILL_MATCH: 'Skill Match',
+        EXPERIENCE: 'Experience',
+        QUALITY: 'Quality',
+        RELIABILITY: 'Reliability',
+        CAPACITY: 'Capacity',
+        COMPLEXITY_FIT: 'Complexity Fit',
+        PROJECT_FAMILIARITY: 'Project Familiarity',
+        SELF_DECLARED: 'Self-Declared',
+        PEER_VERIFIED: 'Peer Verified',
+        MANAGER_VERIFIED: 'Manager Verified',
+        TASK_VERIFIED: 'Task Verified',
+        CERT_VERIFIED: 'Cert Verified',
+        BACKEND_DEVELOPMENT: 'Backend Development',
+        FRONTEND_DEVELOPMENT: 'Frontend Development',
+        FULLSTACK_DEVELOPMENT: 'Full-Stack Development',
+        MOBILE_DEVELOPMENT: 'Mobile Development',
+        DATA_ENGINEERING: 'Data Engineering',
+        DEVOPS_INFRASTRUCTURE: 'DevOps & Infrastructure',
+        QA_TESTING: 'QA & Testing',
+        SECURITY_ENGINEERING: 'Security Engineering',
+        AI_ML_ENGINEERING: 'AI / ML Engineering',
+        AWAITING_SUBMISSION: 'Awaiting Submission',
+        REVIEW_REQUIRED: 'Review Required',
+        REVIEW_PENDING: 'Review Pending',
+        AWAITING_REVIEW: 'Awaiting Review',
+        CHANGES_REQUESTED: 'Changes Requested',
+        NOT_SUBMITTED: 'Not Submitted',
+        IN_PROGRESS: 'In Progress',
+        IN_REVIEW: 'In Review',
+        PARTIALLY_AVAILABLE: 'Partially Available',
+        ON_LEAVE: 'On Leave',
+        NO_RECORD: 'Not Checked In',
+        NOT_SCHEDULED: 'Off Shift'
+      };
+
+      function _humanizeEnumToken(token) {
+        if (token === null || token === undefined) return '';
+        const raw = String(token).trim();
+        if (!raw) return '';
+        const upper = raw.toUpperCase();
+        if (_HUMAN_TOKEN_MAP[upper]) return _HUMAN_TOKEN_MAP[upper];
+        if (!raw.includes('_')) return raw;
+        const acronyms = { api: 'API', pr: 'PR', mr: 'MR', ci: 'CI', ui: 'UI', ux: 'UX', qa: 'QA', ai: 'AI', ml: 'ML', sql: 'SQL', db: 'DB', erp: 'ERP', sre: 'SRE' };
+        return raw.split('_').filter(Boolean).map(part => {
+          const low = part.toLowerCase();
+          return acronyms[low] || (low.charAt(0).toUpperCase() + low.slice(1));
+        }).join(' ');
+      }
+
+      function _humanizeEvidenceText(text) {
+        if (!text) return '';
+        return String(text).replace(/\b(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|[a-z][a-z0-9]*_[a-z0-9_]+)\b/g, (match) => {
+          return _humanizeEnumToken(match);
+        });
+      }
+
+      function _formatMarkdownBoldSafe(rawText) {
+        const safe = escapeHtml(rawText);
+        return safe.replace(/\*\*([^*\n]+?)\*\*/g, '<strong class="font-semibold text-ink">$1</strong>');
+      }
+
+      function _normalizeWeightsTo100(rawWeights) {
+        const n = rawWeights.length;
+        if (n === 0) return [];
+        const positive = rawWeights.map(w => (Number.isFinite(w) && w > 0) ? w : 0);
+        const total = positive.reduce((a, b) => a + b, 0);
+        if (total <= 0) {
+          const base = Math.floor(100 / n);
+          const rem = 100 - base * n;
+          return positive.map((_, i) => base + (i < rem ? 1 : 0));
+        }
+        const exact = positive.map(w => (w / total) * 100);
+        const floors = exact.map(v => Math.floor(v));
+        const remainder = 100 - floors.reduce((a, b) => a + b, 0);
+        const order = exact
+          .map((v, idx) => ({ idx, frac: v - floors[idx] }))
+          .sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+        for (let i = 0; i < remainder; i++) {
+          floors[order[i].idx] += 1;
+        }
+        return floors;
+      }
+
       function formatRationaleHtml(rawText, isAr) {
         const lines = String(rawText || '').split('\n').map(l => l.trim()).filter(Boolean);
         if (!lines.length) return '';
         return lines.map((line, idx) => {
-          const isBullet = line.startsWith('- ');
-          const clean = isBullet ? line.slice(2) : line;
+          const isBullet = line.startsWith('- ') || line.startsWith('• ');
+          const clean = _humanizeEvidenceText(isBullet ? line.slice(2) : line);
           const isEdge = clean.includes('Deciding edge') || clean.includes('نقطة التفوق');
           if (!isBullet && idx === 0) {
-            return `<p class="font-semibold text-ink">${escapeHtml(clean)}</p>`;
+            return `<p class="font-semibold text-ink">${_formatMarkdownBoldSafe(clean)}</p>`;
           }
           if (isEdge) {
-            return `<div class="px-3 py-2 rounded-lg bg-accent-soft border border-accent/25 text-accent-ink font-medium">${escapeHtml(clean)}</div>`;
+            return `<div class="px-3 py-2 rounded-lg bg-accent-soft border border-accent/25 text-accent-ink font-medium">${_formatMarkdownBoldSafe(clean)}</div>`;
           }
-          return `<div class="flex items-start gap-2"><span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span><span>${escapeHtml(clean)}</span></div>`;
+          return `<div class="flex items-start gap-2"><span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span><span class="min-w-0">${_formatMarkdownBoldSafe(clean)}</span></div>`;
         }).join('');
       }
 
@@ -5248,17 +5363,19 @@
             const hrsStr = `${Number(slot.net_hours ?? 0).toFixed(1)}h`;
 
             return `
-              <div class="${rowCls} px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs">
-                <div class="flex items-center gap-1.5 min-w-0">
+              <div class="${rowCls} px-3 py-2 flex flex-col gap-1.5 text-xs">
+                <div class="flex items-center gap-1.5 min-w-0 overflow-hidden">
                   ${tagHtml}
                   <span class="font-mono font-semibold text-[11px] ${isNew ? 'text-accent-ink' : 'text-ink-secondary'} shrink-0">${escapeHtml(slot.task_code || 'TASK')}</span>
-                  ${slot.task_title ? `<span class="text-[11px] ${isNew ? 'text-ink font-medium' : 'text-ink-secondary'} truncate" title="${escapeHtml(slot.task_title)}">${escapeHtml(slot.task_title)}</span>` : ''}
+                  ${slot.task_title ? `<span class="text-[11px] ${isNew ? 'text-ink font-medium' : 'text-ink-secondary'} truncate min-w-0 flex-1" title="${escapeHtml(slot.task_title)}">${escapeHtml(slot.task_title)}</span>` : ''}
                 </div>
-                <div class="flex items-center gap-2 font-mono tabular-nums text-[11px] shrink-0">
-                  <span class="text-ink-secondary">${escapeHtml(dateStr)}</span>
-                  <span class="text-ink-muted">·</span>
-                  <span class="text-ink font-medium">${escapeHtml(timeStr)}</span>
-                  <span class="px-1.5 py-0.5 rounded ${isNew ? 'bg-surface/90 text-accent-ink border border-accent-border font-bold' : 'bg-surface text-ink-secondary border border-line font-semibold'} text-[10px]">${escapeHtml(hrsStr)}</span>
+                <div class="flex items-center justify-between gap-2 font-mono tabular-nums text-[11px]">
+                  <div class="flex items-center gap-1.5 min-w-0 truncate">
+                    <span class="text-ink-secondary shrink-0">${escapeHtml(dateStr)}</span>
+                    <span class="text-ink-muted shrink-0">·</span>
+                    <span class="text-ink font-medium truncate">${escapeHtml(timeStr)}</span>
+                  </div>
+                  <span class="px-1.5 py-0.5 rounded shrink-0 ${isNew ? 'bg-surface/90 text-accent-ink border border-accent-border font-bold' : 'bg-surface text-ink-secondary border border-line font-semibold'} text-[10px]">${escapeHtml(hrsStr)}</span>
                 </div>
               </div>
             `;
@@ -5651,7 +5768,9 @@
             autoPills.innerHTML = Object.entries(inferred).map(([k, info]) => {
               let valStr = Array.isArray(info.value) ? info.value.join(', ') : String(info.value);
               if (k === 'estimated_hours') valStr = `${valStr}h`;
-              return `<span title="${escapeHtml(info.reason || '')}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-accent/20 text-[11px] font-medium text-ink-secondary">
+              else if (k === 'task_category') valStr = formatTaskCategoryLabel(valStr);
+              else valStr = _humanizeEvidenceText(valStr);
+              return `<span title="${escapeHtml(_humanizeEvidenceText(info.reason || ''))}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-accent/20 text-[11px] font-medium text-ink-secondary">
                 <span class="text-ink-muted">${labels[k] || k}:</span>
                 <strong class="font-semibold text-accent-ink">${escapeHtml(valStr)}</strong>
               </span>`;
@@ -5845,14 +5964,15 @@
         }
 
         const ev = (item.evidence && item.evidence.length)
-          ? item.evidence.map(e => escapeHtml(e)).join(' · ')
+          ? item.evidence.map(e => _formatMarkdownBoldSafe(_humanizeEvidenceText(e))).join(' · ')
           : 'No empirical evidence on record; neutral prior applied.';
+        const friendlyKey = _humanizeEnumToken(key);
         drawer.innerHTML = `
           <div class="flex items-start gap-2 min-w-0">
-            <span class="px-2 py-0.5 rounded bg-surface border border-accent/25 text-accent-ink font-mono text-[10px] font-bold shrink-0">${escapeHtml(key)}</span>
+            <span class="px-2 py-0.5 rounded bg-surface border border-accent/25 text-accent-ink font-semibold text-[10px] shrink-0">${escapeHtml(friendlyKey)}</span>
             <span class="text-xs leading-relaxed text-ink">${ev}</span>
           </div>
-          <button type="button" onclick="showFactorEvidence('${escapeHtml(key)}')" class="text-ink-muted hover:text-ink shrink-0 cursor-pointer">
+          <button type="button" onclick="showFactorEvidence('${escapeHtml(key)}')" class="text-ink-muted hover:text-ink shrink-0 cursor-pointer" aria-label="Close factor evidence">
             <i class="fa-solid fa-xmark"></i>
           </button>`;
         drawer.classList.remove('hidden');
@@ -5871,17 +5991,37 @@
 
         const isArFactors = Object.values(compMap).some(item => Array.isArray(item.evidence) && item.evidence.some(e => /[\u0600-\u06FF]/.test(e)));
         let factors = [
-          { label: isArFactors ? 'المهارات' : 'Skill Match', key: 'SKILL_MATCH', icon: 'fa-brain', defaultWeight: '32%' },
-          { label: isArFactors ? 'الخبرة السابقة' : 'Experience', key: 'EXPERIENCE', icon: 'fa-briefcase', defaultWeight: '16%' },
-          { label: isArFactors ? 'جودة العمل' : 'Quality', key: 'QUALITY', icon: 'fa-award', defaultWeight: '16%' },
-          { label: isArFactors ? 'الموثوقية' : 'Reliability', key: 'RELIABILITY', icon: 'fa-shield-halved', defaultWeight: '11%' },
-          { label: isArFactors ? 'الساعات المتاحة' : 'Capacity', key: 'CAPACITY', icon: 'fa-clock', defaultWeight: '16%' },
-          { label: isArFactors ? 'ملاءمة الصعوبة' : 'Complexity Fit', key: 'COMPLEXITY_FIT', icon: 'fa-bolt', defaultWeight: '11%' }
+          { label: isArFactors ? 'المهارات' : 'Skill Match', key: 'SKILL_MATCH', icon: 'fa-brain', defaultWeightNum: 0.32 },
+          { label: isArFactors ? 'الخبرة السابقة' : 'Experience', key: 'EXPERIENCE', icon: 'fa-briefcase', defaultWeightNum: 0.16 },
+          { label: isArFactors ? 'جودة العمل' : 'Quality', key: 'QUALITY', icon: 'fa-award', defaultWeightNum: 0.16 },
+          { label: isArFactors ? 'الموثوقية' : 'Reliability', key: 'RELIABILITY', icon: 'fa-shield-halved', defaultWeightNum: 0.10 },
+          { label: isArFactors ? 'الساعات المتاحة' : 'Capacity', key: 'CAPACITY', icon: 'fa-clock', defaultWeightNum: 0.16 },
+          { label: isArFactors ? 'ملاءمة الصعوبة' : 'Complexity Fit', key: 'COMPLEXITY_FIT', icon: 'fa-bolt', defaultWeightNum: 0.10 }
         ];
 
         if (compMap['PROJECT_FAMILIARITY'] && compMap['PROJECT_FAMILIARITY'].applicable !== false) {
-          factors.push({ label: isArFactors ? 'فريق المشروع' : 'Familiarity', key: 'PROJECT_FAMILIARITY', icon: 'fa-code-branch', defaultWeight: '5%' });
+          factors.push({ label: isArFactors ? 'فريق المشروع' : 'Familiarity', key: 'PROJECT_FAMILIARITY', icon: 'fa-code-branch', defaultWeightNum: 0.05 });
         }
+
+        // Normalize displayed integer weights via largest-remainder rounding so applicable weights ALWAYS sum to 100%
+        const applicableIdx = [];
+        const applicableRawWeights = [];
+        factors.forEach((f, idx) => {
+          const item = compMap[f.key];
+          const isNA = Boolean(item && item.applicable === false);
+          if (!isNA) {
+            applicableIdx.push(idx);
+            const rawW = (item && item.weight !== undefined && item.weight !== null && Number.isFinite(Number(item.weight)))
+              ? Number(item.weight)
+              : f.defaultWeightNum;
+            applicableRawWeights.push(rawW);
+          }
+        });
+        const normWeights = _normalizeWeightsTo100(applicableRawWeights);
+        const weightPctByIdx = {};
+        applicableIdx.forEach((factorIdx, pos) => {
+          weightPctByIdx[factorIdx] = normWeights[pos];
+        });
 
         const grid = document.getElementById('factorCardsGrid');
         if (grid) {
@@ -5893,15 +6033,14 @@
 
         const heading = document.getElementById('factorsGridHeading');
         if (heading) {
-          heading.innerText = factors.length === 6
-            ? (isArFactors ? 'التقييم السداسي متعدد المعايير' : '6-Factor Deterministic Scoring Verification')
-            : (isArFactors ? 'التقييم السباعي متعدد المعايير' : '7-Factor Deterministic Scoring Verification');
+          heading.innerText = isArFactors
+            ? (factors.length === 6 ? 'التقييم السداسي متعدد المعايير' : `التقييم متعدد المعايير (${factors.length} عوامل)`)
+            : `${factors.length}-Factor Deterministic Scoring Verification`;
         }
 
-        factors.forEach(f => {
+        factors.forEach((f, idx) => {
           const item = compMap[f.key];
           let pct = 85;
-          let weightStr = f.defaultWeight;
           let evidenceTooltip = '';
           let isNA = false;
 
@@ -5909,11 +6048,11 @@
             if (item.applicable === false) isNA = true;
             const raw = (item.score_used !== undefined ? item.score_used : item.raw_score) ?? 85;
             pct = Math.round(raw > 1 ? raw : raw * 100);
-            if (item.weight !== undefined) weightStr = `${Math.round(item.weight * 100)}%`;
             if (Array.isArray(item.evidence) && item.evidence.length > 0) {
-              evidenceTooltip = item.evidence.join(' · ');
+              evidenceTooltip = item.evidence.map(e => _humanizeEvidenceText(e)).join(' · ');
             }
           }
+          const weightStr = isNA ? '—' : `${weightPctByIdx[idx] ?? 0}%`;
 
           const card = document.createElement('button');
           card.type = 'button';
@@ -5983,7 +6122,7 @@
                 ? `<span class="text-success-ink font-semibold">+${delta}</span>`
                 : `<span class="text-danger-ink font-semibold">${delta}</span>`;
               return `<div class="flex items-center justify-between text-[11px] py-1 border-b border-line last:border-0">
-                <span class="font-mono text-ink-secondary">${escapeHtml(c.criterion)}</span>
+                <span class="font-medium text-ink-secondary">${escapeHtml(_humanizeEnumToken(c.criterion))}</span>
                 <div class="flex items-center gap-3 font-mono">
                   <span class="text-ink-muted">#1: ${pVal}%</span>
                   <span class="text-ink font-semibold">#${alt.rank || idx + 2}: ${aVal}%</span>
@@ -6389,7 +6528,7 @@
             fetchEmployeesCache();
           }
           if (typeof loadWorkforceAttendanceData === 'function') {
-            loadWorkforceAttendanceData(true);
+            loadWorkforceAttendanceData(true, true);
           }
           const drawerEl = document.getElementById('employee360Drawer');
           if (drawerEl && !drawerEl.classList.contains('translate-x-full') && currentDrawerEmployeeId) {
@@ -6489,7 +6628,7 @@
         return hh * 60 + mm;
       }
 
-      function _computeAttendanceHours(checkInIso, checkOutIso, explicitWorked, allowLiveElapsed = false) {
+      function _computeAttendanceHours(checkInIso, checkOutIso, explicitWorked, allowLiveElapsed = false, referenceNow = null) {
         const expNum = (explicitWorked !== null && explicitWorked !== undefined && Number.isFinite(Number(explicitWorked)))
           ? Number(explicitWorked)
           : null;
@@ -6499,9 +6638,15 @@
           if (Number.isFinite(diff) && diff >= 0 && diff <= 24) return diff;
         }
         if (allowLiveElapsed && checkInIso && !checkOutIso) {
-          const liveDiff = (Date.now() - new Date(checkInIso).getTime()) / 3600000;
+          if (expNum !== null && expNum >= 0) return expNum;
+          let refMs = Date.now();
+          if (referenceNow !== null && referenceNow !== undefined && referenceNow !== '') {
+            const parsedRef = typeof referenceNow === 'number' ? referenceNow : new Date(referenceNow).getTime();
+            if (Number.isFinite(parsedRef)) refMs = parsedRef;
+          }
+          const liveDiff = (refMs - new Date(checkInIso).getTime()) / 3600000;
           if (Number.isFinite(liveDiff) && liveDiff >= 0 && liveDiff <= 18) {
-            return expNum !== null ? Math.max(expNum, liveDiff) : liveDiff;
+            return liveDiff;
           }
         }
         return expNum;
@@ -6620,7 +6765,7 @@
         }
       }
 
-      async function loadWorkforceAttendanceData(forceRefresh = false) {
+      async function loadWorkforceAttendanceData(forceRefresh = false, silent = false) {
         const icon = document.getElementById('wfRefreshIcon');
         if (icon) icon.classList.add('fa-spin');
 
@@ -6703,7 +6848,7 @@
           populateWorkforceTeamDropdown(list);
           filterWorkforceAttendance();
 
-          if (forceRefresh) {
+          if (forceRefresh && !silent) {
             showToast('Workforce attendance data updated!', 'success');
           }
         } catch (err) {
@@ -6738,20 +6883,20 @@
         const avgHrsEl = document.getElementById('wfKpiAvgHours');
 
         if (totalEl) totalEl.innerText = `${total}`;
-        if (deptSummaryEl) deptSummaryEl.innerText = `${total} active profiles (click to view all)`;
+        if (deptSummaryEl) deptSummaryEl.innerText = `${total} active profiles`;
         if (availEl) availEl.innerText = `${availCount}`;
-        if (availCapEl) availCapEl.innerText = `${Math.round(totalAvailCap)}h total sprint capacity (click to filter)`;
+        if (availCapEl) availCapEl.innerText = `${Math.round(totalAvailCap)}h free capacity`;
         if (avgDaysEl) avgDaysEl.innerText = `${avgDays} Days`;
         if (attSummaryEl) {
           attSummaryEl.innerText = isHistorical
-            ? `${totalAttendanceRows} days · ${periodLabel}`
-            : `${totalAttendanceRows} attendance records logged`;
+            ? `${totalAttendanceRows}d · ${periodLabel}`
+            : `${totalAttendanceRows} records logged`;
         }
         if (totalHrsEl) totalHrsEl.innerText = `${totalHrs.toFixed(1)} h`;
         if (avgHrsEl) {
           avgHrsEl.innerText = isHistorical
-            ? `Logged hours · ${periodLabel}`
-            : `Timesheet volume from database`;
+            ? `${periodLabel}`
+            : `Logged timesheet hours`;
         }
       }
 
@@ -6838,9 +6983,14 @@
         let notCheckedInCount = 0;
         baseList.forEach(e => {
           const st = e.availability_status || 'INACTIVE';
-          if (counts[st] !== undefined) counts[st] += 1;
-          else counts.INACTIVE += 1;
           const ps = String(e.presence_status || '').toUpperCase();
+          if (st === 'ON_LEAVE' || ps === 'ON_LEAVE') {
+            counts.ON_LEAVE += 1;
+          } else if (counts[st] !== undefined) {
+            counts[st] += 1;
+          } else {
+            counts.INACTIVE += 1;
+          }
           if (e.present_today || ps === 'PRESENT') presentTodayCount += 1;
           else if (ps === 'CHECKED_OUT') checkedOutTodayCount += 1;
           else if (ps === 'ABSENT' || ps === 'NO_RECORD') notCheckedInCount += 1;
@@ -6881,7 +7031,7 @@
           ${checkedOutTodayCount > 0 ? `
           <button type="button" onclick="setWorkforcePresenceFilter('CHECKED_OUT')" title="Filter staff checked out today (${escapeHtml(todayStr)})"
             class="${checkedOutActive
-              ? 'px-2.5 py-1 rounded-md bg-cta-bg text-cta-ink text-[11px] font-semibold transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1'
+              ? 'px-2.5 py-1 rounded-md bg-cta text-cta-ink text-[11px] font-semibold transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1'
               : 'px-2.5 py-1 rounded-md bg-surface hover:bg-hover text-ink-secondary border border-line text-[11px] font-medium transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1'}">
             <span>Checked Out</span>
             <span class="font-mono text-[10px] opacity-80">(${checkedOutTodayCount})</span>
@@ -6926,7 +7076,9 @@
 
         let filtered = status === 'ALL'
           ? [...baseFiltered]
-          : baseFiltered.filter(e => e.availability_status === status);
+          : (status === 'ON_LEAVE'
+            ? baseFiltered.filter(e => e.availability_status === 'ON_LEAVE' || String(e.presence_status || '').toUpperCase() === 'ON_LEAVE')
+            : baseFiltered.filter(e => e.availability_status === status && String(e.presence_status || '').toUpperCase() !== 'ON_LEAVE'));
 
         if (presenceFilter === 'PRESENT') {
           filtered = filtered.filter(e => e.present_today || String(e.presence_status || '').toUpperCase() === 'PRESENT');
@@ -7085,9 +7237,9 @@
                   <div class="min-w-0 flex-1">
                     <h4 class="font-bold text-ink text-xs leading-tight truncate">${escapeHtml(emp.full_name)}</h4>
                     <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
-                      <span class="font-mono text-[10px] text-ink-muted font-medium shrink-0">${escapeHtml(emp.employee_code)}</span>
-                      <span class="text-ink-muted shrink-0">·</span>
-                      <span class="text-[11px] text-ink-secondary truncate">${escapeHtml(emp.job_title)}</span>
+                      ${emp.employee_code ? `<span class="font-mono text-[10px] text-ink-muted font-medium shrink-0">${escapeHtml(emp.employee_code)}</span>` : ''}
+                      ${emp.employee_code && emp.job_title ? '<span class="text-ink-muted shrink-0">·</span>' : ''}
+                      ${emp.job_title ? `<span class="text-[11px] text-ink-secondary truncate">${escapeHtml(emp.job_title)}</span>` : ''}
                     </div>
                   </div>
                 </div>
@@ -7099,7 +7251,7 @@
 
               <!-- Dept, Team & Timezone -->
               <div class="flex items-center justify-between gap-2 text-[11px] pt-2 border-t border-line text-ink-secondary">
-                <span class="truncate min-w-0">${escapeHtml(emp.department_name)} · ${escapeHtml(emp.team_name)}</span>
+                <span class="truncate min-w-0">${escapeHtml([emp.department_name, emp.team_name].filter(Boolean).join(' · ') || 'Workforce')}</span>
                 <span class="font-mono text-[10px] flex items-center gap-1 text-ink-muted shrink-0">
                   <i class="fa-regular fa-compass"></i>
                   <span>${escapeHtml(emp.timezone)}</span>
@@ -7205,44 +7357,46 @@
         list.forEach(emp => {
           const initials = (emp.full_name || 'EM').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
           const st = _wfStatusStyle(emp.availability_status);
+          const empMetaParts = [];
+          if (emp.employee_code) empMetaParts.push(`<span class="font-mono text-[10px] text-ink-muted font-medium">${escapeHtml(emp.employee_code)}</span>`);
+          if (emp.job_title) empMetaParts.push(`<span class="text-[11px] text-ink-secondary truncate max-w-[140px]">${escapeHtml(emp.job_title)}</span>`);
+          empMetaParts.push(`<span class="text-[10px] text-ink-muted font-mono whitespace-nowrap"><i class="fa-solid fa-list-check text-[9px]"></i> ${emp.completed_tasks_count || 0}${emp.average_quality_score ? ` (${emp.average_quality_score}%)` : ''}</span>`);
+          const empMetaHtml = empMetaParts.join('<span class="text-ink-muted">·</span>');
 
           const tr = document.createElement('tr');
           tr.className = 'hover:bg-subtle/60 transition-colors';
           tr.innerHTML = `
-            <td class="px-4 py-3">
-              <div class="flex items-center gap-2.5">
+            <td class="px-3 py-2.5">
+              <div class="flex items-center gap-2 min-w-0">
                 <div class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center font-bold text-[11px] font-mono shrink-0">
                   ${escapeHtml(initials)}
                 </div>
                 <div class="min-w-0">
-                  <span class="font-bold text-ink text-xs block">${escapeHtml(emp.full_name)}</span>
-                  <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                    <span class="font-mono text-[10px] text-ink-muted font-medium">${escapeHtml(emp.employee_code)}</span>
-                    <span class="text-ink-muted">·</span>
-                    <span class="text-[11px] text-ink-secondary">${escapeHtml(emp.job_title)}</span>
-                    <span class="text-ink-muted">·</span>
-                    <span class="text-[10px] text-ink-muted font-mono"><i class="fa-solid fa-list-check text-[9px]"></i> ${emp.completed_tasks_count || 0} tasks ${emp.average_quality_score ? `(${emp.average_quality_score}%)` : ''}</span>
+                  <span class="font-bold text-ink text-xs block truncate max-w-[175px]">${escapeHtml(emp.full_name)}</span>
+                  <div class="flex items-center gap-1 mt-0.5 flex-wrap">
+                    ${empMetaHtml}
                   </div>
                 </div>
               </div>
             </td>
-            <td class="px-4 py-3">
-              <div class="text-xs font-medium text-ink">${escapeHtml(emp.department_name)}</div>
-              <div class="text-[10px] text-ink-muted">${escapeHtml(emp.team_name)}</div>
+            <td class="px-2.5 py-2.5">
+              <div class="text-[11px] font-medium text-ink truncate max-w-[130px]">${escapeHtml(emp.department_name || '—')}</div>
+              ${emp.team_name ? `<div class="text-[10px] text-ink-muted truncate max-w-[130px]">${escapeHtml(emp.team_name)}</div>` : ''}
             </td>
-            <td class="px-4 py-3">
-              <div class="font-mono font-medium text-xs text-ink">${emp.shift_start} - ${emp.shift_end}</div>
-              <div class="text-[10px] text-ink-muted">${emp.weekly_working_days}d/wk · Break: ${emp.break_minutes}m</div>
+            <td class="px-2.5 py-2.5 whitespace-nowrap">
+              <div class="font-mono font-medium text-[11px] text-ink whitespace-nowrap">${escapeHtml(emp.shift_start)} – ${escapeHtml(emp.shift_end)}</div>
+              <div class="text-[10px] text-ink-muted whitespace-nowrap">${emp.weekly_working_days}d/wk · ${emp.break_minutes}m</div>
             </td>
-            <td class="px-4 py-3">
-              <span class="px-2 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1.5">
+            <td class="px-2.5 py-2.5 whitespace-nowrap">
+              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1 whitespace-nowrap">
                 <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
                 <span>${st.short}</span>
               </span>
-              <span class="block text-[10px] font-mono text-success-ink mt-0.5">${emp.available_capacity_hours}h Free</span>
+              <span class="block text-[10px] font-mono text-success-ink mt-0.5 whitespace-nowrap">${emp.available_capacity_hours}h Free</span>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-2.5 py-2.5 whitespace-nowrap">
               ${_renderPresencePillHtml(emp.presence_status || (emp.present_today ? 'PRESENT' : 'NO_RECORD'), {
+                compact: true,
                 checkIn: emp.today_check_in,
                 checkOut: emp.today_check_out,
                 workedHours: emp.today_worked_hours,
@@ -7250,7 +7404,7 @@
                 lastAttendanceDate: emp.last_attendance_date,
                 timezone: emp.timezone
               })}
-              <span class="block text-[10px] font-mono text-ink-muted mt-0.5">
+              <span class="block text-[10px] font-mono text-ink-muted mt-0.5 whitespace-nowrap">
                 ${emp.today_worked_hours !== null && emp.today_worked_hours !== undefined
                   ? `${Number(emp.today_worked_hours).toFixed(1)}h · ${escapeHtml(emp.today_date || '')}`
                   : (emp.last_attendance_date && !emp.present_today && emp.presence_status !== 'CHECKED_OUT'
@@ -7258,23 +7412,23 @@
                     : escapeHtml(emp.today_date || ''))}
               </span>
             </td>
-            <td class="px-4 py-3 font-mono text-xs">
+            <td class="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
               <span class="font-bold text-ink">${emp.monthly_days_present}</span>
-              <span class="text-ink-muted text-[11px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd recorded' : `/ ${emp.monthly_total_working_days || 22} d`}</span>
+              <span class="text-ink-muted text-[10.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd' : `/ ${emp.monthly_total_working_days || 22}d`}</span>
             </td>
-            <td class="px-4 py-3 font-mono text-xs">
+            <td class="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
               <span class="font-bold text-ink">${emp.monthly_hours_worked}</span>
-              <span class="text-ink-muted text-[11px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h recorded' : `/ ${emp.monthly_expected_hours || 154} h`}</span>
+              <span class="text-ink-muted text-[10.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h' : `/ ${emp.monthly_expected_hours || 154}h`}</span>
             </td>
-            <td class="px-4 py-3 text-right">
-              <div class="flex items-center justify-end gap-1.5">
+            <td class="px-3 py-2.5 text-right whitespace-nowrap">
+              <div class="flex items-center justify-end gap-1">
                 <button type="button" onclick="openEditEmployeeModal('${emp.employee_id}')"
-                  class="px-2.5 py-1 text-xs bg-surface hover:bg-hover text-ink border border-line rounded-md transition-colors font-medium cursor-pointer"
+                  class="px-2 py-1 text-[11px] bg-surface hover:bg-hover text-ink border border-line rounded-md transition-colors font-medium cursor-pointer whitespace-nowrap"
                   title="Edit Data">
                   <i class="fa-solid fa-pen-to-square text-[10px] text-accent"></i> Edit
                 </button>
                 <button type="button" onclick="openEmployee360Modal('${emp.employee_id}')"
-                  class="px-2 py-1 text-xs bg-subtle hover:bg-hover text-ink-secondary hover:text-ink border border-line rounded-md transition-colors cursor-pointer">
+                  class="px-2 py-1 text-[11px] bg-subtle hover:bg-hover text-ink-secondary hover:text-ink border border-line rounded-md transition-colors cursor-pointer whitespace-nowrap">
                   360°
                 </button>
               </div>
@@ -7332,7 +7486,11 @@
         }
 
         const modal = document.getElementById('editEmployeeModal');
-        if (modal) modal.classList.remove('hidden');
+        if (modal) {
+          modal.classList.remove('hidden');
+          openModalStack = openModalStack.filter(m => m !== 'editEmployeeModal');
+          openModalStack.push('editEmployeeModal');
+        }
       }
 
       async function saveEmployeeEdits() {
@@ -7463,7 +7621,11 @@
         if (customSkillsInput) customSkillsInput.value = '';
 
         const modal = document.getElementById('addEmployeeModal');
-        if (modal) modal.classList.remove('hidden');
+        if (modal) {
+          modal.classList.remove('hidden');
+          openModalStack = openModalStack.filter(m => m !== 'addEmployeeModal');
+          openModalStack.push('addEmployeeModal');
+        }
       }
 
       function closeAddEmployeeModal() {
@@ -7646,6 +7808,9 @@
 
         backdrop.classList.remove('hidden');
         drawer.classList.remove('translate-x-full');
+        drawer.inert = false;
+        drawer.removeAttribute('inert');
+        drawer.setAttribute('aria-hidden', 'false');
         body.innerHTML = `
         <div class="text-center py-16 text-ink-muted text-xs font-mono space-y-2">
           <i class="fa-solid fa-spinner fa-spin text-2xl text-accent"></i>
@@ -7675,8 +7840,13 @@
       function closeEmployee360Modal() {
         const drawer = document.getElementById('employee360Drawer');
         const backdrop = document.getElementById('drawerBackdrop');
-        drawer.classList.add('translate-x-full');
-        backdrop.classList.add('hidden');
+        if (drawer) {
+          drawer.classList.add('translate-x-full');
+          drawer.inert = true;
+          drawer.setAttribute('inert', '');
+          drawer.setAttribute('aria-hidden', 'true');
+        }
+        if (backdrop) backdrop.classList.add('hidden');
       }
 
       function toggleDrawerAttendanceLog() {
@@ -7691,7 +7861,7 @@
           : `<i class="fa-solid fa-chevron-down text-[9px]"></i><span>Show all ${escapeHtml(total)} days</span>`;
       }
 
-      function _buildEmployee360AttendanceSectionHtml({ emp, avail, todayAtt, recentAtt, wfFallback, empTz }) {
+      function _buildEmployee360AttendanceSectionHtml({ emp, avail, todayAtt, recentAtt, wfFallback, empTz, referenceNow }) {
         const todayDateStr = todayAtt?.work_date || wfFallback?.today_date || new Date().toISOString().slice(0, 10);
         const todayFromRecent = Array.isArray(recentAtt)
           ? (recentAtt.find(r => r && String(r.work_date || '').slice(0, 10) === String(todayDateStr).slice(0, 10)) || null)
@@ -7718,7 +7888,7 @@
           ? Number(wfFallback.daily_working_hours)
           : 8.0;
 
-        const todayHoursNum = _computeAttendanceHours(todayInIso, todayOutIso, rawExplicitWorked, isActivelyWorking);
+        const todayHoursNum = _computeAttendanceHours(todayInIso, todayOutIso, rawExplicitWorked, isActivelyWorking, referenceNow);
         const todayInDisplay = _formatPresenceTime(todayInIso, empTz);
         const todayOutDisplay = _formatPresenceTime(todayOutIso, empTz);
 
@@ -7840,7 +8010,7 @@
           if (st === 'PRESENT' || st === 'REMOTE' || st === 'CHECKED_OUT') presentDays += 1;
           else if (st === 'ON_LEAVE') leaveDays += 1;
           else if (st === 'ABSENT') absentDays += 1;
-          const h = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, String(rec.work_date) === todayDateStr && !rec.check_out);
+          const h = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, String(rec.work_date) === todayDateStr && !rec.check_out, referenceNow);
           if (h !== null && Number.isFinite(h) && h > 0) {
             totalHrs += h;
             hrsCount += 1;
@@ -7881,7 +8051,7 @@
                 const rDate = _formatReadableDate(rec.work_date, false);
                 const rIn = _formatPresenceTime(rec.check_in, empTz);
                 const rOut = _formatPresenceTime(rec.check_out, empTz);
-                const rHrs = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, String(rec.work_date) === todayDateStr && !rec.check_out);
+                const rHrs = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, String(rec.work_date) === todayDateStr && !rec.check_out, referenceNow);
                 const rRange = rIn ? `${rIn} → ${rOut || 'Active'}` : 'No punch';
                 const rHrsLabel = (rHrs !== null && Number.isFinite(rHrs)) ? ` · ${rHrs.toFixed(1)}h` : '';
                 const tip = `${rDate} · ${_presenceBadgeMeta(derivedSt, { compact: true }).label} · ${rRange}${rHrsLabel}`;
@@ -7905,7 +8075,7 @@
             : rawSt;
           const recIn = _formatPresenceTime(rec.check_in, empTz);
           const recOut = _formatPresenceTime(rec.check_out, empTz);
-          const recHrs = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, isTodayRow && !rec.check_out);
+          const recHrs = _computeAttendanceHours(rec.check_in, rec.check_out, rec.worked_hours, isTodayRow && !rec.check_out, referenceNow);
           const hasHrs = recHrs !== null && Number.isFinite(recHrs) && recHrs > 0;
           const barPct = hasHrs ? Math.max(8, Math.min(100, Math.round((recHrs / dailyTargetHours) * 100))) : 0;
           const barColor = derivedSt === 'REMOTE'
@@ -8042,13 +8212,15 @@
           ? envelope.recent_attendance
           : (Array.isArray(data.recent_attendance) ? data.recent_attendance : []);
         const wfFallback = currentWorkforceAttendanceList.find(w => String(w.employee_id) === String(emp.id)) || null;
+        const referenceNow = envelope?.as_of || envelope?.window?.start || document.getElementById('asOfInput')?.value?.trim() || Date.now();
         const attendanceSectionHtml = _buildEmployee360AttendanceSectionHtml({
           emp,
           avail,
           todayAtt,
           recentAtt,
           wfFallback,
-          empTz
+          empTz,
+          referenceNow
         });
 
         document.getElementById('drawerAvatar').innerText = (emp.full_name || 'EM').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
@@ -8214,9 +8386,9 @@
                             <label class="text-[10px] font-semibold text-ink-secondary uppercase tracking-wider block">Task Status</label>
                             <select id="drawerProgStatus_${idx}" onchange="syncDrawerProgressInputs(${idx}, 'status')"
                               class="ui-field w-full rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer">
-                              <option value="in_progress" ${normStatus === 'in_progress' ? 'selected' : ''}>in_progress</option>
-                              <option value="in_review" ${normStatus === 'in_review' ? 'selected' : ''}>in_review</option>
-                              <option value="done" ${normStatus === 'done' ? 'selected' : ''}>done</option>
+                              <option value="in_progress" ${normStatus === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                              <option value="in_review" ${normStatus === 'in_review' ? 'selected' : ''}>In Review</option>
+                              <option value="done" ${normStatus === 'done' ? 'selected' : ''}>Done</option>
                             </select>
                           </div>
                         </div>
@@ -9051,7 +9223,11 @@
         }
 
         const modal = document.getElementById('editTableRowModal');
-        if (modal) modal.classList.remove('hidden');
+        if (modal) {
+          modal.classList.remove('hidden');
+          openModalStack = openModalStack.filter(m => m !== 'editTableRowModal');
+          openModalStack.push('editTableRowModal');
+        }
       }
 
       async function saveTableRowEdits() {
@@ -9190,7 +9366,11 @@
         }
 
         const modal = document.getElementById('addTableRowModal');
-        if (modal) modal.classList.remove('hidden');
+        if (modal) {
+          modal.classList.remove('hidden');
+          openModalStack = openModalStack.filter(m => m !== 'addTableRowModal');
+          openModalStack.push('addTableRowModal');
+        }
       }
 
       async function submitAddTableRow() {
@@ -9256,6 +9436,14 @@
       }
 
       function insertDiscoveredSqlTemplate(kind) {
+        if (kind === 'active_tasks') {
+          const tbl = discoveredTasksTable || 'tasks';
+          const sql = tbl === 'tasks'
+            ? "SELECT * FROM tasks WHERE status = 'IN_PROGRESS' LIMIT 20;"
+            : `SELECT * FROM ${tbl} ORDER BY id DESC LIMIT 20;`;
+          insertSqlTemplate(sql);
+          return;
+        }
         if (kind === 'tasks') {
           const tbl = discoveredTasksTable || 'tasks';
           insertSqlTemplate(`SELECT * FROM ${tbl} LIMIT 20;`);
@@ -9438,7 +9626,9 @@
             if (dRecords) dRecords.innerText = `${info.stats?.employees_count ?? 0} Staff (${info.stats?.tables_count ?? 0} Tables)`;
             if (dLatency) dLatency.innerText = `Ping: ${info.latency_ms ?? '--'}ms`;
             if (dMasked) dMasked.innerText = info.masked_url || '';
-            if (inputUrl && !inputUrl.value) inputUrl.value = info.masked_url || '';
+            if (inputUrl && String(inputUrl.value || '').includes('***')) {
+              inputUrl.value = '';
+            }
 
             const dAdapterBadge = document.getElementById('activeDbAdapterBadge');
             const dChips = document.getElementById('activeDbConceptChips');
@@ -9455,7 +9645,11 @@
           }
         } catch (e) { }
 
-        if (modal) modal.classList.remove('hidden');
+        if (modal) {
+          modal.classList.remove('hidden');
+          openModalStack = openModalStack.filter(m => m !== 'databaseConnectionModal');
+          openModalStack.push('databaseConnectionModal');
+        }
       }
 
       function switchDbInputMode(mode) {
@@ -9486,33 +9680,43 @@
         const user = document.getElementById('inputDbUser');
         const pwd = document.getElementById('inputDbPassword');
 
-        if (preset === 'local_55432') {
-          if (inputUrl) inputUrl.value = 'postgresql+psycopg://sprintmatch:sprintmatch_dev_pw@localhost:55432/sprintmatch';
-          if (host) host.value = 'localhost';
-          if (port) port.value = '55432';
-          if (db) db.value = 'sprintmatch';
-          if (user) user.value = 'sprintmatch';
-          if (pwd) pwd.value = 'sprintmatch_dev_pw';
-          showToast('Loaded Local PostgreSQL (55432) Preset', 'info');
-        } else if (preset === 'standard_5432') {
-          if (inputUrl) inputUrl.value = 'postgresql+psycopg://postgres:postgres@localhost:5432/sprintmatch';
+        if (preset === 'standard_5432') {
+          switchDbInputMode('form');
+          if (inputUrl) inputUrl.value = '';
           if (host) host.value = 'localhost';
           if (port) port.value = '5432';
-          if (db) db.value = 'sprintmatch';
+          if (db) db.value = '';
           if (user) user.value = 'postgres';
-          if (pwd) pwd.value = 'postgres';
-          showToast('Loaded Standard PostgreSQL (5432) Preset', 'info');
-        } else if (preset === 'custom_cloud') {
-          if (inputUrl) inputUrl.value = 'postgresql+psycopg://postgres.projectref:password@aws-0-region.pooler.supabase.com:6543/postgres';
-          if (host) host.value = 'aws-0-region.pooler.supabase.com';
-          if (port) port.value = '6543';
-          if (db) db.value = 'postgres';
-          if (user) user.value = 'postgres.projectref';
           if (pwd) pwd.value = '';
-          showToast('Loaded Cloud DB Preset template', 'info');
+          showToast('Loaded Standard PostgreSQL (Port 5432) template', 'info');
+        } else if (preset === 'docker_pg') {
+          switchDbInputMode('form');
+          if (inputUrl) inputUrl.value = '';
+          if (host) host.value = 'localhost';
+          if (port) port.value = '5432';
+          if (db) db.value = '';
+          if (user) user.value = '';
+          if (pwd) pwd.value = '';
+          showToast('Enter container host, port, and credentials', 'info');
+        } else if (preset === 'custom_cloud') {
+          switchDbInputMode('uri');
+          if (inputUrl) {
+            inputUrl.value = '';
+            inputUrl.placeholder = 'postgresql://user:password@ep-host.region.aws.neon.tech/neondb?sslmode=require';
+            inputUrl.focus();
+          }
+          if (host) host.value = '';
+          if (port) port.value = '5432';
+          if (db) db.value = 'postgres';
+          if (user) user.value = '';
+          if (pwd) pwd.value = '';
+          showToast('Paste your Cloud PostgreSQL URI (Neon, Supabase, RDS)', 'info');
         } else if (preset === 'sqlite_local') {
           switchDbInputMode('uri');
-          if (inputUrl) inputUrl.value = 'sqlite:///./company_workforce.db';
+          if (inputUrl) {
+            inputUrl.value = 'sqlite:///./company_workforce.db';
+            inputUrl.focus();
+          }
           showToast('Loaded SQLite File DB template', 'info');
         }
       }
@@ -10048,6 +10252,7 @@
         renderGitActivityFeed();
         renderGitDeveloperMatrix();
         renderGitConnectionsAndMapper();
+        renderGitActiveScopePills();
         updateGitFilterSummaryBar(visibleItems.length, allItems.length);
 
         const trackerCnt = document.getElementById('gitSubTabTrackerCount');
@@ -10179,13 +10384,13 @@
           if (el) el.innerText = txt;
         };
         setTxt('gitKpiMergedVal', `${merged}`);
-        setTxt('gitKpiMergedSub', total > 0 ? `${rate}% of sprint deliverables shipped` : 'Merged & shipped to branch');
+        setTxt('gitKpiMergedSub', total > 0 ? `${rate}% shipped` : 'Shipped to branch');
         setTxt('gitKpiSubmittedVal', `${submittedOpenTotal}`);
-        setTxt('gitKpiSubmittedSub', changesReq > 0 ? `${submitted} awaiting review · ${changesReq} changes req` : 'Submitted for code review');
+        setTxt('gitKpiSubmittedSub', changesReq > 0 ? `${submitted} review · ${changesReq} changes` : 'In code review');
         setTxt('gitKpiProgressVal', `${inProgress}`);
-        setTxt('gitKpiProgressSub', 'Active branch commits, no PR/MR yet');
+        setTxt('gitKpiProgressSub', 'Active branches');
         setTxt('gitKpiNotSubmittedVal', `${unsubmittedTotal}`);
-        setTxt('gitKpiNotSubmittedSub', overdue > 0 ? `${notSubmitted} pending · ${overdue} past deadline` : 'Assigned without PR/MR submission');
+        setTxt('gitKpiNotSubmittedSub', overdue > 0 ? `${notSubmitted} pending · ${overdue} overdue` : 'No PR/MR yet');
         setTxt('gitKpiCommentsVal', `${Number(kpis.total_comments || 0)}`);
         setTxt('gitKpiCommitsVal', `${Number(kpis.total_commits || 0)}`);
 
@@ -10648,51 +10853,51 @@
           const revAndComments = Number(dev.reviews_count || 0) + Number(dev.comments_count || 0);
 
           const unsubmittedCell = unsubmitted === 0
-            ? `<span class="px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-mono text-[11px] font-semibold">0 · Clear</span>`
+            ? `<span class="px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-mono text-[10.5px] font-semibold whitespace-nowrap">0 · Clear</span>`
             : `
-              <div class="inline-flex items-center gap-1.5 flex-wrap justify-center">
-                <span class="px-2 py-0.5 rounded-md ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-xs font-bold">${unsubmitted}</span>
-                ${overdue > 0 ? `<span class="px-1.5 py-0.5 rounded bg-danger text-white font-mono text-[10px] font-bold">${overdue} overdue</span>` : ''}
+              <div class="inline-flex items-center gap-1 flex-nowrap justify-center whitespace-nowrap">
+                <span class="px-1.5 py-0.5 rounded-md ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-xs font-bold">${unsubmitted}</span>
+                ${overdue > 0 ? `<span class="px-1.5 py-0.5 rounded bg-danger text-white font-mono text-[10px] font-bold whitespace-nowrap">${overdue} overdue</span>` : ''}
               </div>
             `;
 
           return `
             <tr class="hover:bg-subtle/50 transition-colors">
-              <td class="px-4 py-3">
-                <div class="flex items-center gap-2.5">
-                  <div class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink border border-accent-border font-mono font-bold text-xs flex items-center justify-center shrink-0">
+              <td class="px-3 py-2.5">
+                <div class="flex items-center gap-2 min-w-0">
+                  <div class="w-7 h-7 rounded-lg bg-accent-soft text-accent-ink border border-accent-border font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
                     ${escapeHtml(initials)}
                   </div>
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <button type="button" onclick="openEmployee360Modal('${escapeHtml(String(dev.employee_id))}')"
-                        class="font-bold text-xs text-ink hover:text-accent transition-colors cursor-pointer text-left">
+                        class="font-bold text-xs text-ink hover:text-accent transition-colors cursor-pointer text-left truncate max-w-[140px]">
                         ${escapeHtml(dev.employee_name || 'Developer')}
                       </button>
                       <button type="button" onclick="filterGitTrackerByDeveloper('${escapeHtml(String(dev.employee_id))}')"
-                        class="font-mono text-[10.5px] text-accent-ink hover:underline cursor-pointer" title="Filter Delivery Tracker by this developer">
+                        class="font-mono text-[10px] text-accent-ink hover:underline cursor-pointer whitespace-nowrap" title="Filter Delivery Tracker by this developer">
                         ${escapeHtml(handle)}
                       </button>
                     </div>
-                    <div class="text-[11px] text-ink-secondary truncate">${escapeHtml(dev.job_title || 'Engineer')}${dev.department_name ? ` · ${escapeHtml(dev.department_name)}` : ''}</div>
+                    <div class="text-[10.5px] text-ink-secondary truncate max-w-[190px]">${escapeHtml(dev.job_title || 'Engineer')}${dev.department_name ? ` · ${escapeHtml(dev.department_name)}` : ''}</div>
                   </div>
                 </div>
               </td>
-              <td class="px-3 py-3 text-center font-mono font-semibold text-ink">${Number(dev.assigned_count || 0)}</td>
-              <td class="px-3 py-3 text-center font-mono">
+              <td class="px-2 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.assigned_count || 0)}</td>
+              <td class="px-2 py-2.5 text-center font-mono whitespace-nowrap">
                 <span class="px-2 py-0.5 rounded-md git-state-submitted font-bold text-xs">${Number(dev.submitted_count || 0)}</span>
               </td>
-              <td class="px-3 py-3 text-center font-mono">
+              <td class="px-2 py-2.5 text-center font-mono whitespace-nowrap">
                 <span class="px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-bold text-xs">${Number(dev.merged_count || 0)}</span>
               </td>
-              <td class="px-3 py-3 text-center">${unsubmittedCell}</td>
-              <td class="px-3 py-3 text-center font-mono text-ink-secondary">
+              <td class="px-2 py-2.5 text-center whitespace-nowrap">${unsubmittedCell}</td>
+              <td class="px-2 py-2.5 text-center font-mono text-ink-secondary whitespace-nowrap">
                 <strong class="text-ink">${revAndComments}</strong>
-                <span class="text-[10px] text-ink-muted block">${Number(dev.reviews_count || 0)} rev · ${Number(dev.comments_count || 0)} cmt</span>
+                <span class="text-[10px] text-ink-muted block whitespace-nowrap">${Number(dev.reviews_count || 0)} rev · ${Number(dev.comments_count || 0)} cmt</span>
               </td>
-              <td class="px-3 py-3 text-center font-mono font-semibold text-ink">${Number(dev.commits_count || 0)}</td>
-              <td class="px-4 py-3 min-w-[135px]">
-                <div class="flex items-center justify-between text-[11px] font-mono mb-1">
+              <td class="px-2 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.commits_count || 0)}</td>
+              <td class="px-2.5 py-2.5 min-w-[96px]">
+                <div class="flex items-center justify-between gap-1 text-[11px] font-mono mb-1 whitespace-nowrap">
                   <span class="font-bold text-ink">${score}%</span>
                   ${Number(dev.in_progress_count || 0) > 0 ? `<span class="text-[10px] text-ink-muted">${Number(dev.in_progress_count)} active</span>` : ''}
                 </div>
@@ -10700,11 +10905,11 @@
                   <div class="${scoreColor} h-full rounded-full transition-all duration-300" style="width: ${score}%;"></div>
                 </div>
               </td>
-              <td class="px-4 py-3 max-w-[230px]">
+              <td class="px-3 py-2.5 max-w-[165px]">
                 <div class="text-[11px] text-ink-secondary truncate" title="${escapeHtml(dev.latest_action_summary || '')}">
-                  ${escapeHtml(dev.latest_action_summary || 'No recent repository activity')}
+                  ${escapeHtml(dev.latest_action_summary || 'No recent activity')}
                 </div>
-                ${dev.last_active_at ? `<span class="text-[10px] font-mono text-ink-muted">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
+                ${dev.last_active_at ? `<span class="text-[10px] font-mono text-ink-muted whitespace-nowrap">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
               </td>
             </tr>
           `;
@@ -10721,9 +10926,9 @@
             gridEl.innerHTML = `
               <div class="col-span-full rounded-xl border border-dashed border-line p-8 text-center space-y-3">
                 <p class="text-xs font-semibold text-ink">No GitHub or GitLab repositories connected</p>
-                <p class="text-[11px] text-ink-muted">Connect a live repository with a Personal Access Token or restore the DB-synced workspace demo.</p>
+                <p class="text-[11px] text-ink-muted">Connect a live repository with a Personal Access Token or load the sample workspace repositories.</p>
                 <div class="flex items-center justify-center gap-2">
-                  <button type="button" onclick="resetGitDemoWorkspace()" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Restore Workspace Demo</button>
+                  <button type="button" onclick="resetGitDemoWorkspace()" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Load Sample Workspace</button>
                   <button type="button" onclick="openGitConnectModal()" class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Connect Repository</button>
                 </div>
               </div>
@@ -11022,8 +11227,8 @@
           if (!meta.btn) return;
           const active = k === tab;
           meta.btn.className = active
-            ? 'px-3.5 py-2 rounded-lg bg-cta text-cta-ink text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer shrink-0'
-            : 'px-3.5 py-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer shrink-0';
+            ? 'px-3 py-1.5 rounded-lg bg-cta text-cta-ink text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0'
+            : 'px-3 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0';
           if (meta.cnt) {
             meta.cnt.className = active
               ? 'px-1.5 py-0.5 rounded bg-white/15 dark:bg-black/15 text-[10px] font-mono tabular-nums'
@@ -11122,6 +11327,64 @@
           if (omniClear) omniClear.classList.add('hidden');
         }
         renderGitDashboardView();
+      }
+
+      function clearGitEmployeeFilter() {
+        gitFilterState.employeeId = '';
+        const empSel = document.getElementById('gitEmployeeFilter');
+        if (empSel) empSel.value = '';
+        renderGitDashboardView();
+      }
+
+      function renderGitActiveScopePills() {
+        const wrap = document.getElementById('gitActiveScopePills');
+        if (!wrap) return;
+        const pills = [];
+
+        if (gitFilterState.employeeId) {
+          const empId = String(gitFilterState.employeeId);
+          const devRow = (gitDashboardData?.developer_matrix || []).find(d => String(d.employee_id) === empId);
+          const empRow = (gitDashboardData?.employees || []).find(e => String(e.employee_id) === empId)
+            || currentEmployees.find(e => String(e.id) === empId);
+          const devName = devRow?.employee_name || empRow?.full_name || `Developer #${empId}`;
+          const devHandle = devRow?.git_handle ? ` (@${String(devRow.git_handle).replace(/^@/, '')})` : '';
+          pills.push(`
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-soft text-accent-ink border border-accent-border text-[11px] font-semibold">
+              <i class="fa-solid fa-user text-[10px]"></i>
+              <span>Developer: ${escapeHtml(devName)}${escapeHtml(devHandle)}</span>
+              <button type="button" onclick="clearGitEmployeeFilter()"
+                class="ml-0.5 w-4 h-4 rounded-full hover:bg-accent/20 inline-flex items-center justify-center cursor-pointer"
+                title="Remove developer filter" aria-label="Remove developer filter">
+                <i class="fa-solid fa-xmark text-[9px]"></i>
+              </button>
+            </span>
+          `);
+        }
+
+        if (gitFilterState.repoId) {
+          const conn = (gitDashboardData?.connections || []).find(c => String(c.id) === String(gitFilterState.repoId));
+          if (conn) {
+            pills.push(`
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-subtle text-ink border border-line text-[11px] font-mono font-medium">
+                <i class="fa-solid fa-code-branch text-[10px] text-accent"></i>
+                <span>${escapeHtml(conn.repo)}</span>
+                <button type="button" onclick="toggleGitRepoFilter('${escapeHtml(String(conn.id))}')"
+                  class="ml-0.5 w-4 h-4 rounded-full hover:bg-hover inline-flex items-center justify-center cursor-pointer"
+                  title="Remove repository filter" aria-label="Remove repository filter">
+                  <i class="fa-solid fa-xmark text-[9px]"></i>
+                </button>
+              </span>
+            `);
+          }
+        }
+
+        if (pills.length === 0) {
+          wrap.innerHTML = '';
+          wrap.classList.add('hidden');
+        } else {
+          wrap.innerHTML = pills.join('');
+          wrap.classList.remove('hidden');
+        }
       }
 
       function updateGitFilterSummaryBar(visibleCount, totalCount) {
@@ -11248,7 +11511,7 @@
                 <div class="flex items-center justify-between gap-2 flex-wrap font-bold">
                   <span class="flex items-center gap-1.5">
                     <i class="fa-solid fa-circle-check"></i>
-                    <span>${escapeHtml((data.provider || '').toUpperCase())} Verified · ${escapeHtml(data.repo || payload.repo)}</span>
+                    <span>${escapeHtml(String(data.provider || '').toLowerCase() === 'gitlab' ? 'GitLab' : 'GitHub')} Verified · ${escapeHtml(data.repo || payload.repo)}</span>
                   </span>
                   <span class="px-2 py-0.5 rounded bg-surface border border-line font-mono text-[10px] font-semibold">${data.latency_ms ?? '--'}ms</span>
                 </div>
@@ -11454,14 +11717,24 @@
         const backdrop = document.getElementById('gitInspectorBackdrop');
         const drawer = document.getElementById('gitItemInspectorDrawer');
         if (backdrop) backdrop.classList.remove('hidden');
-        if (drawer) drawer.classList.remove('translate-x-full');
+        if (drawer) {
+          drawer.classList.remove('translate-x-full');
+          drawer.inert = false;
+          drawer.removeAttribute('inert');
+          drawer.setAttribute('aria-hidden', 'false');
+        }
       }
 
       function closeGitItemInspector() {
         currentGitInspectedItemId = null;
         const backdrop = document.getElementById('gitInspectorBackdrop');
         const drawer = document.getElementById('gitItemInspectorDrawer');
-        if (drawer) drawer.classList.add('translate-x-full');
+        if (drawer) {
+          drawer.classList.add('translate-x-full');
+          drawer.inert = true;
+          drawer.setAttribute('inert', '');
+          drawer.setAttribute('aria-hidden', 'true');
+        }
         if (backdrop) backdrop.classList.add('hidden');
       }
 
@@ -11553,7 +11826,7 @@
               <div class="p-2.5 rounded-lg bg-subtle/50 border border-line">
                 <span class="text-[10px] text-ink-muted uppercase font-semibold block">${item.merged_by_name ? 'Merged By' : 'Reviewers'}</span>
                 <strong class="text-ink truncate block">${escapeHtml(item.merged_by_name || reviewers)}</strong>
-                <span class="font-mono text-[10.5px] text-ink-muted">${item.merged_at ? escapeHtml(_gitRelativeTime(item.merged_at)) : escapeHtml(item.review_state || 'Tracking')}</span>
+                <span class="font-mono text-[10.5px] text-ink-muted">${item.merged_at ? escapeHtml(_gitRelativeTime(item.merged_at)) : escapeHtml(_humanizeEnumToken(item.review_state || 'Tracking'))}</span>
               </div>
 
               <div class="p-2.5 rounded-lg bg-subtle/50 border border-line">
@@ -11770,6 +12043,11 @@
         currentGitSubTab = 'tracker';
         switchMainView('git');
         switchGitSubTab('tracker');
+        if (gitDashboardData) {
+          renderGitDashboardView();
+        } else {
+          loadGitDashboard(true);
+        }
       }
 
       function _buildEmployee360GitDeliveryStripHtml(emp) {
@@ -11778,11 +12056,46 @@
         if (!stats) return '';
 
         const merged = Number(stats.merged_count || 0);
-        const openPrs = Number(stats.submitted_count || 0);
+        const openActive = Number(stats.submitted_count || 0) + Number(stats.in_progress_count || 0);
         const notSubmitted = Number(stats.not_submitted_count || 0) + Number(stats.overdue_count || 0);
         const overdue = Number(stats.overdue_count || 0);
         const reviewsAndComments = Number(stats.reviews_count || 0) + Number(stats.comments_count || 0);
+        const commitsCount = Number(stats.commits_count || 0);
         const handle = stats.git_handle ? `@${String(stats.git_handle).replace(/^@/, '')}` : '';
+        const totalActivity = merged + openActive + notSubmitted + reviewsAndComments + commitsCount;
+
+        const metricsBodyHtml = totalActivity === 0
+          ? `
+            <div class="rounded-lg border border-dashed border-line bg-subtle/40 px-4 py-3 flex items-center justify-between gap-2 text-xs text-ink-secondary">
+              <span class="flex items-center gap-2 min-w-0">
+                <i class="fa-solid fa-code-pull-request text-ink-muted text-[11px] shrink-0"></i>
+                <span>No tracked PR/MRs or commits in connected repositories yet.</span>
+              </span>
+            </div>
+          `
+          : `
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+              <div class="bg-success-soft p-2.5 rounded-lg border border-success/25">
+                <span class="text-[10px] text-success-ink uppercase font-semibold block">Merged</span>
+                <strong class="font-mono text-sm text-success-ink">${merged}</strong>
+              </div>
+
+              <div class="bg-subtle p-2.5 rounded-lg border border-line">
+                <span class="text-[10px] text-ink-muted uppercase font-semibold block">Open / Active</span>
+                <strong class="font-mono text-sm text-ink">${openActive}</strong>
+              </div>
+
+              <div class="${notSubmitted > 0 ? (overdue > 0 ? 'bg-danger-soft border-danger/30' : 'bg-warning-soft border-warning/30') : 'bg-subtle border-line'} p-2.5 rounded-lg border">
+                <span class="text-[10px] ${notSubmitted > 0 ? (overdue > 0 ? 'text-danger-ink font-bold' : 'text-warning-ink font-bold') : 'text-ink-muted font-semibold'} uppercase block">Not Submitted</span>
+                <strong class="font-mono text-sm ${notSubmitted > 0 ? (overdue > 0 ? 'text-danger-ink' : 'text-warning-ink') : 'text-ink'}">${notSubmitted}</strong>
+              </div>
+
+              <div class="bg-subtle p-2.5 rounded-lg border border-line">
+                <span class="text-[10px] text-ink-muted uppercase font-semibold block">Comments / Rev</span>
+                <strong class="font-mono text-sm text-ink">${reviewsAndComments}</strong>
+              </div>
+            </div>
+          `;
 
         return `
           <div id="drawerGitDeliverySection" class="panel rounded-xl p-5 space-y-3">
@@ -11798,32 +12111,12 @@
 
               <button type="button" onclick="jumpFrom360ToGitDelivery('${escapeHtml(String(emp.id))}')"
                 class="px-2.5 py-1 rounded-md bg-accent-soft hover:bg-accent/15 text-accent-ink border border-accent-border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer">
-                <span>View in Git Hub</span>
+                <span>View in GitHub</span>
                 <i class="fa-solid fa-arrow-right text-[10px]"></i>
               </button>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
-              <div class="bg-success-soft p-2.5 rounded-lg border border-success/25">
-                <span class="text-[10px] text-success-ink uppercase font-semibold block">Merged</span>
-                <strong class="font-mono text-sm text-success-ink">${merged}</strong>
-              </div>
-
-              <div class="bg-subtle p-2.5 rounded-lg border border-line">
-                <span class="text-[10px] text-ink-muted uppercase font-semibold block">Open PR/MRs</span>
-                <strong class="font-mono text-sm text-ink">${openPrs}</strong>
-              </div>
-
-              <div class="${notSubmitted > 0 ? (overdue > 0 ? 'bg-danger-soft border-danger/30' : 'bg-warning-soft border-warning/30') : 'bg-subtle border-line'} p-2.5 rounded-lg border">
-                <span class="text-[10px] ${notSubmitted > 0 ? (overdue > 0 ? 'text-danger-ink font-bold' : 'text-warning-ink font-bold') : 'text-ink-muted font-semibold'} uppercase block">Not Submitted</span>
-                <strong class="font-mono text-sm ${notSubmitted > 0 ? (overdue > 0 ? 'text-danger-ink' : 'text-warning-ink') : 'text-ink'}">${notSubmitted}</strong>
-              </div>
-
-              <div class="bg-subtle p-2.5 rounded-lg border border-line">
-                <span class="text-[10px] text-ink-muted uppercase font-semibold block">Comments / Rev</span>
-                <strong class="font-mono text-sm text-ink">${reviewsAndComments}</strong>
-              </div>
-            </div>
+            ${metricsBodyHtml}
           </div>
         `;
       }
@@ -11836,6 +12129,12 @@
           if (icon) icon.className = 'fa-solid fa-sun text-warning text-xs';
         }
 
+        const keyInput = document.getElementById('configApiKey');
+        if (keyInput) keyInput.value = API_KEY || '';
+        const savedAsOf = localStorage.getItem('sprintmatch_as_of') || '';
+        const asOfEl = document.getElementById('asOfInput');
+        if (asOfEl && savedAsOf) asOfEl.value = savedAsOf;
+
         updateTaskDescCounter();
 
         const modalIds = ['editEmployeeModal', 'addEmployeeModal', 'editTableRowModal', 'addTableRowModal', 'manualAssignModal', 'databaseConnectionModal', 'gitConnectModal', 'settingsModal'];
@@ -11843,7 +12142,10 @@
           const mEl = document.getElementById(mId);
           if (mEl) {
             mEl.addEventListener('click', (e) => {
-              if (e.target === mEl) mEl.classList.add('hidden');
+              if (e.target === mEl) {
+                mEl.classList.add('hidden');
+                openModalStack = openModalStack.filter(x => x !== mId);
+              }
             });
           }
         });
@@ -11860,24 +12162,66 @@
           }
         });
 
+        const omniSearchEl = document.getElementById('odooOmniSearch');
+        if (omniSearchEl) {
+          omniSearchEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && currentMainView === 'form') {
+              const query = (omniSearchEl.value || '').trim();
+              const resultsEl = document.getElementById('recommendationResultsSection');
+              const hasActiveRec = Boolean(resultsEl && !resultsEl.classList.contains('hidden'));
+              if (query && !hasActiveRec) {
+                e.preventDefault();
+                switchMainView('workforce');
+                omniSearchEl.value = query;
+                const wfInput = document.getElementById('wfSearchInput');
+                if (wfInput) wfInput.value = query;
+                filterWorkforceAttendance();
+              }
+            }
+          });
+        }
+
         window.addEventListener('keydown', (e) => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
             const searchEl = document.getElementById('odooOmniSearch');
-            if (searchEl) searchEl.focus();
+            if (searchEl) {
+              searchEl.focus();
+              searchEl.select();
+            }
           } else if (e.key === 'Escape') {
-            modalIds.forEach(mId => {
+            // 1. Close ONLY the topmost open modal and return immediately (never close a drawer behind it)
+            const openVisibleIds = modalIds.filter(mId => {
               const mEl = document.getElementById(mId);
-              if (mEl && !mEl.classList.contains('hidden')) mEl.classList.add('hidden');
+              return mEl && !mEl.classList.contains('hidden');
             });
+            if (openVisibleIds.length > 0) {
+              let topModalId = null;
+              for (let i = openModalStack.length - 1; i >= 0; i--) {
+                if (openVisibleIds.includes(openModalStack[i])) {
+                  topModalId = openModalStack[i];
+                  break;
+                }
+              }
+              if (!topModalId) topModalId = openVisibleIds[openVisibleIds.length - 1];
+              const topEl = document.getElementById(topModalId);
+              if (topEl) topEl.classList.add('hidden');
+              openModalStack = openModalStack.filter(x => x !== topModalId);
+              return;
+            }
+
+            // 2. If no modal is open, close whichever slide-over drawer is open
             const gitDrawer = document.getElementById('gitItemInspectorDrawer');
             if (gitDrawer && !gitDrawer.classList.contains('translate-x-full')) {
               closeGitItemInspector();
+              return;
             }
             const drawer = document.getElementById('employee360Drawer');
             if (drawer && !drawer.classList.contains('translate-x-full')) {
               closeEmployee360Modal();
+              return;
             }
+
             toggleMobileSidebar(false);
           }
         });

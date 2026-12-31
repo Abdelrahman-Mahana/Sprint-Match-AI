@@ -2104,12 +2104,30 @@ class SchemaDiscovery:
                                 continue
                             if _EMAIL_RE.match(s):
                                 tags.add("email")
-                            if (
-                                (s.startswith("[") and s.endswith("]"))
-                                or (s.startswith("{") and s.endswith("}"))
-                                or (("," in s or ";" in s or "|" in s) and (_TECH_SAMPLE_RE.search(s) or s.count(",") >= 1))
-                            ):
+                            is_bracketed_list = (s.startswith("[") and s.endswith("]")) or (
+                                s.startswith("{") and s.endswith("}")
+                            )
+                            if is_bracketed_list:
                                 tags.add("list_text")
+                            elif ("," in s or ";" in s or "|" in s) and (
+                                _TECH_SAMPLE_RE.search(s) or s.count(",") >= 1
+                            ):
+                                # Do not tag prose sentences (periods or long/multi-word comma clauses) as list_text.
+                                segs = [p.strip() for p in re.split(r"[,;|]+", s) if p.strip()]
+                                avg_chars = (
+                                    sum(len(p) for p in segs) / len(segs) if segs else 0.0
+                                )
+                                avg_words = (
+                                    sum(len(p.split()) for p in segs) / len(segs) if segs else 0.0
+                                )
+                                is_prose = (
+                                    ". " in s
+                                    or s.endswith((".", "!", "?"))
+                                    or avg_chars > 35.0
+                                    or avg_words > 4.0
+                                )
+                                if not is_prose:
+                                    tags.add("list_text")
                             if _TECH_SAMPLE_RE.search(s):
                                 tags.add("tech_hits")
                             if _compiled(r"^\d{4}-\d{2}-\d{2}").match(s):
@@ -2537,11 +2555,22 @@ class SchemaDiscovery:
                         candidates.append((actual, 0.96 if low in matched_by_pattern else 0.85))
 
             if not candidates:
+                prose_mapped_cols = {
+                    cm.actual_column.lower()
+                    for field_name, cm in result.items()
+                    if field_name in {"description", "title", "bio", "notes"} and cm.actual_column
+                }
                 for low, actual in cols_lower.items():
                     tags = profiles.get(low, set())
                     if domain_field == "email" and "email" in tags:
                         candidates.append((actual, 0.78))
-                    elif domain_field == "skills_text" and "list_text" in tags and "tech_hits" in tags:
+                    elif (
+                        domain_field == "skills_text"
+                        and "list_text" in tags
+                        and "tech_hits" in tags
+                        and low not in prose_mapped_cols
+                        and not _compiled(r"(?:desc|body|summary|note|comment|detail)").search(low)
+                    ):
                         candidates.append((actual, 0.75))
 
             if candidates:
