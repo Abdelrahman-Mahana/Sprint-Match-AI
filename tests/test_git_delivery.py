@@ -1,11 +1,11 @@
 """Comprehensive tests for GitHub & GitLab Delivery Intelligence Backend (`app/routes_git.py`).
 
 Covers:
-1. Repository identifier parsing, token masking, and SSRF protection on `base_url`.
-2. GitHub REST v3 & GitLab REST v4 live client parsing, issue creation, and comment posting via `httpx.MockTransport`.
-3. DB-synced workspace baseline across all 6 delivery states, handle mappings, KPI calculations, and developer matrix.
+1. Repository identifier parsing, token masking, HTML/bot comment sanitization, and SSRF protection on `base_url`.
+2. GitHub REST v3 & GitLab REST v4 live client parsing (including merged PR detail fetch for `merged_by`, commits, issue creation, and comment posting) via `httpx.MockTransport`.
+3. 100% real-data default state (zero fake demo repos), `GIT_DEFAULT_REPOS` + `GITHUB_TOKEN`/`GITLAB_TOKEN` env fallback, unmapped contributors -> `handle_mappings` linking, and PostgreSQL state persistence + fallback.
 4. Full HTTP endpoint lifecycle (`/api/v1/git/*`): dashboard filters, test, connect, patch, sync, push-issue, comment, delete, demo/reset.
-5. Agent assignment -> reassignment -> unassignment hooks (workspace + live writable `auto_create_issue_on_assign`) and `get_git_intelligence_snapshot`.
+5. Agent assignment -> reassignment -> unassignment hooks (`synced_to_remote` True/False) and `get_git_intelligence_snapshot` + LangGraph ToolNode E2E.
 """
 
 from __future__ import annotations
@@ -186,6 +186,8 @@ def _build_test_app_and_container(engine: Any, url: str, tmp_path: Path) -> tupl
 def _isolated_git_state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     state_file = tmp_path / "isolated_git_hub_state.json"
     monkeypatch.setattr(routes_git, "_STATE_FILE", state_file)
+    for env_key in ("GIT_DEFAULT_REPOS", "GITHUB_TOKEN", "GITLAB_TOKEN"):
+        monkeypatch.delenv(env_key, raising=False)
     return state_file
 
 
@@ -623,11 +625,11 @@ def test_github_and_gitlab_live_connectors_with_mock_transport() -> None:
 
 
 # ===========================================================================
-# 3. DB-Synced Workspace Baseline, Endpoints,DB Switch & Role Auth
+# 3. 100% Real-Data Empty Default State, Dynamic DB Switch, Unmapped Contributors & Env Bootstrap
 # ===========================================================================
 
 
-def test_dashboard_workspace_baseline_and_dynamic_db_switch(tmp_path: Path) -> None:
+def test_dashboard_real_empty_default_and_dynamic_db_switch(tmp_path: Path) -> None:
     engine1, url1 = _create_sqlite_workforce_db(tmp_path, "db_alpha.db", emp_count=8)
     engine2, url2 = _create_sqlite_workforce_db(tmp_path, "db_beta.db", emp_count=5)
     try:
@@ -638,7 +640,7 @@ def test_dashboard_workspace_baseline_and_dynamic_db_switch(tmp_path: Path) -> N
         viewer_headers = {"X-API-Key": "viewer-secret"}
         mgr_headers = {"X-API-Key": "mgr-secret"}
 
-        # Viewer can GET /dashboard, cannot POST /sync
+        # Viewer can GET /dashboard, gets 100% empty real state (zero fake demo repos)
         res = client.get("/api/v1/git/dashboard", headers=viewer_headers)
         assert res.status_code == 200, res.text
         data = res.json()
@@ -654,63 +656,81 @@ def test_dashboard_workspace_baseline_and_dynamic_db_switch(tmp_path: Path) -> N
         ):
             assert required_key in data
 
-        assert len(data["connections"]) == 2
-        assert {c["provider"] for c in data["connections"]} == {"github", "gitlab"}
-        states_present = {it["delivery_state"] for it in data["items"]}
-        assert states_present == {
-            "MERGED",
-            "SUBMITTED",
-            "CHANGES_REQUESTED",
-            "IN_PROGRESS",
-            "NOT_SUBMITTED",
-            "OVERDUE",
-        }
+        assert data["connections"] == []
+        assert data["items"] == []
+        assert data["activity_feed"] == []
         assert len(data["employees"]) == 8
+        assert len(data["developer_matrix"]) == 8
+        assert all(d["assigned_count"] == 0 and d["commits_count"] == 0 for d in data["developer_matrix"])
         assert any(e["full_name"] == "Ahmed Hassan" for e in data["employees"])
-        assert data["kpis"]["total_tracked"] == len(data["items"])
-        assert data["kpis"]["merged_count"] >= 1
-        assert data["kpis"]["overdue_count"] >= 1
+        assert data["kpis"]["total_tracked"] == 0
+        assert "sprintmatch-org" not in json.dumps(data)
 
         # Viewer rejected on write endpoints (403)
         assert client.post("/api/v1/git/sync", headers=viewer_headers).status_code == 403
 
-        # Filter by provider & delivery_state
-        gh_only = client.get(
-            "/api/v1/git/dashboard",
-            params={"provider": "github", "delivery_state": "MERGED"},
-            headers=viewer_headers,
-        ).json()
-        assert all(it["provider"] == "github" and it["delivery_state"] == "MERGED" for it in gh_only["items"])
+        # POST /demo/reset returns clean 200 stating sample repos are disabled
+        reset_res = client.post("/api/v1/git/demo/reset", headers=mgr_headers)
+        assert reset_res.status_code == 200
+        reset_json = reset_res.json()
+        assert reset_json["reset"] is True
+        assert reset_json["connections"] == []
+        assert "disabled" in reset_json["message"].lower()
 
-        # Save handle mapping override
-        target_emp_id = data["employees"][0]["employee_id"]
-        map_res = client.put(
-            "/api/v1/git/mappings",
+        # Assign a task via Studio when NO repo is connected -> tracked locally with synced_to_remote=False
+        target_emp = data["employees"][0]
+        assign_local = client.post(
+            "/api/v1/tasks/assign",
             headers=mgr_headers,
-            json={"mappings": {"@Ahmed-GH-Pro": target_emp_id}},
+            json={
+                "employee_id": target_emp["employee_id"],
+                "task_code": "SM-501",
+                "title": "Design Telemetry Schema",
+                "estimated_hours": 6.0,
+                "priority": "HIGH",
+                "complexity": "MEDIUM",
+            },
         )
-        assert map_res.status_code == 200
-        assert map_res.json()["mappings"] == {"ahmed-gh-pro": target_emp_id}
+        assert assign_local.status_code == 200, assign_local.text
+        gt = assign_local.json()["git_tracking"]
+        assert gt["tracked"] is True
+        assert gt["synced_to_remote"] is False
+        assert gt["issue_number"] is None
+        assert gt["issue_url"] is None
+        assert gt["branch"].startswith("feat/sm-501-")
 
-        # Push issue on an item without an issue_number & post comment
-        unissued = next((it for it in data["items"] if not it["issue_number"]), data["items"][0])
-        push_res = client.post(f"/api/v1/git/items/{unissued['id']}/push-issue", headers=mgr_headers)
-        assert push_res.status_code == 200
-        assert push_res.json()["ok"] is True
-        assert push_res.json()["issue_number"] > 0
+        dash_with_task = client.get("/api/v1/git/dashboard", headers=viewer_headers).json()
+        assert dash_with_task["connections"] == []
+        assert len(dash_with_task["items"]) == 1
+        assert dash_with_task["items"][0]["task_code"] == "SM-501"
+        assert dash_with_task["items"][0]["is_demo"] is False
+        assert len(dash_with_task["activity_feed"]) == 1
 
+        # Push issue without a connected writable repo returns clean 400 (no fake issue URL)
+        push_err = client.post(f"/api/v1/git/items/{dash_with_task['items'][0]['id']}/push-issue", headers=mgr_headers)
+        assert push_err.status_code == 400
+
+        # Posting comment on studio-tracked item records clean local note
         cm_res = client.post(
-            f"/api/v1/git/items/{unissued['id']}/comment",
+            f"/api/v1/git/items/{dash_with_task['items'][0]['id']}/comment",
             headers=mgr_headers,
             json={"body": "Please ensure integration tests cover timeout retries."},
         )
         assert cm_res.status_code == 200
         assert cm_res.json()["ok"] is True
-        assert any(
-            "timeout retries" in c["body"] for c in cm_res.json()["item"]["comments"]
-        )
+        assert cm_res.json()["mode"] == "local"
+        assert any("timeout retries" in c["body"] for c in cm_res.json()["item"]["comments"])
 
-        # Simulate switching connected database on container -> demo baseline dynamically reflects new DB workforce
+        # Save handle mapping override
+        map_res = client.put(
+            "/api/v1/git/mappings",
+            headers=mgr_headers,
+            json={"mappings": {"@Ahmed-GH-Pro": target_emp["employee_id"]}},
+        )
+        assert map_res.status_code == 200
+        assert map_res.json()["mappings"] == {"ahmed-gh-pro": target_emp["employee_id"]}
+
+        # Simulate switching connected database on container -> workforce reflects new DB
         resolved2 = resolve(engine2, container.settings, db_url_masked=url2)
         container.uow_factory = resolved2.factory
         container.adapter_kind = resolved2.kind
@@ -719,10 +739,248 @@ def test_dashboard_workspace_baseline_and_dynamic_db_switch(tmp_path: Path) -> N
         switched = client.get("/api/v1/git/dashboard", headers=viewer_headers).json()
         assert len(switched["employees"]) == 5
         assert any(e["full_name"] == "Ziad El-Masry" for e in switched["employees"])
-        assert any(it["assignee_name"] == "Ziad El-Masry" for it in switched["items"])
     finally:
         engine1.dispose()
         engine2.dispose()
+
+
+def test_merged_pr_detail_fetch_unmapped_contributors_and_default_repos_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, url = _create_sqlite_workforce_db(tmp_path, "real_enrich.db", emp_count=4)
+    detail_hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path == "/repos/org/live-repo":
+            return httpx.Response(
+                200,
+                json={
+                    "full_name": "org/live-repo",
+                    "html_url": "https://github.com/org/live-repo",
+                    "default_branch": "main",
+                    "visibility": "public",
+                },
+            )
+        if request.method == "GET" and path == "/repos/org/live-repo/pulls":
+            # List payload intentionally omits `merged_by` like real GitHub REST API!
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "number": 1,
+                        "title": "Add realtime worker metrics",
+                        "body": "Initial PR",
+                        "state": "closed",
+                        "merged_at": "2026-12-30T10:00:00Z",
+                        "draft": False,
+                        "html_url": "https://github.com/org/live-repo/pull/1",
+                        "head": {"ref": "feat/metrics"},
+                        "user": {"login": "ext-contributor", "name": "External Contributor"},
+                        "labels": [],
+                        "comments": 1,
+                        "review_comments": 0,
+                        "created_at": "2026-12-29T10:00:00Z",
+                        "updated_at": "2026-12-30T10:00:00Z",
+                    }
+                ],
+            )
+        if request.method == "GET" and path == "/repos/org/live-repo/pulls/1":
+            detail_hits.append(path)
+            return httpx.Response(
+                200,
+                json={
+                    "number": 1,
+                    "commits": 3,
+                    "merged_by": {"login": "lead-merger", "name": "Lead Merger"},
+                },
+            )
+        if request.method == "GET" and path == "/repos/org/live-repo/issues":
+            return httpx.Response(200, json=[])
+        if request.method == "GET" and path == "/repos/org/live-repo/commits":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "sha": "4596937abcdef1234567890",
+                        "html_url": "https://github.com/org/live-repo/commit/4596937abcdef1234567890",
+                        "commit": {
+                            "message": "feat: add telemetry collector",
+                            "author": {
+                                "name": "External Contributor",
+                                "email": "ext@outside.dev",
+                                "date": "2026-12-30T09:00:00Z",
+                            },
+                        },
+                        "author": {"login": "ext-contributor"},
+                    },
+                    {
+                        "sha": "9988776abcdef1234567890",
+                        "html_url": "https://github.com/org/live-repo/commit/9988776abcdef1234567890",
+                        "commit": {
+                            "message": "fix: clean up metrics exporter",
+                            "author": {
+                                "name": "External Contributor",
+                                "email": "ext@outside.dev",
+                                "date": "2026-12-30T09:30:00Z",
+                            },
+                        },
+                        "author": {"login": "ext-contributor"},
+                    },
+                ],
+            )
+        if request.method == "GET" and path == "/repos/org/live-repo/issues/comments":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 5001,
+                        "issue_url": "https://api.github.com/repos/org/live-repo/issues/1",
+                        "html_url": "https://github.com/org/live-repo/pull/1#issuecomment-5001",
+                        "body": (
+                            "<!-- coderabbit-ai-generated:v1 -->\n"
+                            "<strong>Autofix</strong> ready.\n"
+                            "<details><summary><strong>Share</strong></summary><p>Hidden share links</p></details>"
+                        ),
+                        "user": {"login": "coderabbitai[bot]"},
+                        "created_at": "2026-12-30T09:45:00Z",
+                    }
+                ],
+            )
+        return httpx.Response(404, json={"message": f"Unhandled {path}"})
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setenv("GIT_DEFAULT_REPOS", "github:org/live-repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_EnvFallbackSecretToken11223344")
+
+    try:
+        client, _ = _build_test_app_and_container(engine, url, tmp_path)
+        mgr_headers = {"X-API-Key": "mgr-secret"}
+
+        with patch.object(
+            routes_git, "_build_httpx_client", side_effect=lambda t=None: httpx.Client(transport=transport)
+        ):
+            dash = client.get("/api/v1/git/dashboard", headers=mgr_headers).json()
+
+        assert len(dash["connections"]) == 1
+        assert dash["connections"][0]["repo"] == "org/live-repo"
+        assert dash["connections"][0]["has_token"] is True
+        assert "ghp_EnvFallbackSecretToken11223344" not in json.dumps(dash)
+        assert detail_hits == ["/repos/org/live-repo/pulls/1"]
+
+        # Verify real merged_by fetched from /pulls/1 and clean stripped comment
+        pr_item = next(it for it in dash["items"] if it["pr_number"] == 1)
+        assert pr_item["merged_by_name"] == "Lead Merger"
+        assert pr_item["merged_by_handle"] == "lead-merger"
+        assert pr_item["latest_comment"]["body"] == "Autofix ready."
+        assert "<details>" not in pr_item["latest_comment"]["body"]
+        assert "<strong>" not in pr_item["latest_comment"]["body"]
+        assert "<!--" not in pr_item["latest_comment"]["body"]
+
+        # Verify commits in activity_feed
+        commit_events = [ev for ev in dash["activity_feed"] if ev["event_type"] == "commit"]
+        assert len(commit_events) == 2
+        assert {ev["short_sha"] for ev in commit_events} == {"4596937", "9988776"}
+        assert all(ev["target_label"] == ev["short_sha"] for ev in commit_events)
+
+        # Verify unmapped real contributor appears in developer_matrix with employee_id=None
+        unmapped = next(
+            (d for d in dash["developer_matrix"] if d["git_handle"] == "ext-contributor"), None
+        )
+        assert unmapped is not None
+        assert unmapped["employee_id"] is None
+        assert unmapped["merged_count"] == 1
+        assert unmapped["commits_count"] >= 2
+        # Bot account should not clutter developer_matrix
+        assert not any("[bot]" in str(d.get("git_handle") or "") for d in dash["developer_matrix"])
+
+        # Map ext-contributor -> Ahmed Hassan -> rolls into Ahmed's DB employee row cleanly!
+        ahmed = next(e for e in dash["employees"] if e["full_name"] == "Ahmed Hassan")
+        map_res = client.put(
+            "/api/v1/git/mappings",
+            headers=mgr_headers,
+            json={"mappings": {"ext-contributor": ahmed["employee_id"]}},
+        )
+        assert map_res.status_code == 200
+
+        dash_mapped = client.get("/api/v1/git/dashboard", headers=mgr_headers).json()
+        assert not any(
+            d["employee_id"] is None and d["git_handle"] == "ext-contributor"
+            for d in dash_mapped["developer_matrix"]
+        )
+        ahmed_row = next(
+            d for d in dash_mapped["developer_matrix"] if d["employee_id"] == ahmed["employee_id"]
+        )
+        assert ahmed_row["merged_count"] == 1
+        assert ahmed_row["commits_count"] >= 2
+    finally:
+        engine.dispose()
+
+
+def test_postgres_state_persistence_helper_and_fallback(tmp_path: Path) -> None:
+    """Verify PostgreSQL state store roundtrip SQL and graceful fallback on SQLAlchemyError."""
+    from sqlalchemy.exc import OperationalError
+
+    stored_rows: dict[str, str] = {}
+    ddl_executed: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, row: tuple[Any, ...] | None) -> None:
+            self._row = row
+
+        def fetchone(self) -> tuple[Any, ...] | None:
+            return self._row
+
+    class _FakeConn:
+        def __init__(self, fail: bool = False) -> None:
+            self._fail = fail
+
+        def __enter__(self) -> _FakeConn:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def execute(self, stmt: Any, params: dict[str, Any] | None = None) -> _FakeResult:
+            if self._fail:
+                raise OperationalError("SELECT 1", {}, Exception("db read-only"))
+            sql = str(stmt)
+            if "CREATE TABLE IF NOT EXISTS" in sql:
+                ddl_executed.append(sql)
+                return _FakeResult(None)
+            if "INSERT INTO" in sql and params:
+                stored_rows[str(params["key"])] = str(params["payload"])
+                return _FakeResult(None)
+            if "SELECT payload" in sql and params:
+                val = stored_rows.get(str(params["key"]))
+                return _FakeResult((val,) if val is not None else None)
+            return _FakeResult(None)
+
+    class _FakePgEngine:
+        def __init__(self, fail: bool = False) -> None:
+            self._fail = fail
+
+        def begin(self) -> _FakeConn:
+            return _FakeConn(fail=self._fail)
+
+    ok_engine = _FakePgEngine(fail=False)
+    sample_state = routes_git._default_state()
+    sample_state["handle_mappings"] = {"octocat": "emp-1"}
+    assert routes_git._pg_save_state(ok_engine, sample_state) is True  # type: ignore[arg-type]
+    assert len(ddl_executed) == 1
+    assert "sprintmatch_git_state" in ddl_executed[0]
+
+    loaded_ok, loaded_state = routes_git._pg_load_state(ok_engine)  # type: ignore[arg-type]
+    assert loaded_ok is True
+    assert loaded_state is not None
+    assert loaded_state["handle_mappings"] == {"octocat": "emp-1"}
+
+    # Failure falls back cleanly without raising
+    bad_engine = _FakePgEngine(fail=True)
+    assert routes_git._pg_save_state(bad_engine, sample_state) is False  # type: ignore[arg-type]
+    bad_ok, bad_state = routes_git._pg_load_state(bad_engine)  # type: ignore[arg-type]
+    assert bad_ok is False
+    assert bad_state is None
 
 
 # ===========================================================================
@@ -793,6 +1051,7 @@ def test_live_connect_and_assign_reassign_unassign_hooks_with_auto_issue(tmp_pat
             assign_json = assign_res.json()
             assert assign_json["git_tracking"] is not None
             assert assign_json["git_tracking"]["issue_number"] == 88
+            assert assign_json["git_tracking"]["synced_to_remote"] is True
             assert assign_json["git_tracking"]["mode"] == "live_issue_created"
             assert any(p[0] == "/repos/acme/sprint-api/issues" for p in gh_posts)
 
@@ -813,6 +1072,7 @@ def test_live_connect_and_assign_reassign_unassign_hooks_with_auto_issue(tmp_pat
             assert reassign_res.status_code == 200, reassign_res.text
             reassign_json = reassign_res.json()
             assert reassign_json["git_tracking"]["mode"] == "live_reassigned"
+            assert reassign_json["git_tracking"]["synced_to_remote"] is True
             assert any(p[0] == "/repos/acme/sprint-api/issues/88/comments" for p in gh_posts)
 
             # 4. Verify `get_git_intelligence_snapshot` contract for LangGraph tools
@@ -837,7 +1097,7 @@ def test_live_connect_and_assign_reassign_unassign_hooks_with_auto_issue(tmp_pat
             st_after = routes_git._load_state()
             assert st_after["agent_assignments"]["SM-900"]["unassigned"] is True
 
-            # 6. Patch, Sync, Delete connection, and Reset demo workspace
+            # 6. Patch, Sync, Delete connection, and verify clean empty demo/reset
             patch_res = client.patch(
                 f"/api/v1/git/connections/{conn_id}",
                 headers=mgr_headers,
@@ -855,18 +1115,51 @@ def test_live_connect_and_assign_reassign_unassign_hooks_with_auto_issue(tmp_pat
 
             reset_res = client.post("/api/v1/git/demo/reset", headers=mgr_headers)
             assert reset_res.status_code == 200
-            assert len(reset_res.json()["connections"]) == 2
+            assert reset_res.json()["reset"] is True
+            assert reset_res.json()["connections"] == []
     finally:
         engine.dispose()
 
 
-def test_developer_matrix_disjoint_buckets_and_demo_toggle_dismiss_reset(tmp_path: Path) -> None:
+def test_developer_matrix_disjoint_buckets_and_langgraph_tools_with_live_repos(tmp_path: Path) -> None:
     engine, url = _create_sqlite_workforce_db(tmp_path, "matrix.db", emp_count=6)
+    gh_posts: list[tuple[str, Any]] = []
+    gl_posts: list[tuple[str, Any]] = []
+    gh_transport = _github_mock_transport(gh_posts)
+    gl_transport = _gitlab_mock_transport(gl_posts)
+
+    def _dual_client(transport: Any = None) -> httpx.Client:
+        def router_handler(request: httpx.Request) -> httpx.Response:
+            if "gitlab.com" in str(request.url):
+                return gl_transport.handle_request(request)
+            return gh_transport.handle_request(request)
+
+        return httpx.Client(transport=httpx.MockTransport(router_handler))
+
     try:
         client, container = _build_test_app_and_container(engine, url, tmp_path)
         mgr_headers = {"X-API-Key": "mgr-secret"}
 
+        with patch.object(routes_git, "_build_httpx_client", side_effect=_dual_client):
+            c1 = client.post(
+                "/api/v1/git/connections",
+                headers=mgr_headers,
+                json={"provider": "github", "repo": "acme/sprint-api", "token": "ghp_DualTestToken1234"},
+            )
+            assert c1.status_code == 201, c1.text
+            c2 = client.post(
+                "/api/v1/git/connections",
+                headers=mgr_headers,
+                json={
+                    "provider": "gitlab",
+                    "repo": "acme-group/erp/mobile-client",
+                    "token": "glpat-DualTestToken5678",
+                },
+            )
+            assert c2.status_code == 201, c2.text
+
         dash = client.get("/api/v1/git/dashboard", headers=mgr_headers).json()
+        assert len(dash["connections"]) == 2
         for dev in dash["developer_matrix"]:
             bucket_sum = (
                 dev["merged_count"]
@@ -876,28 +1169,6 @@ def test_developer_matrix_disjoint_buckets_and_demo_toggle_dismiss_reset(tmp_pat
                 + dev["overdue_count"]
             )
             assert dev["assigned_count"] == bucket_sum
-
-        # Toggle demo auto_create_issue_on_assign -> persists across GET /dashboard
-        p_res = client.patch(
-            f"/api/v1/git/connections/{routes_git._DEMO_GITHUB_ID}",
-            headers=mgr_headers,
-            json={"auto_create_issue_on_assign": False},
-        )
-        assert p_res.status_code == 200
-        assert p_res.json()["connection"]["auto_create_issue_on_assign"] is False
-        dash_after_patch = client.get("/api/v1/git/dashboard", headers=mgr_headers).json()
-        gh_demo = next(c for c in dash_after_patch["connections"] if c["id"] == routes_git._DEMO_GITHUB_ID)
-        assert gh_demo["auto_create_issue_on_assign"] is False
-
-        # Dismiss one demo repo -> only GitLab demo remains; reset restores both
-        d_res = client.delete(f"/api/v1/git/connections/{routes_git._DEMO_GITHUB_ID}", headers=mgr_headers)
-        assert d_res.status_code == 200
-        dash_after_del = client.get("/api/v1/git/dashboard", headers=mgr_headers).json()
-        assert [c["id"] for c in dash_after_del["connections"]] == [routes_git._DEMO_GITLAB_ID]
-
-        r_res = client.post("/api/v1/git/demo/reset", headers=mgr_headers)
-        assert r_res.status_code == 200
-        assert len(r_res.json()["connections"]) == 2
 
         # Real end-to-end LangGraph ToolNode verification against live app.routes_git.get_git_intelligence_snapshot
         from app.engine import RequestContext
@@ -919,7 +1190,7 @@ def test_developer_matrix_disjoint_buckets_and_demo_toggle_dismiss_reset(tmp_pat
         assert [r["status"] for r in recs] == ["ok", "ok"]
         ov = GitDeliveryOverviewOut.model_validate(content(msgs[0]))
         assert ov.connected_repos == 2
-        assert ov.total_tracked >= 6
+        assert ov.total_tracked >= 4
         assert sorted(ov.providers) == ["github", "gitlab"]
         emp_act = EmployeeGitActivityOut.model_validate(content(msgs[1]))
         assert emp_act.employee_id == str(first_emp.id)

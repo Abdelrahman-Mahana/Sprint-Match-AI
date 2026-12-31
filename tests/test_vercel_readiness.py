@@ -135,13 +135,16 @@ def test_routes_git_strips_html_comments_from_previews() -> None:
     raw_bot_comment = (
         "<!-- walkthrough_start -->\n"
         "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
-        "Walkthrough summary ready for review.\n"
+        "<strong>Walkthrough</strong> summary ready for review.\n"
+        "<details><summary>Share</summary><ul><li>Twitter</li></ul></details>\n"
         "<!-- walkthrough_end -->"
     )
     assert routes_git._clean_comment_text(raw_bot_comment) == "Walkthrough summary ready for review."
     sanitized = routes_git._sanitize_comment_entry({"id": "c1", "body": raw_bot_comment})
     assert sanitized["body"] == "Walkthrough summary ready for review."
     assert "<!--" not in sanitized["body"]
+    assert "<details>" not in sanitized["body"]
+    assert "<strong>" not in sanitized["body"]
 
 
 def test_settings_accepts_postgres_url_fallback(monkeypatch: pytest.MonkeyPatch) -> None:

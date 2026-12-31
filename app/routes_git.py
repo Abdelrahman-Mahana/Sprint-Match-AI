@@ -1,14 +1,16 @@
 """GitHub & GitLab Delivery Intelligence Backend.
 
 Provides live REST v3/v4 repository sync, SSRF-guarded connections, token masking,
-DB-aware workspace baseline generation, developer accountability metrics, handle mapping,
-agent assignment/reassignment/unassignment hooks, and read-only intelligence snapshots.
+PostgreSQL-backed serverless state persistence, developer accountability metrics,
+handle mapping, agent assignment/reassignment/unassignment hooks, and read-only
+intelligence snapshots.
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import html
 import ipaddress
 import json
 import logging
@@ -19,7 +21,7 @@ import threading
 import time
 import urllib.parse
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -27,6 +29,9 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text as sa_text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import InputValidationError, NotFoundError
 from app.domain import EmploymentStatus
@@ -42,6 +47,22 @@ _DEFAULT_LOCAL_STATE_FILE: Path = Path(__file__).resolve().parent.parent / ".loc
 _VERCEL_STATE_FILE: Path = Path("/tmp/sprintmatch_git_hub_state.json")  # noqa: S108
 _STATE_FILE: Path = _VERCEL_STATE_FILE if os.environ.get("VERCEL") else _DEFAULT_LOCAL_STATE_FILE
 
+_GIT_STATE_KEY = "default"
+_PG_STATE_DDL = (
+    "CREATE TABLE IF NOT EXISTS sprintmatch_git_state ("
+    "key TEXT PRIMARY KEY, "
+    "payload TEXT NOT NULL, "
+    "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+    ")"
+)
+_PG_STATE_SELECT_SQL = "SELECT payload FROM sprintmatch_git_state WHERE key = :key"
+_PG_STATE_UPSERT_SQL = (
+    "INSERT INTO sprintmatch_git_state (key, payload, updated_at) "
+    "VALUES (:key, :payload, NOW()) "
+    "ON CONFLICT (key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()"
+)
+_PG_INITIALIZED_ENGINES: set[int] = set()
+
 _VALID_PROVIDERS = frozenset({"github", "gitlab"})
 _VALID_DELIVERY_STATES = frozenset(
     {"MERGED", "SUBMITTED", "CHANGES_REQUESTED", "IN_PROGRESS", "NOT_SUBMITTED", "OVERDUE"}
@@ -50,6 +71,10 @@ _TASK_CODE_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,11}-\d{1,6})\b")
 _ISSUE_REF_RE = re.compile(r"(?:^|[\s(\[])#(\d{1,7})\b")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", flags=re.S)
+_HTML_DETAILS_RE = re.compile(r"<details\b[^>]*>.*?</details>", flags=re.I | re.S)
+_HTML_NOISE_BLOCK_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", flags=re.I | re.S)
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+_WHITESPACE_RE = re.compile(r"\s+")
 _BLOCKED_HOSTNAMES = frozenset(
     {
         "localhost",
@@ -62,9 +87,6 @@ _BLOCKED_HOSTNAMES = frozenset(
         "0.0.0.0",  # noqa: S104
     }
 )
-
-_DEMO_GITHUB_ID = "demo-github-core-platform"
-_DEMO_GITLAB_ID = "demo-gitlab-erp-mobile"
 
 
 def _now_utc() -> datetime:
@@ -109,8 +131,16 @@ def _sort_epoch(value: Any) -> int:
 
 
 def _clean_comment_text(text: Any) -> str:
-    """Strip HTML comments (e.g. GitHub bot markers like <!-- walkthrough_start -->) from comment previews."""
-    return _HTML_COMMENT_RE.sub("", str(text or "")).strip()
+    """Strip HTML comments, <details> blocks, HTML tags, and collapse whitespace for clean plain-text previews."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    cleaned = _HTML_COMMENT_RE.sub(" ", raw)
+    cleaned = _HTML_DETAILS_RE.sub(" ", cleaned)
+    cleaned = _HTML_NOISE_BLOCK_RE.sub(" ", cleaned)
+    cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+    cleaned = html.unescape(cleaned)
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 
 def _sanitize_comment_entry(comment: dict[str, Any]) -> dict[str, Any]:
@@ -118,6 +148,20 @@ def _sanitize_comment_entry(comment: dict[str, Any]) -> dict[str, Any]:
     if cleaned == comment.get("body"):
         return comment
     return {**comment, "body": cleaned}
+
+
+def _resolve_effective_token(provider: str, per_repo_token: str | None) -> str | None:
+    """Return per-repo PAT if set, otherwise fall back to GITHUB_TOKEN / GITLAB_TOKEN env vars."""
+    if per_repo_token and str(per_repo_token).strip():
+        return str(per_repo_token).strip()
+    prov = (provider or "").strip().lower()
+    if prov == "github":
+        env_tok = os.environ.get("GITHUB_TOKEN", "").strip()
+        return env_tok or None
+    if prov == "gitlab":
+        env_tok = os.environ.get("GITLAB_TOKEN", "").strip()
+        return env_tok or None
+    return None
 
 
 def mask_git_token(token: str | None) -> str | None:
@@ -140,8 +184,9 @@ def _scrub_secret_text(text: str, token: str | None = None) -> str:
     if not text:
         return ""
     out = text
-    if token and token.strip():
-        out = out.replace(token.strip(), "[REDACTED]")
+    for secret in (token, os.environ.get("GITHUB_TOKEN"), os.environ.get("GITLAB_TOKEN")):
+        if secret and secret.strip():
+            out = out.replace(secret.strip(), "[REDACTED]")
     out = re.sub(
         r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,})\b",
         "[REDACTED]",
@@ -330,16 +375,13 @@ def parse_repo_identifier(provider: str, raw_repo: str) -> tuple[str, str | None
 
 
 # ===========================================================================
-# Thread-Safe Persistent State (.local/git_hub_state.json)
+# Thread-Safe Persistent State (PostgreSQL + Local File Fallback)
 # ===========================================================================
 
 
 def _default_state() -> dict[str, Any]:
     return {
-        "version": 1,
-        "demo_enabled": True,
-        "dismissed_demo_ids": [],
-        "demo_settings": {},
+        "version": 2,
         "connections": [],
         "cached_payloads": {},
         "handle_mappings": {},
@@ -347,7 +389,19 @@ def _default_state() -> dict[str, Any]:
         "local_issues": {},
         "local_comments": {},
         "local_events": [],
+        "bootstrapped_default_repos": [],
     }
+
+
+def _merge_loaded_state(raw: Any) -> dict[str, Any]:
+    base = _default_state()
+    if not isinstance(raw, dict):
+        return base
+    for key, default_val in base.items():
+        val = raw.get(key)
+        if type(val) is type(default_val):
+            base[key] = val
+    return base
 
 
 def _resolve_state_file() -> Path:
@@ -356,78 +410,281 @@ def _resolve_state_file() -> Path:
     return _STATE_FILE
 
 
-def _load_state() -> dict[str, Any]:
-    with _STATE_LOCK:
-        path = _resolve_state_file()
-        if not path.exists():
-            return _default_state()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                return _default_state()
-            base = _default_state()
-            for key, default_val in base.items():
-                val = raw.get(key)
-                if type(val) is type(default_val):
-                    base[key] = val
-            return base
-        except Exception as exc:
-            logger.warning("Could not read Git state file %s: %s", path, type(exc).__name__)
-            return _default_state()
+def _is_state_file_overridden_for_test() -> bool:
+    return _STATE_FILE not in {_DEFAULT_LOCAL_STATE_FILE, _VERCEL_STATE_FILE}
 
 
-def _save_state(state: dict[str, Any]) -> None:
+def _extract_postgres_engine(container: Any) -> Engine | None:
+    """Return the active PostgreSQL SQLAlchemy Engine from container, or None for SQLite/tests."""
+    if container is None or _is_state_file_overridden_for_test():
+        return None
+    for attr in ("uow_factory", "internal_uow_factory"):
+        factory = getattr(container, attr, None)
+        if factory is None:
+            continue
+        eng = getattr(factory, "engine", None)
+        if eng is None:
+            sf = getattr(factory, "_session_factory", None)
+            if sf is not None:
+                kw = getattr(sf, "kw", None)
+                eng = kw.get("bind") if isinstance(kw, dict) else getattr(sf, "bind", None)
+        if isinstance(eng, Engine) and getattr(eng.dialect, "name", "") == "postgresql":
+            return eng
+    return None
+
+
+def _ensure_pg_state_table(conn: Any, engine_id: int) -> None:
+    if engine_id not in _PG_INITIALIZED_ENGINES:
+        conn.execute(sa_text(_PG_STATE_DDL))
+        _PG_INITIALIZED_ENGINES.add(engine_id)
+
+
+def _pg_load_state(engine: Engine) -> tuple[bool, dict[str, Any] | None]:
+    """Load Git state JSON from PostgreSQL `sprintmatch_git_state`. Returns `(ok, state_or_None)`."""
+    try:
+        eng_id = id(engine)
+        with engine.begin() as conn:
+            _ensure_pg_state_table(conn, eng_id)
+            row = conn.execute(
+                sa_text(_PG_STATE_SELECT_SQL),
+                {"key": _GIT_STATE_KEY},
+            ).fetchone()
+        if not row or not row[0]:
+            return True, None
+        parsed = json.loads(str(row[0]))
+        return True, _merge_loaded_state(parsed)
+    except (SQLAlchemyError, ValueError, TypeError) as exc:
+        _PG_INITIALIZED_ENGINES.discard(id(engine))
+        logger.warning(
+            "PostgreSQL Git state load failed (%s); falling back to file state",
+            type(exc).__name__,
+        )
+        return False, None
+
+
+def _pg_save_state(engine: Engine, state: dict[str, Any]) -> bool:
+    """Persist Git state JSON into PostgreSQL `sprintmatch_git_state`."""
+    try:
+        eng_id = id(engine)
+        payload = json.dumps(state, ensure_ascii=False)
+        with engine.begin() as conn:
+            _ensure_pg_state_table(conn, eng_id)
+            conn.execute(
+                sa_text(_PG_STATE_UPSERT_SQL),
+                {"key": _GIT_STATE_KEY, "payload": payload},
+            )
+        return True
+    except (SQLAlchemyError, TypeError, ValueError) as exc:
+        _PG_INITIALIZED_ENGINES.discard(id(engine))
+        logger.warning(
+            "PostgreSQL Git state save failed (%s); falling back to file state",
+            type(exc).__name__,
+        )
+        return False
+
+
+def _load_state_from_file() -> dict[str, Any]:
+    path = _resolve_state_file()
+    if not path.exists():
+        return _default_state()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return _merge_loaded_state(raw)
+    except Exception as exc:
+        logger.warning("Could not read Git state file %s: %s", path, type(exc).__name__)
+        return _default_state()
+
+
+def _save_state_to_file(state: dict[str, Any]) -> None:
+    path = _resolve_state_file()
+    payload = json.dumps(state, indent=2, ensure_ascii=False)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        tmp_path.write_text(payload, encoding="utf-8")
+        tmp_path.replace(path)
+    except OSError as exc:
+        if path != _VERCEL_STATE_FILE:
+            try:
+                _VERCEL_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                fallback_tmp = _VERCEL_STATE_FILE.with_suffix(".json.tmp")
+                fallback_tmp.write_text(payload, encoding="utf-8")
+                fallback_tmp.replace(_VERCEL_STATE_FILE)
+                logger.warning(
+                    "Git state path %s is not writable (%s); saved to %s",
+                    path,
+                    type(exc).__name__,
+                    _VERCEL_STATE_FILE,
+                )
+                return
+            except OSError as fallback_exc:
+                logger.warning(
+                    "Could not persist Git state to %s or %s: %s",
+                    path,
+                    _VERCEL_STATE_FILE,
+                    type(fallback_exc).__name__,
+                )
+                return
+        logger.warning("Could not persist Git state to %s: %s", path, type(exc).__name__)
+
+
+def _load_state(container: Any = None) -> dict[str, Any]:
     with _STATE_LOCK:
-        path = _resolve_state_file()
-        payload = json.dumps(state, indent=2, ensure_ascii=False)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = path.with_suffix(".json.tmp")
-            tmp_path.write_text(payload, encoding="utf-8")
-            tmp_path.replace(path)
-        except OSError as exc:
-            if path != _VERCEL_STATE_FILE:
-                try:
-                    _VERCEL_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                    fallback_tmp = _VERCEL_STATE_FILE.with_suffix(".json.tmp")
-                    fallback_tmp.write_text(payload, encoding="utf-8")
-                    fallback_tmp.replace(_VERCEL_STATE_FILE)
-                    logger.warning(
-                        "Git state path %s is not writable (%s); saved to %s",
-                        path,
-                        type(exc).__name__,
-                        _VERCEL_STATE_FILE,
-                    )
-                    return
-                except OSError as fallback_exc:
-                    logger.warning(
-                        "Could not persist Git state to %s or %s: %s",
-                        path,
-                        _VERCEL_STATE_FILE,
-                        type(fallback_exc).__name__,
-                    )
-                    return
-            logger.warning("Could not persist Git state to %s: %s", path, type(exc).__name__)
+        pg_engine = _extract_postgres_engine(container)
+        if pg_engine is not None:
+            ok, pg_state = _pg_load_state(pg_engine)
+            if ok:
+                return pg_state if pg_state is not None else _default_state()
+        return _load_state_from_file()
+
+
+def _save_state(state: dict[str, Any], container: Any = None) -> None:
+    with _STATE_LOCK:
+        pg_engine = _extract_postgres_engine(container)
+        if pg_engine is not None and _pg_save_state(pg_engine, state):
+            return
+        _save_state_to_file(state)
 
 
 def _public_connection(conn: dict[str, Any]) -> dict[str, Any]:
-    token = conn.get("token")
-    has_token = bool(token and str(token).strip())
+    prov = str(conn["provider"])
+    effective_token = _resolve_effective_token(prov, str(conn["token"]) if conn.get("token") else None)
+    has_token = bool(effective_token)
     return {
         "id": str(conn["id"]),
-        "provider": str(conn["provider"]),
+        "provider": prov,
         "repo": str(conn["repo"]),
         "base_url": str(conn.get("base_url") or ""),
         "web_url": str(conn.get("web_url") or ""),
         "default_branch": str(conn.get("default_branch") or "main"),
         "has_token": has_token,
-        "masked_token": mask_git_token(str(token)) if has_token else None,
-        "is_demo": bool(conn.get("is_demo", False)),
+        "masked_token": mask_git_token(effective_token) if has_token else None,
+        "is_demo": False,
         "auto_create_issue_on_assign": bool(conn.get("auto_create_issue_on_assign", False)),
         "status": str(conn.get("status") or "connected"),
         "last_synced_at": conn.get("last_synced_at"),
         "error_message": conn.get("error_message"),
     }
+
+
+def _parse_default_repo_specs(raw: str) -> list[tuple[str, str, str | None]]:
+    """Parse GIT_DEFAULT_REPOS comma-separated entries (e.g. 'github:owner/repo,gitlab:group/proj')."""
+    specs: list[tuple[str, str, str | None]] = []
+    for chunk in (raw or "").split(","):
+        entry = chunk.strip()
+        if not entry:
+            continue
+        prov = "github"
+        target = entry
+        low = entry.lower()
+        if low.startswith("github:"):
+            prov = "github"
+            target = entry[7:].strip()
+        elif low.startswith("gitlab:"):
+            prov = "gitlab"
+            target = entry[7:].strip()
+        elif "://" in entry:
+            host = (urllib.parse.urlparse(entry).hostname or "").lower()
+            prov = "gitlab" if "gitlab" in host else "github"
+        try:
+            repo_path, inferred_origin = parse_repo_identifier(prov, target)
+            specs.append((prov, repo_path, inferred_origin))
+        except InputValidationError as exc:
+            logger.warning("Skipping invalid GIT_DEFAULT_REPOS entry %r: %s", entry, exc)
+    return specs
+
+
+def _bootstrap_default_repos_if_needed(
+    state: dict[str, Any],
+    container: Any = None,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    """Auto-connect real repositories configured via GIT_DEFAULT_REPOS on cold start."""
+    raw_env = os.environ.get("GIT_DEFAULT_REPOS", "").strip()
+    if not raw_env:
+        return state
+    if state.get("connections"):
+        return state
+
+    specs = _parse_default_repo_specs(raw_env)
+    if not specs:
+        return state
+
+    already_bootstrapped = {
+        str(s).strip().lower() for s in (state.get("bootstrapped_default_repos") or [])
+    }
+    pending = [
+        (prov, repo_path, inferred_origin)
+        for prov, repo_path, inferred_origin in specs
+        if f"{prov}:{repo_path}".lower() not in already_bootstrapped
+    ]
+    if not pending:
+        return state
+
+    new_conns: list[dict[str, Any]] = []
+    new_snapshots: dict[str, Any] = {}
+    new_keys: list[str] = []
+
+    for prov, repo_path, inferred_origin in pending:
+        spec_key = f"{prov}:{repo_path}".lower()
+        try:
+            api_base = validate_and_normalize_base_url(
+                prov, inferred_origin, resolve_dns=(transport is None)
+            )
+        except InputValidationError as exc:
+            logger.warning("Skipping disallowed GIT_DEFAULT_REPOS URL for %s: %s", spec_key, exc)
+            continue
+        web_root = derive_web_root(prov, api_base)
+        conn_id = f"git-{prov}-{hashlib.sha256(spec_key.encode('utf-8')).hexdigest()[:10]}"
+        conn_record: dict[str, Any] = {
+            "id": conn_id,
+            "provider": prov,
+            "repo": repo_path,
+            "base_url": api_base,
+            "web_url": f"{web_root}/{repo_path}",
+            "default_branch": "main",
+            "token": None,
+            "is_demo": False,
+            "auto_create_issue_on_assign": True,
+            "status": "connected",
+            "last_synced_at": None,
+            "error_message": None,
+        }
+        try:
+            snap = fetch_live_repository_snapshot(conn_record, transport=transport)
+            conn_record["repo"] = str(snap.get("repo") or repo_path)
+            conn_record["web_url"] = str(snap.get("web_url") or conn_record["web_url"])
+            conn_record["default_branch"] = str(snap.get("default_branch") or "main")
+            conn_record["last_synced_at"] = snap.get("synced_at")
+            conn_record["status"] = "connected"
+            conn_record["error_message"] = None
+            new_snapshots[conn_id] = snap
+        except Exception as exc:
+            conn_record["status"] = "error"
+            conn_record["error_message"] = _scrub_secret_text(str(exc))
+            logger.warning("Cold-start sync failed for GIT_DEFAULT_REPOS %s: %s", spec_key, type(exc).__name__)
+        new_conns.append(conn_record)
+        new_keys.append(spec_key)
+
+    if not new_conns:
+        return state
+
+    with _STATE_LOCK:
+        latest = _load_state(container)
+        existing_conns: list[dict[str, Any]] = latest.setdefault("connections", [])
+        existing_ids = {str(c.get("id")) for c in existing_conns}
+        for c in new_conns:
+            if c["id"] not in existing_ids:
+                existing_conns.append(c)
+        latest.setdefault("cached_payloads", {}).update(new_snapshots)
+        boot_list: list[str] = list(latest.get("bootstrapped_default_repos") or [])
+        for k in new_keys:
+            if k not in boot_list:
+                boot_list.append(k)
+        latest["bootstrapped_default_repos"] = boot_list
+        _save_state(latest, container)
+        return latest
 
 
 # ===========================================================================
@@ -476,6 +733,7 @@ def test_live_repository(
         prov, effective_base, resolve_dns=(transport is None)
     )
     web_root = derive_web_root(prov, api_base)
+    token = _resolve_effective_token(prov, token)
 
     t0 = time.perf_counter()
     try:
@@ -678,6 +936,435 @@ def _extract_http_error(resp: httpx.Response, token: str | None) -> str:
     return _scrub_secret_text(resp.text[:200] or resp.reason_phrase or "Request failed", token)
 
 
+def _sync_github_repo(
+    client: httpx.Client,
+    *,
+    api_base: str,
+    web_root: str,
+    repo_path: str,
+    token: str | None,
+    synced_at: str,
+) -> dict[str, Any]:
+    """Fetch PRs (plus detail merged_by for up to 5 merged PRs), pure issues, commits, and comments from GitHub."""
+    owner, name = repo_path.split("/", 1)
+    headers = _github_headers(token)
+    repo_res = client.get(f"{api_base}/repos/{owner}/{name}", headers=headers)
+    if repo_res.status_code >= 400:
+        raise RuntimeError(
+            f"GitHub sync failed (HTTP {repo_res.status_code}): {_extract_http_error(repo_res, token)}"
+        )
+    repo_meta = repo_res.json() if repo_res.content else {}
+
+    pulls_res = client.get(
+        f"{api_base}/repos/{owner}/{name}/pulls",
+        params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 25},
+        headers=headers,
+    )
+    raw_pulls = pulls_res.json() if pulls_res.status_code == 200 and isinstance(pulls_res.json(), list) else []
+
+    issues_res = client.get(
+        f"{api_base}/repos/{owner}/{name}/issues",
+        params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 25},
+        headers=headers,
+    )
+    raw_issues_all = (
+        issues_res.json() if issues_res.status_code == 200 and isinstance(issues_res.json(), list) else []
+    )
+    pure_issues = [it for it in raw_issues_all if isinstance(it, dict) and "pull_request" not in it]
+
+    commits_res = client.get(
+        f"{api_base}/repos/{owner}/{name}/commits",
+        params={"per_page": 25},
+        headers=headers,
+    )
+    raw_commits = (
+        commits_res.json() if commits_res.status_code == 200 and isinstance(commits_res.json(), list) else []
+    )
+
+    comments_res = client.get(
+        f"{api_base}/repos/{owner}/{name}/issues/comments",
+        params={"sort": "updated", "direction": "desc", "per_page": 25},
+        headers=headers,
+    )
+    raw_comments = (
+        comments_res.json() if comments_res.status_code == 200 and isinstance(comments_res.json(), list) else []
+    )
+
+    comments_by_num: dict[int, list[dict[str, Any]]] = {}
+    for cm in raw_comments:
+        if not isinstance(cm, dict):
+            continue
+        issue_url = str(cm.get("issue_url") or cm.get("html_url") or "")
+        m_num = re.search(r"/(?:issues|pull)/(\d+)", issue_url)
+        if not m_num:
+            continue
+        num = int(m_num.group(1))
+        user_obj = _as_dict(cm.get("user"))
+        comments_by_num.setdefault(num, []).append(
+            {
+                "id": f"gh-cm-{cm.get('id') or uuid.uuid4().hex[:8]}",
+                "author_name": str(user_obj.get("name") or user_obj.get("login") or "GitHub User"),
+                "author_handle": str(user_obj.get("login") or "github"),
+                "body": _clean_comment_text(cm.get("body")),
+                "created_at": str(cm.get("created_at") or cm.get("updated_at") or synced_at),
+                "url": str(cm.get("html_url") or ""),
+            }
+        )
+
+    norm_prs: list[dict[str, Any]] = []
+    merged_detail_fetches = 0
+    for pr in raw_pulls:
+        if not isinstance(pr, dict):
+            continue
+        num = int(pr.get("number") or 0)
+        if num <= 0:
+            continue
+        u_obj = _as_dict(pr.get("user"))
+        asg_obj = _as_dict(pr.get("assignee")) or u_obj
+        merged_by_obj = _as_dict(pr.get("merged_by"))
+        head_obj = _as_dict(pr.get("head"))
+        req_revs = _as_list(pr.get("requested_reviewers"))
+        labels = [
+            str(lb.get("name") or "").lower()
+            for lb in _as_list(pr.get("labels"))
+            if isinstance(lb, dict)
+        ]
+        merged_at = pr.get("merged_at")
+        is_merged = bool(merged_at or pr.get("merged"))
+        pr_commits_count = int(pr.get("commits") or 0)
+
+        # GitHub's list pulls payload omits `merged_by`; enrich up to 5 merged PRs with pull detail
+        if is_merged and not merged_by_obj and merged_detail_fetches < 5:
+            merged_detail_fetches += 1
+            with contextlib.suppress(httpx.HTTPError, ValueError):
+                detail_res = client.get(
+                    f"{api_base}/repos/{owner}/{name}/pulls/{num}",
+                    headers=headers,
+                )
+                if detail_res.status_code == 200 and detail_res.content:
+                    detail_json = detail_res.json()
+                    if isinstance(detail_json, dict):
+                        merged_by_obj = _as_dict(detail_json.get("merged_by"))
+                        if detail_json.get("commits") is not None:
+                            pr_commits_count = int(detail_json.get("commits") or 0)
+
+        review_state = "MERGED" if is_merged else ("DRAFT" if pr.get("draft") else "REVIEW_REQUIRED")
+        if not is_merged and any("change" in lb or "rework" in lb or "fix" in lb for lb in labels):
+            review_state = "CHANGES_REQUESTED"
+        elif not is_merged and any("approved" in lb or "lgtm" in lb for lb in labels):
+            review_state = "APPROVED"
+
+        if is_merged and not merged_by_obj:
+            merged_by_obj = u_obj
+
+        pr_comments = sorted(
+            comments_by_num.get(num, []),
+            key=lambda c: str(c.get("created_at") or ""),
+        )
+        norm_prs.append(
+            {
+                "number": num,
+                "title": str(pr.get("title") or f"PR #{num}"),
+                "body": str(pr.get("body") or ""),
+                "state": "merged" if is_merged else str(pr.get("state") or "open"),
+                "draft": bool(pr.get("draft", False)),
+                "branch": str(head_obj.get("ref") or ""),
+                "url": str(pr.get("html_url") or f"{web_root}/{repo_path}/pull/{num}"),
+                "author_handle": str((asg_obj or u_obj).get("login") or ""),
+                "author_name": str((asg_obj or u_obj).get("name") or (asg_obj or u_obj).get("login") or ""),
+                "merged_at": str(merged_at) if merged_at else None,
+                "merged_by_handle": str(merged_by_obj.get("login") or "") if is_merged else None,
+                "merged_by_name": str(merged_by_obj.get("name") or merged_by_obj.get("login") or "")
+                if is_merged
+                else None,
+                "reviewers": [
+                    str(rv.get("login") or "")
+                    for rv in req_revs
+                    if isinstance(rv, dict) and rv.get("login")
+                ],
+                "review_state": review_state,
+                "ci_status": "PASSING" if is_merged else "PENDING",
+                "comments_count": max(
+                    int(pr.get("comments") or 0) + int(pr.get("review_comments") or 0),
+                    len(pr_comments),
+                ),
+                "comments": pr_comments,
+                "commits_count": max(1, pr_commits_count),
+                "created_at": str(pr.get("created_at") or synced_at),
+                "updated_at": str(pr.get("updated_at") or synced_at),
+            }
+        )
+
+    norm_issues: list[dict[str, Any]] = []
+    for iss in pure_issues:
+        num = int(iss.get("number") or 0)
+        if num <= 0:
+            continue
+        u_obj = _as_dict(iss.get("user"))
+        asg_obj = _as_dict(iss.get("assignee"))
+        iss_comments = sorted(
+            comments_by_num.get(num, []),
+            key=lambda c: str(c.get("created_at") or ""),
+        )
+        norm_issues.append(
+            {
+                "number": num,
+                "title": str(iss.get("title") or f"Issue #{num}"),
+                "body": str(iss.get("body") or ""),
+                "state": str(iss.get("state") or "open"),
+                "url": str(iss.get("html_url") or f"{web_root}/{repo_path}/issues/{num}"),
+                "assignee_handle": str(asg_obj.get("login") or u_obj.get("login") or ""),
+                "assignee_name": str(
+                    asg_obj.get("name") or asg_obj.get("login") or u_obj.get("login") or ""
+                ),
+                "comments_count": max(int(iss.get("comments") or 0), len(iss_comments)),
+                "comments": iss_comments,
+                "created_at": str(iss.get("created_at") or synced_at),
+                "updated_at": str(iss.get("updated_at") or synced_at),
+            }
+        )
+
+    norm_commits: list[dict[str, Any]] = []
+    for cm in raw_commits:
+        if not isinstance(cm, dict):
+            continue
+        sha = str(cm.get("sha") or "")
+        short_sha = sha[:7]
+        c_inner = _as_dict(cm.get("commit"))
+        c_author = _as_dict(c_inner.get("author"))
+        gh_author = _as_dict(cm.get("author"))
+        msg = str(c_inner.get("message") or "").splitlines()[0] if c_inner.get("message") else "Commit"
+        norm_commits.append(
+            {
+                "sha": short_sha,
+                "short_sha": short_sha,
+                "full_sha": sha,
+                "message": msg,
+                "author_name": str(c_author.get("name") or gh_author.get("login") or "Developer"),
+                "author_email": str(c_author.get("email") or ""),
+                "author_handle": str(gh_author.get("login") or ""),
+                "created_at": str(c_author.get("date") or synced_at),
+                "url": str(cm.get("html_url") or f"{web_root}/{repo_path}/commit/{sha}"),
+            }
+        )
+
+    return {
+        "repo": str(repo_meta.get("full_name") or repo_path),
+        "web_url": str(repo_meta.get("html_url") or f"{web_root}/{repo_path}"),
+        "default_branch": str(repo_meta.get("default_branch") or "main"),
+        "synced_at": synced_at,
+        "prs": norm_prs,
+        "issues": norm_issues,
+        "commits": norm_commits,
+    }
+
+
+def _sync_gitlab_repo(
+    client: httpx.Client,
+    *,
+    api_base: str,
+    web_root: str,
+    repo_path: str,
+    token: str | None,
+    synced_at: str,
+) -> dict[str, Any]:
+    """Fetch MRs, issues, commits, and notes from GitLab REST v4."""
+    enc = urllib.parse.quote(repo_path, safe="")
+    headers = _gitlab_headers(token)
+    proj_res = client.get(f"{api_base}/projects/{enc}", headers=headers)
+    if proj_res.status_code >= 400:
+        raise RuntimeError(
+            f"GitLab sync failed (HTTP {proj_res.status_code}): {_extract_http_error(proj_res, token)}"
+        )
+    proj_meta = proj_res.json() if proj_res.content else {}
+    web_url = str(proj_meta.get("web_url") or f"{web_root}/{repo_path}")
+
+    mrs_res = client.get(
+        f"{api_base}/projects/{enc}/merge_requests",
+        params={"scope": "all", "order_by": "updated_at", "sort": "desc", "per_page": 25},
+        headers=headers,
+    )
+    raw_mrs = mrs_res.json() if mrs_res.status_code == 200 and isinstance(mrs_res.json(), list) else []
+
+    issues_res = client.get(
+        f"{api_base}/projects/{enc}/issues",
+        params={"scope": "all", "order_by": "updated_at", "sort": "desc", "per_page": 25},
+        headers=headers,
+    )
+    raw_issues = (
+        issues_res.json() if issues_res.status_code == 200 and isinstance(issues_res.json(), list) else []
+    )
+
+    commits_res = client.get(
+        f"{api_base}/projects/{enc}/repository/commits",
+        params={"per_page": 25},
+        headers=headers,
+    )
+    raw_commits = (
+        commits_res.json() if commits_res.status_code == 200 and isinstance(commits_res.json(), list) else []
+    )
+
+    notes_by_mr: dict[int, list[dict[str, Any]]] = {}
+    for mr in raw_mrs[:5]:
+        if not isinstance(mr, dict):
+            continue
+        iid = int(mr.get("iid") or 0)
+        if iid <= 0:
+            continue
+        n_res = client.get(
+            f"{api_base}/projects/{enc}/merge_requests/{iid}/notes",
+            params={"sort": "desc", "order_by": "updated_at", "per_page": 10},
+            headers=headers,
+        )
+        if n_res.status_code != 200 or not isinstance(n_res.json(), list):
+            continue
+        mr_notes: list[dict[str, Any]] = []
+        for note in n_res.json():
+            if not isinstance(note, dict) or note.get("system"):
+                continue
+            n_author = _as_dict(note.get("author"))
+            mr_notes.append(
+                {
+                    "id": f"gl-note-{note.get('id') or uuid.uuid4().hex[:8]}",
+                    "author_name": str(n_author.get("name") or n_author.get("username") or "GitLab User"),
+                    "author_handle": str(n_author.get("username") or "gitlab"),
+                    "body": _clean_comment_text(note.get("body")),
+                    "created_at": str(note.get("created_at") or synced_at),
+                    "url": f"{mr.get('web_url') or f'{web_url}/-/merge_requests/{iid}'}#note_{note.get('id') or ''}",
+                }
+            )
+        notes_by_mr[iid] = sorted(mr_notes, key=lambda c: str(c.get("created_at") or ""))
+
+    norm_mrs: list[dict[str, Any]] = []
+    for mr in raw_mrs:
+        if not isinstance(mr, dict):
+            continue
+        iid = int(mr.get("iid") or 0)
+        if iid <= 0:
+            continue
+        author_obj = _as_dict(mr.get("author"))
+        asg_obj = _as_dict(mr.get("assignee")) or author_obj
+        merged_by_obj = _as_dict(mr.get("merge_user") or mr.get("merged_by"))
+        reviewers = _as_list(mr.get("reviewers"))
+        labels = [str(lb).lower() for lb in _as_list(mr.get("labels"))]
+
+        state_raw = str(mr.get("state") or "opened").lower()
+        is_merged = state_raw == "merged" or bool(mr.get("merged_at"))
+        if is_merged and not merged_by_obj:
+            merged_by_obj = author_obj
+
+        detailed_status = str(mr.get("detailed_merge_status") or "").lower()
+        review_state = (
+            "MERGED"
+            if is_merged
+            else ("DRAFT" if mr.get("draft") or mr.get("work_in_progress") else "REVIEW_REQUIRED")
+        )
+        if not is_merged and (
+            "requested_changes" in detailed_status
+            or any("change" in lb or "rework" in lb for lb in labels)
+        ):
+            review_state = "CHANGES_REQUESTED"
+        elif not is_merged and (mr.get("approved") or any("approved" in lb for lb in labels)):
+            review_state = "APPROVED"
+
+        mr_comments = notes_by_mr.get(iid, [])
+        norm_mrs.append(
+            {
+                "number": iid,
+                "title": str(mr.get("title") or f"MR !{iid}"),
+                "body": str(mr.get("description") or ""),
+                "state": "merged" if is_merged else ("open" if state_raw == "opened" else state_raw),
+                "draft": bool(mr.get("draft") or mr.get("work_in_progress")),
+                "branch": str(mr.get("source_branch") or ""),
+                "url": str(mr.get("web_url") or f"{web_url}/-/merge_requests/{iid}"),
+                "author_handle": str((asg_obj or author_obj).get("username") or ""),
+                "author_name": str(
+                    (asg_obj or author_obj).get("name") or (asg_obj or author_obj).get("username") or ""
+                ),
+                "merged_at": str(mr.get("merged_at")) if mr.get("merged_at") else (synced_at if is_merged else None),
+                "merged_by_handle": str(merged_by_obj.get("username") or "") if is_merged else None,
+                "merged_by_name": str(merged_by_obj.get("name") or merged_by_obj.get("username") or "")
+                if is_merged
+                else None,
+                "reviewers": [
+                    str(rv.get("name") or rv.get("username") or "")
+                    for rv in reviewers
+                    if isinstance(rv, dict) and (rv.get("name") or rv.get("username"))
+                ],
+                "review_state": review_state,
+                "ci_status": "PASSING" if is_merged else "RUNNING",
+                "comments_count": max(int(mr.get("user_notes_count") or 0), len(mr_comments)),
+                "comments": mr_comments,
+                "commits_count": 1,
+                "created_at": str(mr.get("created_at") or synced_at),
+                "updated_at": str(mr.get("updated_at") or synced_at),
+            }
+        )
+
+    norm_gl_issues: list[dict[str, Any]] = []
+    for iss in raw_issues:
+        if not isinstance(iss, dict):
+            continue
+        iid = int(iss.get("iid") or 0)
+        if iid <= 0:
+            continue
+        author_obj = _as_dict(iss.get("author"))
+        asg_obj = _as_dict(iss.get("assignee"))
+        state_raw = str(iss.get("state") or "opened").lower()
+        norm_gl_issues.append(
+            {
+                "number": iid,
+                "title": str(iss.get("title") or f"Issue #{iid}"),
+                "body": str(iss.get("description") or ""),
+                "state": "open" if state_raw == "opened" else state_raw,
+                "url": str(iss.get("web_url") or f"{web_url}/-/issues/{iid}"),
+                "assignee_handle": str(asg_obj.get("username") or author_obj.get("username") or ""),
+                "assignee_name": str(
+                    asg_obj.get("name")
+                    or asg_obj.get("username")
+                    or author_obj.get("name")
+                    or author_obj.get("username")
+                    or ""
+                ),
+                "comments_count": int(iss.get("user_notes_count") or 0),
+                "comments": [],
+                "created_at": str(iss.get("created_at") or synced_at),
+                "updated_at": str(iss.get("updated_at") or synced_at),
+            }
+        )
+
+    norm_gl_commits: list[dict[str, Any]] = []
+    for cm in raw_commits:
+        if not isinstance(cm, dict):
+            continue
+        sha = str(cm.get("id") or cm.get("short_id") or "")
+        short_sha = str(cm.get("short_id") or sha[:7])[:7]
+        title = str(cm.get("title") or cm.get("message") or "Commit").splitlines()[0]
+        norm_gl_commits.append(
+            {
+                "sha": short_sha,
+                "short_sha": short_sha,
+                "full_sha": sha,
+                "message": title,
+                "author_name": str(cm.get("author_name") or "Developer"),
+                "author_email": str(cm.get("author_email") or ""),
+                "author_handle": "",
+                "created_at": str(cm.get("created_at") or cm.get("committed_date") or synced_at),
+                "url": str(cm.get("web_url") or f"{web_url}/-/commit/{sha}"),
+            }
+        )
+
+    return {
+        "repo": str(proj_meta.get("path_with_namespace") or repo_path),
+        "web_url": web_url,
+        "default_branch": str(proj_meta.get("default_branch") or "main"),
+        "synced_at": synced_at,
+        "prs": norm_mrs,
+        "issues": norm_gl_issues,
+        "commits": norm_gl_commits,
+    }
+
+
 def fetch_live_repository_snapshot(
     conn: dict[str, Any],
     *,
@@ -690,387 +1377,27 @@ def fetch_live_repository_snapshot(
         prov, str(conn.get("base_url") or ""), resolve_dns=(transport is None)
     )
     web_root = derive_web_root(prov, api_base)
-    token = str(conn["token"]) if conn.get("token") else None
+    token = _resolve_effective_token(prov, str(conn["token"]) if conn.get("token") else None)
     synced_at = _iso_utc(_now_utc()) or ""
 
     with _build_httpx_client(transport) as client:
         if prov == "github":
-            owner, name = repo_path.split("/", 1)
-            headers = _github_headers(token)
-            repo_res = client.get(f"{api_base}/repos/{owner}/{name}", headers=headers)
-            if repo_res.status_code >= 400:
-                raise RuntimeError(
-                    f"GitHub sync failed (HTTP {repo_res.status_code}): {_extract_http_error(repo_res, token)}"
-                )
-            repo_meta = repo_res.json() if repo_res.content else {}
-
-            pulls_res = client.get(
-                f"{api_base}/repos/{owner}/{name}/pulls",
-                params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 25},
-                headers=headers,
+            return _sync_github_repo(
+                client,
+                api_base=api_base,
+                web_root=web_root,
+                repo_path=repo_path,
+                token=token,
+                synced_at=synced_at,
             )
-            raw_pulls = pulls_res.json() if pulls_res.status_code == 200 and isinstance(pulls_res.json(), list) else []
-
-            issues_res = client.get(
-                f"{api_base}/repos/{owner}/{name}/issues",
-                params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 25},
-                headers=headers,
-            )
-            raw_issues_all = (
-                issues_res.json() if issues_res.status_code == 200 and isinstance(issues_res.json(), list) else []
-            )
-            pure_issues = [it for it in raw_issues_all if isinstance(it, dict) and "pull_request" not in it]
-
-            commits_res = client.get(
-                f"{api_base}/repos/{owner}/{name}/commits",
-                params={"per_page": 20},
-                headers=headers,
-            )
-            raw_commits = (
-                commits_res.json() if commits_res.status_code == 200 and isinstance(commits_res.json(), list) else []
-            )
-
-            comments_res = client.get(
-                f"{api_base}/repos/{owner}/{name}/issues/comments",
-                params={"sort": "updated", "direction": "desc", "per_page": 25},
-                headers=headers,
-            )
-            raw_comments = (
-                comments_res.json() if comments_res.status_code == 200 and isinstance(comments_res.json(), list) else []
-            )
-
-            comments_by_num: dict[int, list[dict[str, Any]]] = {}
-            for cm in raw_comments:
-                if not isinstance(cm, dict):
-                    continue
-                issue_url = str(cm.get("issue_url") or cm.get("html_url") or "")
-                m_num = re.search(r"/(?:issues|pull)/(\d+)", issue_url)
-                if not m_num:
-                    continue
-                num = int(m_num.group(1))
-                user_obj = _as_dict(cm.get("user"))
-                comments_by_num.setdefault(num, []).append(
-                    {
-                        "id": f"gh-cm-{cm.get('id') or uuid.uuid4().hex[:8]}",
-                        "author_name": str(user_obj.get("name") or user_obj.get("login") or "GitHub User"),
-                        "author_handle": str(user_obj.get("login") or "github"),
-                        "body": _clean_comment_text(cm.get("body")),
-                        "created_at": str(cm.get("created_at") or cm.get("updated_at") or synced_at),
-                        "url": str(cm.get("html_url") or ""),
-                    }
-                )
-
-            norm_prs: list[dict[str, Any]] = []
-            for pr in raw_pulls:
-                if not isinstance(pr, dict):
-                    continue
-                num = int(pr.get("number") or 0)
-                if num <= 0:
-                    continue
-                u_obj = _as_dict(pr.get("user"))
-                asg_obj = _as_dict(pr.get("assignee")) or u_obj
-                merged_by_obj = _as_dict(pr.get("merged_by"))
-                head_obj = _as_dict(pr.get("head"))
-                req_revs = _as_list(pr.get("requested_reviewers"))
-                labels = [
-                    str(lb.get("name") or "").lower()
-                    for lb in _as_list(pr.get("labels"))
-                    if isinstance(lb, dict)
-                ]
-                merged_at = pr.get("merged_at")
-                is_merged = bool(merged_at or pr.get("merged"))
-                review_state = "MERGED" if is_merged else ("DRAFT" if pr.get("draft") else "REVIEW_REQUIRED")
-                if not is_merged and any("change" in lb or "rework" in lb or "fix" in lb for lb in labels):
-                    review_state = "CHANGES_REQUESTED"
-                elif not is_merged and any("approved" in lb or "lgtm" in lb for lb in labels):
-                    review_state = "APPROVED"
-
-                if is_merged and not merged_by_obj:
-                    merged_by_obj = u_obj
-
-                pr_comments = sorted(
-                    comments_by_num.get(num, []),
-                    key=lambda c: str(c.get("created_at") or ""),
-                )
-                norm_prs.append(
-                    {
-                        "number": num,
-                        "title": str(pr.get("title") or f"PR #{num}"),
-                        "body": str(pr.get("body") or ""),
-                        "state": "merged" if is_merged else str(pr.get("state") or "open"),
-                        "draft": bool(pr.get("draft", False)),
-                        "branch": str(head_obj.get("ref") or ""),
-                        "url": str(pr.get("html_url") or f"{web_root}/{repo_path}/pull/{num}"),
-                        "author_handle": str((asg_obj or u_obj).get("login") or ""),
-                        "author_name": str((asg_obj or u_obj).get("name") or (asg_obj or u_obj).get("login") or ""),
-                        "merged_at": str(merged_at) if merged_at else None,
-                        "merged_by_handle": str(merged_by_obj.get("login") or "") if is_merged else None,
-                        "merged_by_name": str(merged_by_obj.get("name") or merged_by_obj.get("login") or "")
-                        if is_merged
-                        else None,
-                        "reviewers": [
-                            str(rv.get("login") or "")
-                            for rv in req_revs
-                            if isinstance(rv, dict) and rv.get("login")
-                        ],
-                        "review_state": review_state,
-                        "ci_status": "PASSING" if is_merged else "PENDING",
-                        "comments_count": max(int(pr.get("comments") or 0) + int(pr.get("review_comments") or 0), len(pr_comments)),
-                        "comments": pr_comments,
-                        "commits_count": max(1, int(pr.get("commits") or 1)),
-                        "created_at": str(pr.get("created_at") or synced_at),
-                        "updated_at": str(pr.get("updated_at") or synced_at),
-                    }
-                )
-
-            norm_issues: list[dict[str, Any]] = []
-            for iss in pure_issues:
-                num = int(iss.get("number") or 0)
-                if num <= 0:
-                    continue
-                u_obj = _as_dict(iss.get("user"))
-                asg_obj = _as_dict(iss.get("assignee"))
-                iss_comments = sorted(
-                    comments_by_num.get(num, []),
-                    key=lambda c: str(c.get("created_at") or ""),
-                )
-                norm_issues.append(
-                    {
-                        "number": num,
-                        "title": str(iss.get("title") or f"Issue #{num}"),
-                        "body": str(iss.get("body") or ""),
-                        "state": str(iss.get("state") or "open"),
-                        "url": str(iss.get("html_url") or f"{web_root}/{repo_path}/issues/{num}"),
-                        "assignee_handle": str(asg_obj.get("login") or u_obj.get("login") or ""),
-                        "assignee_name": str(
-                            asg_obj.get("name") or asg_obj.get("login") or u_obj.get("login") or ""
-                        ),
-                        "comments_count": max(int(iss.get("comments") or 0), len(iss_comments)),
-                        "comments": iss_comments,
-                        "created_at": str(iss.get("created_at") or synced_at),
-                        "updated_at": str(iss.get("updated_at") or synced_at),
-                    }
-                )
-
-            norm_commits: list[dict[str, Any]] = []
-            for cm in raw_commits:
-                if not isinstance(cm, dict):
-                    continue
-                sha = str(cm.get("sha") or "")
-                c_inner = _as_dict(cm.get("commit"))
-                c_author = _as_dict(c_inner.get("author"))
-                gh_author = _as_dict(cm.get("author"))
-                msg = str(c_inner.get("message") or "").splitlines()[0] if c_inner.get("message") else "Commit"
-                norm_commits.append(
-                    {
-                        "sha": sha[:8],
-                        "message": msg,
-                        "author_name": str(c_author.get("name") or gh_author.get("login") or "Developer"),
-                        "author_email": str(c_author.get("email") or ""),
-                        "author_handle": str(gh_author.get("login") or ""),
-                        "created_at": str(c_author.get("date") or synced_at),
-                        "url": str(cm.get("html_url") or f"{web_root}/{repo_path}/commit/{sha}"),
-                    }
-                )
-
-            return {
-                "repo": str(repo_meta.get("full_name") or repo_path),
-                "web_url": str(repo_meta.get("html_url") or f"{web_root}/{repo_path}"),
-                "default_branch": str(repo_meta.get("default_branch") or "main"),
-                "synced_at": synced_at,
-                "prs": norm_prs,
-                "issues": norm_issues,
-                "commits": norm_commits,
-            }
-
-        # GitLab REST v4
-        enc = urllib.parse.quote(repo_path, safe="")
-        headers = _gitlab_headers(token)
-        proj_res = client.get(f"{api_base}/projects/{enc}", headers=headers)
-        if proj_res.status_code >= 400:
-            raise RuntimeError(
-                f"GitLab sync failed (HTTP {proj_res.status_code}): {_extract_http_error(proj_res, token)}"
-            )
-        proj_meta = proj_res.json() if proj_res.content else {}
-        web_url = str(proj_meta.get("web_url") or f"{web_root}/{repo_path}")
-
-        mrs_res = client.get(
-            f"{api_base}/projects/{enc}/merge_requests",
-            params={"scope": "all", "order_by": "updated_at", "sort": "desc", "per_page": 25},
-            headers=headers,
+        return _sync_gitlab_repo(
+            client,
+            api_base=api_base,
+            web_root=web_root,
+            repo_path=repo_path,
+            token=token,
+            synced_at=synced_at,
         )
-        raw_mrs = mrs_res.json() if mrs_res.status_code == 200 and isinstance(mrs_res.json(), list) else []
-
-        issues_res = client.get(
-            f"{api_base}/projects/{enc}/issues",
-            params={"scope": "all", "order_by": "updated_at", "sort": "desc", "per_page": 25},
-            headers=headers,
-        )
-        raw_issues = (
-            issues_res.json() if issues_res.status_code == 200 and isinstance(issues_res.json(), list) else []
-        )
-
-        commits_res = client.get(
-            f"{api_base}/projects/{enc}/repository/commits",
-            params={"per_page": 20},
-            headers=headers,
-        )
-        raw_commits = (
-            commits_res.json() if commits_res.status_code == 200 and isinstance(commits_res.json(), list) else []
-        )
-
-        notes_by_mr: dict[int, list[dict[str, Any]]] = {}
-        for mr in raw_mrs[:5]:
-            if not isinstance(mr, dict):
-                continue
-            iid = int(mr.get("iid") or 0)
-            if iid <= 0:
-                continue
-            n_res = client.get(
-                f"{api_base}/projects/{enc}/merge_requests/{iid}/notes",
-                params={"sort": "desc", "order_by": "updated_at", "per_page": 10},
-                headers=headers,
-            )
-            if n_res.status_code != 200 or not isinstance(n_res.json(), list):
-                continue
-            mr_notes: list[dict[str, Any]] = []
-            for note in n_res.json():
-                if not isinstance(note, dict) or note.get("system"):
-                    continue
-                n_author = _as_dict(note.get("author"))
-                mr_notes.append(
-                    {
-                        "id": f"gl-note-{note.get('id') or uuid.uuid4().hex[:8]}",
-                        "author_name": str(n_author.get("name") or n_author.get("username") or "GitLab User"),
-                        "author_handle": str(n_author.get("username") or "gitlab"),
-                        "body": _clean_comment_text(note.get("body")),
-                        "created_at": str(note.get("created_at") or synced_at),
-                        "url": f"{mr.get('web_url') or f'{web_url}/-/merge_requests/{iid}'}#note_{note.get('id') or ''}",
-                    }
-                )
-            notes_by_mr[iid] = sorted(mr_notes, key=lambda c: str(c.get("created_at") or ""))
-
-        norm_mrs: list[dict[str, Any]] = []
-        for mr in raw_mrs:
-            if not isinstance(mr, dict):
-                continue
-            iid = int(mr.get("iid") or 0)
-            if iid <= 0:
-                continue
-            author_obj = _as_dict(mr.get("author"))
-            asg_obj = _as_dict(mr.get("assignee")) or author_obj
-            merged_by_obj = _as_dict(mr.get("merge_user") or mr.get("merged_by"))
-            reviewers = _as_list(mr.get("reviewers"))
-            labels = [str(lb).lower() for lb in _as_list(mr.get("labels"))]
-
-            state_raw = str(mr.get("state") or "opened").lower()
-            is_merged = state_raw == "merged" or bool(mr.get("merged_at"))
-            if is_merged and not merged_by_obj:
-                merged_by_obj = author_obj
-
-            detailed_status = str(mr.get("detailed_merge_status") or "").lower()
-            review_state = "MERGED" if is_merged else ("DRAFT" if mr.get("draft") or mr.get("work_in_progress") else "REVIEW_REQUIRED")
-            if not is_merged and (
-                "requested_changes" in detailed_status
-                or any("change" in lb or "rework" in lb for lb in labels)
-            ):
-                review_state = "CHANGES_REQUESTED"
-            elif not is_merged and (mr.get("approved") or any("approved" in lb for lb in labels)):
-                review_state = "APPROVED"
-
-            mr_comments = notes_by_mr.get(iid, [])
-            norm_mrs.append(
-                {
-                    "number": iid,
-                    "title": str(mr.get("title") or f"MR !{iid}"),
-                    "body": str(mr.get("description") or ""),
-                    "state": "merged" if is_merged else ("open" if state_raw == "opened" else state_raw),
-                    "draft": bool(mr.get("draft") or mr.get("work_in_progress")),
-                    "branch": str(mr.get("source_branch") or ""),
-                    "url": str(mr.get("web_url") or f"{web_url}/-/merge_requests/{iid}"),
-                    "author_handle": str((asg_obj or author_obj).get("username") or ""),
-                    "author_name": str(
-                        (asg_obj or author_obj).get("name") or (asg_obj or author_obj).get("username") or ""
-                    ),
-                    "merged_at": str(mr.get("merged_at")) if mr.get("merged_at") else (synced_at if is_merged else None),
-                    "merged_by_handle": str(merged_by_obj.get("username") or "") if is_merged else None,
-                    "merged_by_name": str(merged_by_obj.get("name") or merged_by_obj.get("username") or "")
-                    if is_merged
-                    else None,
-                    "reviewers": [
-                        str(rv.get("name") or rv.get("username") or "")
-                        for rv in reviewers
-                        if isinstance(rv, dict) and (rv.get("name") or rv.get("username"))
-                    ],
-                    "review_state": review_state,
-                    "ci_status": "PASSING" if is_merged else "RUNNING",
-                    "comments_count": max(int(mr.get("user_notes_count") or 0), len(mr_comments)),
-                    "comments": mr_comments,
-                    "commits_count": 1,
-                    "created_at": str(mr.get("created_at") or synced_at),
-                    "updated_at": str(mr.get("updated_at") or synced_at),
-                }
-            )
-
-        norm_gl_issues: list[dict[str, Any]] = []
-        for iss in raw_issues:
-            if not isinstance(iss, dict):
-                continue
-            iid = int(iss.get("iid") or 0)
-            if iid <= 0:
-                continue
-            author_obj = _as_dict(iss.get("author"))
-            asg_obj = _as_dict(iss.get("assignee"))
-            state_raw = str(iss.get("state") or "opened").lower()
-            norm_gl_issues.append(
-                {
-                    "number": iid,
-                    "title": str(iss.get("title") or f"Issue #{iid}"),
-                    "body": str(iss.get("description") or ""),
-                    "state": "open" if state_raw == "opened" else state_raw,
-                    "url": str(iss.get("web_url") or f"{web_url}/-/issues/{iid}"),
-                    "assignee_handle": str(asg_obj.get("username") or author_obj.get("username") or ""),
-                    "assignee_name": str(
-                        asg_obj.get("name")
-                        or asg_obj.get("username")
-                        or author_obj.get("name")
-                        or author_obj.get("username")
-                        or ""
-                    ),
-                    "comments_count": int(iss.get("user_notes_count") or 0),
-                    "comments": [],
-                    "created_at": str(iss.get("created_at") or synced_at),
-                    "updated_at": str(iss.get("updated_at") or synced_at),
-                }
-            )
-
-        norm_gl_commits: list[dict[str, Any]] = []
-        for cm in raw_commits:
-            if not isinstance(cm, dict):
-                continue
-            sha = str(cm.get("id") or cm.get("short_id") or "")
-            title = str(cm.get("title") or cm.get("message") or "Commit").splitlines()[0]
-            norm_gl_commits.append(
-                {
-                    "sha": str(cm.get("short_id") or sha[:8]),
-                    "message": title,
-                    "author_name": str(cm.get("author_name") or "Developer"),
-                    "author_email": str(cm.get("author_email") or ""),
-                    "author_handle": "",
-                    "created_at": str(cm.get("created_at") or cm.get("committed_date") or synced_at),
-                    "url": str(cm.get("web_url") or f"{web_url}/-/commit/{sha}"),
-                }
-            )
-
-        return {
-            "repo": str(proj_meta.get("path_with_namespace") or repo_path),
-            "web_url": web_url,
-            "default_branch": str(proj_meta.get("default_branch") or "main"),
-            "synced_at": synced_at,
-            "prs": norm_mrs,
-            "issues": norm_gl_issues,
-            "commits": norm_gl_commits,
-        }
 
 
 def create_live_issue(
@@ -1082,7 +1409,7 @@ def create_live_issue(
     transport: httpx.BaseTransport | None = None,
 ) -> tuple[int, str]:
     prov = str(conn["provider"]).strip().lower()
-    token = str(conn.get("token") or "").strip()
+    token = _resolve_effective_token(prov, str(conn.get("token") or "")) or ""
     if not token:
         raise InputValidationError("Repository connection has no Personal Access Token for write operations")
     repo_path, _ = parse_repo_identifier(prov, str(conn["repo"]))
@@ -1139,7 +1466,7 @@ def post_live_comment(
     transport: httpx.BaseTransport | None = None,
 ) -> dict[str, Any]:
     prov = str(conn["provider"]).strip().lower()
-    token = str(conn.get("token") or "").strip()
+    token = _resolve_effective_token(prov, str(conn.get("token") or "")) or ""
     if not token:
         raise InputValidationError("Repository connection has no Personal Access Token for posting comments")
     target_num = pr_number or issue_number
@@ -1306,8 +1633,6 @@ def _resolve_company_and_workspace(
             else:
                 session = getattr(uow, "session", None)
                 if session is not None:
-                    from sqlalchemy import text as sa_text
-
                     with contextlib.suppress(Exception):
                         rows = (
                             session.execute(
@@ -1504,701 +1829,140 @@ def _match_task_for_git_artifact(
 
 
 # ===========================================================================
-# Dynamic DB-Synced Workspace Baseline Builder
+# Task Allocation Studio Tracked Items (When No Remote Repo Connected Yet)
 # ===========================================================================
 
-_DEMO_REVIEW_TEMPLATES: tuple[str, ...] = (
-    "Verified query plan and edge-case rollback behavior under concurrent load — LGTM, ready to merge.",
-    "Clean separation of concerns and solid test coverage. Approved after checking tenant isolation.",
-    "Please guard the retry backoff when upstream returns 429 and add a regression test before we merge.",
-    "Initial service scaffolding and migration wiring pushed; opening draft PR once integration suite passes.",
-    "Can we confirm error payload parity with `/api/v1` contract before cutting the release branch?",
-    "Benchmark latency dropped from 180ms to 24ms on 10k rows. Merging into main.",
-)
 
-_FALLBACK_TASK_TEMPLATES: tuple[tuple[str, str, str, float], ...] = (
-    ("SM-101", "Implement multi-tenant OAuth2 & API key rotation middleware", "HIGH", 14.0),
-    ("SM-102", "Optimize PostgreSQL workforce capacity & slot indexing", "URGENT", 16.0),
-    ("SM-103", "Refactor adaptive ERP schema discovery foreign-key resolver", "HIGH", 12.0),
-    ("SM-104", "Add real-time SSE streaming telemetry for LangGraph nodes", "MEDIUM", 10.0),
-    ("SM-105", "Harden partial-window leave & shift boundary validation", "HIGH", 8.0),
-    ("SM-106", "Build executive delivery SLA export & audit trail endpoint", "URGENT", 16.0),
-    ("SM-107", "Sync mobile attendance check-in offline queue processor", "MEDIUM", 12.0),
-    ("SM-108", "Automate webhook signature verification & dead-letter replay", "HIGH", 10.0),
-)
-
-
-def _deterministic_int(seed_text: str, mod: int) -> int:
-    digest = hashlib.sha256(seed_text.encode("utf-8")).digest()
-    return int.from_bytes(digest[:4], "big") % max(1, mod)
-
-
-def _build_demo_workspace(
-    employees: list[dict[str, Any]],
-    db_tasks: list[dict[str, Any]],
+def _build_agent_tracked_items(
     matcher: _EmployeeMatcher,
     state: dict[str, Any],
     now: datetime,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Generate 2 deterministic, DB-synced demo repos covering all 6 delivery states."""
-    sync_iso = _iso_utc(now - timedelta(minutes=4))
-    demo_settings: dict[str, Any] = _as_dict(state.get("demo_settings"))
-    dismissed: set[str] = {str(d) for d in _as_list(state.get("dismissed_demo_ids"))}
-    all_demo_conns = [
-        {
-            "id": _DEMO_GITHUB_ID,
-            "provider": "github",
-            "repo": "sprintmatch-org/core-platform",
-            "base_url": "https://api.github.com",
-            "web_url": "https://github.com/sprintmatch-org/core-platform",
-            "default_branch": "main",
-            "has_token": False,
-            "masked_token": None,
-            "is_demo": True,
-            "auto_create_issue_on_assign": bool(
-                _as_dict(demo_settings.get(_DEMO_GITHUB_ID)).get("auto_create_issue_on_assign", True)
-            ),
-            "status": "workspace_sync",
-            "last_synced_at": sync_iso,
-            "error_message": None,
-        },
-        {
-            "id": _DEMO_GITLAB_ID,
-            "provider": "gitlab",
-            "repo": "sprintmatch-org/erp-and-mobile",
-            "base_url": "https://gitlab.com/api/v4",
-            "web_url": "https://gitlab.com/sprintmatch-org/erp-and-mobile",
-            "default_branch": "main",
-            "has_token": False,
-            "masked_token": None,
-            "is_demo": True,
-            "auto_create_issue_on_assign": bool(
-                _as_dict(demo_settings.get(_DEMO_GITLAB_ID)).get("auto_create_issue_on_assign", True)
-            ),
-            "status": "workspace_sync",
-            "last_synced_at": sync_iso,
-            "error_message": None,
-        },
-    ]
-    demo_connections = [c for c in all_demo_conns if c["id"] not in dismissed]
-
-    if not employees or not demo_connections:
-        return demo_connections, [], []
-
+    *,
+    exclude_codes: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build real delivery items exclusively from Task Allocation Studio assignments."""
     agent_assignments: dict[str, Any] = state.get("agent_assignments") or {}
-    local_issues: dict[str, Any] = state.get("local_issues") or {}
     local_comments: dict[str, list[dict[str, Any]]] = state.get("local_comments") or {}
+    skip_codes = {c.upper() for c in (exclude_codes or set())}
+    items: list[dict[str, Any]] = []
 
-    seed_tasks: list[dict[str, Any]] = []
-    seen_codes: set[str] = set()
-
-    # Include any agent-assigned tasks first so live Studio assignments appear immediately
     for a_rec in sorted(
         agent_assignments.values(),
-        key=lambda x: str(x.get("assigned_at") or ""),
+        key=lambda x: str(x.get("assigned_at") or "") if isinstance(x, dict) else "",
         reverse=True,
     ):
         if not isinstance(a_rec, dict) or a_rec.get("unassigned"):
             continue
-        code = str(a_rec.get("task_code") or "").strip()
-        if not code or code in seen_codes:
+        t_code = str(a_rec.get("task_code") or "").strip()
+        if not t_code or t_code.upper() in skip_codes:
             continue
-        seen_codes.add(code)
-        seed_tasks.append(
-            {
-                "task_id": a_rec.get("task_id"),
-                "task_code": code,
-                "title": str(a_rec.get("title") or code),
-                "description": a_rec.get("description"),
-                "status": "AGENT_ASSIGNED",
-                "priority": str(a_rec.get("priority") or "HIGH").upper(),
-                "estimated_hours": float(a_rec.get("estimated_hours") or 12.0),
-                "deadline": a_rec.get("deadline"),
-                "employee_id": a_rec.get("employee_id"),
-                "employee_name": a_rec.get("employee_name"),
-                "is_agent_assigned": True,
-                "assigned_at": a_rec.get("assigned_at"),
-                "reassigned_from_name": a_rec.get("reassigned_from_employee_name"),
-            }
-        )
+        skip_codes.add(t_code.upper())
 
-    emp_order: dict[str, int] = {str(e["employee_id"]): i for i, e in enumerate(employees)}
-    seen_emp_ids: set[str] = set()
-    for st in seed_tasks:
-        st_eid = str(st.get("employee_id") or "")
-        if st_eid:
-            seen_emp_ids.add(st_eid)
+        emp_id = str(a_rec.get("employee_id") or "")
+        emp = matcher.by_id.get(emp_id)
+        if emp is None and a_rec.get("employee_name"):
+            emp = matcher.match(name=str(a_rec["employee_name"]))
+        emp_name = str(emp["full_name"]) if emp else str(a_rec.get("employee_name") or "Unassigned")
+        emp_role = str(emp["job_title"]) if emp else "Engineer"
+        emp_handle = matcher.git_handle_of(emp, _suggest_handle(emp_name, None, t_code))
 
-    eligible_db_tasks: list[dict[str, Any]] = []
-    for dbt in db_tasks:
-        code = str(dbt.get("task_code") or "").strip()
-        if not code or code in seen_codes:
-            continue
-        if code in agent_assignments and agent_assignments[code].get("unassigned"):
-            continue
-        eligible_db_tasks.append(dict(dbt))
+        dl_dt = _parse_iso(a_rec.get("deadline"))
+        d_state = "OVERDUE" if (dl_dt is not None and dl_dt < now) else "NOT_SUBMITTED"
+        item_id = f"studio-task-{re.sub(r'[^a-z0-9]+', '-', t_code.lower()).strip('-')}"
+        branch = str(a_rec.get("branch") or _slugify_branch(t_code, str(a_rec.get("title") or t_code)))
+        provider = str(a_rec.get("provider") or "github")
+        repo_name = str(a_rec.get("repo_name") or "Task Allocation Studio")
+        iss_num = int(a_rec["issue_number"]) if a_rec.get("issue_number") else None
+        iss_url = str(a_rec["issue_url"]) if a_rec.get("issue_url") else None
+        assigned_at = str(a_rec.get("assigned_at") or _iso_utc(now) or "")
 
-    def _task_emp_id(task_row: dict[str, Any]) -> str | None:
-        raw_eid = str(task_row.get("employee_id") or "").strip()
-        if raw_eid and raw_eid in matcher.by_id:
-            return raw_eid
-        if task_row.get("employee_name"):
-            m_emp = matcher.match(name=str(task_row["employee_name"]))
-            if m_emp is not None:
-                return str(m_emp["employee_id"])
-        return None
-
-    # Pass 1: select 1 task per distinct employee first, preferring earliest/senior employees (including index 0).
-    distinct_candidates: list[tuple[int, int, str, dict[str, Any]]] = []
-    for orig_idx, dbt in enumerate(eligible_db_tasks):
-        eid = _task_emp_id(dbt)
-        if eid is not None and eid not in seen_emp_ids:
-            distinct_candidates.append((emp_order.get(eid, 10_000), orig_idx, eid, dbt))
-    distinct_candidates.sort(key=lambda x: (x[0], x[1]))
-
-    for _, _, eid, dbt in distinct_candidates:
-        if len(seed_tasks) >= 12:
-            break
-        code = str(dbt.get("task_code") or "").strip()
-        if code in seen_codes or eid in seen_emp_ids:
-            continue
-        seen_codes.add(code)
-        seen_emp_ids.add(eid)
-        seed_tasks.append(dbt)
-
-    # Pass 2: fill any remaining slots up to 12 from remaining DB tasks.
-    for dbt in eligible_db_tasks:
-        if len(seed_tasks) >= 12:
-            break
-        code = str(dbt.get("task_code") or "").strip()
-        if not code or code in seen_codes:
-            continue
-        seen_codes.add(code)
-        seed_tasks.append(dbt)
-
-    for fb_code, fb_title, fb_prio, fb_hours in _FALLBACK_TASK_TEMPLATES:
-        if len(seed_tasks) >= 8:
-            break
-        if fb_code in seen_codes:
-            continue
-        seen_codes.add(fb_code)
-        seed_tasks.append(
-            {
-                "task_id": None,
-                "task_code": fb_code,
-                "title": fb_title,
-                "description": f"Deliver production implementation and automated verification for {fb_title}.",
-                "status": "IN_PROGRESS",
-                "priority": fb_prio,
-                "estimated_hours": fb_hours,
-                "deadline": None,
-                "employee_id": None,
-                "employee_name": None,
-            }
-        )
-
-    state_cycle = [
-        "MERGED",
-        "SUBMITTED",
-        "CHANGES_REQUESTED",
-        "IN_PROGRESS",
-        "NOT_SUBMITTED",
-        "OVERDUE",
-        "MERGED",
-        "SUBMITTED",
-        "IN_PROGRESS",
-        "MERGED",
-        "NOT_SUBMITTED",
-        "OVERDUE",
-    ]
-
-    items: list[dict[str, Any]] = []
-    feed: list[dict[str, Any]] = []
-
-    for idx, t in enumerate(seed_tasks[:12]):
-        t_code = str(t["task_code"])
-        is_agent_live = bool(t.get("is_agent_assigned"))
-        conn = demo_connections[idx % len(demo_connections)]
-        prov = conn["provider"]
-        repo_name = conn["repo"]
-        web_url = conn["web_url"]
-        pr_prefix = "PR #" if prov == "github" else "MR !"
-
-        emp: dict[str, Any] | None = None
-        if t.get("employee_id") and str(t["employee_id"]) in matcher.by_id:
-            emp = matcher.by_id[str(t["employee_id"])]
-        elif t.get("employee_name"):
-            emp = matcher.match(name=str(t["employee_name"]))
-        if emp is None:
-            emp = employees[idx % len(employees)]
-
-        lead_pool = min(len(employees), 6)
-        emp_idx = emp_order.get(str(emp["employee_id"]), idx % len(employees))
-        rev_idx = (idx - 1) % lead_pool if lead_pool > 1 else 0
-        if len(employees) > 1 and rev_idx == emp_idx:
-            rev_idx = (rev_idx + 1) % len(employees)
-        merger_idx = (idx - 2) % lead_pool if lead_pool > 2 else ((rev_idx + 1) % len(employees))
-        if len(employees) > 1 and merger_idx == emp_idx:
-            merger_idx = (merger_idx + 1) % len(employees)
-        if len(employees) > 2 and merger_idx == rev_idx:
-            merger_idx = (merger_idx + 1) % len(employees)
-        reviewer = employees[rev_idx]
-        merger = employees[merger_idx]
-        emp_handle = matcher.git_handle_of(emp)
-        rev_handle = matcher.git_handle_of(reviewer)
-        merger_handle = matcher.git_handle_of(merger)
-
-        if is_agent_live:
-            d_state = "NOT_SUBMITTED"
-            parsed_dl = _parse_iso(t.get("deadline"))
-            if parsed_dl is not None and parsed_dl < now:
-                d_state = "OVERDUE"
-        else:
-            d_state = state_cycle[idx % len(state_cycle)]
-
-        item_id = f"demo-{prov}-{re.sub(r'[^a-z0-9]+', '-', t_code.lower()).strip('-')}"
-        branch = _slugify_branch(t_code, str(t["title"]))
-        base_num = 110 + idx * 7 + _deterministic_int(t_code, 5)
-
-        if d_state == "OVERDUE":
-            deadline_iso = _iso_utc(now - timedelta(hours=18 + idx * 4))
-        elif t.get("deadline"):
-            deadline_iso = _iso_utc(_parse_iso(t["deadline"]) or (now + timedelta(days=3)))
-        else:
-            deadline_iso = _iso_utc(now + timedelta(days=2 + (idx % 5)))
-
-        pr_number: int | None = None
-        pr_title: str | None = None
-        pr_url: str | None = None
-        issue_number: int | None = 200 + idx * 3
-        issue_url: str | None = (
-            f"{web_url}/issues/{issue_number}" if prov == "github" else f"{web_url}/-/issues/{issue_number}"
-        )
-
-        # Allow testing `push-issue` on unsubmitted items without pre-created issue when idx == 4
-        if d_state == "NOT_SUBMITTED" and not is_agent_live and idx == 4:
-            issue_number = None
-            issue_url = None
-
-        if item_id in local_issues:
-            li = local_issues[item_id]
-            issue_number = int(li["issue_number"])
-            issue_url = str(li["issue_url"])
-        elif is_agent_live and conn["auto_create_issue_on_assign"]:
-            a_rec = agent_assignments.get(t_code) or {}
-            if a_rec.get("issue_number"):
-                issue_number = int(a_rec["issue_number"])
-                issue_url = str(a_rec["issue_url"])
-
-        merged_by_name: str | None = None
-        merged_by_handle: str | None = None
-        merged_at: str | None = None
-        reviewer_names: list[str] = []
-        review_state = "NONE"
-        ci_status = "NONE"
-        commits_count = 0
-        comments: list[dict[str, Any]] = []
-        timeline: list[dict[str, Any]] = []
-
-        updated_dt = now - timedelta(hours=1 + idx * 3, minutes=(idx * 11) % 50)
-        if is_agent_live and t.get("assigned_at"):
-            updated_dt = _parse_iso(t["assigned_at"]) or now
-
-        created_dt = updated_dt - timedelta(hours=26)
-        timeline.append(
+        comments = [
+            _sanitize_comment_entry(c)
+            for c in (local_comments.get(item_id) or [])
+            if isinstance(c, dict)
+        ]
+        timeline: list[dict[str, Any]] = [
             {
                 "event_type": "ASSIGNED",
-                "actor_name": "SprintMatch AI Agent" if is_agent_live else str(emp["full_name"]),
+                "actor_name": "SprintMatch AI",
                 "actor_handle": emp_handle,
                 "summary": (
-                    f"Task {t_code} reassigned from {t['reassigned_from_name']} to {emp['full_name']}"
-                    if t.get("reassigned_from_name")
-                    else f"Task {t_code} assigned to {emp['full_name']} (@{emp_handle})"
+                    f"Reassigned {t_code} from {a_rec['reassigned_from_employee_name']} to {emp_name}"
+                    if a_rec.get("reassigned_from_employee_name")
+                    else f"Assigned {t_code} to {emp_name} (@{emp_handle})"
                 ),
-                "created_at": _iso_utc(created_dt if not is_agent_live else updated_dt),
+                "created_at": assigned_at,
             }
-        )
-
-        if issue_number is not None:
+        ]
+        if iss_num is not None:
             timeline.append(
                 {
                     "event_type": "ISSUE_CREATED",
-                    "actor_name": "SprintMatch Git Hook" if is_agent_live else str(emp["full_name"]),
+                    "actor_name": "SprintMatch Git Hook",
                     "actor_handle": emp_handle,
-                    "summary": f"Tracking Issue #{issue_number} opened in {repo_name}",
-                    "created_at": _iso_utc((created_dt + timedelta(minutes=15)) if not is_agent_live else updated_dt),
+                    "summary": f"Tracking Issue #{iss_num} in {repo_name}",
+                    "created_at": assigned_at,
                 }
             )
-
-        if d_state in {"MERGED", "SUBMITTED", "CHANGES_REQUESTED"}:
-            pr_number = base_num
-            pr_title = f"[{t_code}] {t['title']}"
-            pr_url = (
-                f"{web_url}/pull/{pr_number}"
-                if prov == "github"
-                else f"{web_url}/-/merge_requests/{pr_number}"
-            )
-            reviewer_names = [str(reviewer["full_name"])]
-            commits_count = 3 + (idx % 4)
-            timeline.append(
-                {
-                    "event_type": "COMMIT_PUSHED",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "summary": f"Pushed {commits_count} commits to `{branch}`",
-                    "created_at": _iso_utc(updated_dt - timedelta(hours=8)),
-                }
-            )
-            timeline.append(
-                {
-                    "event_type": "PR_OPENED",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "summary": f"Opened {pr_prefix}{pr_number}: {pr_title}",
-                    "created_at": _iso_utc(updated_dt - timedelta(hours=5)),
-                }
-            )
-
-        if d_state == "MERGED":
-            review_state = "APPROVED"
-            ci_status = "PASSING"
-            merged_by_name = str(merger["full_name"])
-            merged_by_handle = merger_handle
-            merged_at = _iso_utc(updated_dt)
-            cm_body = _DEMO_REVIEW_TEMPLATES[idx % 2]
-            cm_time = _iso_utc(updated_dt - timedelta(minutes=35)) or ""
-            comments.append(
-                {
-                    "id": f"demo-cm-{idx}-1",
-                    "author_name": str(reviewer["full_name"]),
-                    "author_handle": rev_handle,
-                    "body": cm_body,
-                    "created_at": cm_time,
-                    "url": pr_url or "",
-                }
-            )
+        for ec in comments:
             timeline.append(
                 {
                     "event_type": "COMMENTED",
-                    "actor_name": str(reviewer["full_name"]),
-                    "actor_handle": rev_handle,
-                    "summary": f"Approved {pr_prefix}{pr_number} with review note",
-                    "created_at": cm_time,
-                }
-            )
-            timeline.append(
-                {
-                    "event_type": "MERGED",
-                    "actor_name": merged_by_name,
-                    "actor_handle": merged_by_handle,
-                    "summary": f"Merged {pr_prefix}{pr_number} into `{conn['default_branch']}`",
-                    "created_at": merged_at,
-                }
-            )
-            latest_action = {
-                "action_type": "MERGED",
-                "actor_name": merged_by_name,
-                "actor_handle": merged_by_handle,
-                "summary": f"Merged {pr_prefix}{pr_number} into {conn['default_branch']} by {merged_by_name}",
-                "created_at": merged_at,
-            }
-            feed.append(
-                {
-                    "id": f"feed-merge-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "MERGED",
-                    "actor_name": merged_by_name,
-                    "actor_handle": merged_by_handle,
-                    "actor_employee_id": str(merger["employee_id"]),
-                    "summary": f"Merged {pr_prefix}{pr_number} ({t_code}) authored by {emp['full_name']}",
-                    "comment_body": None,
-                    "task_code": t_code,
-                    "target_label": f"{pr_prefix}{pr_number}",
-                    "target_url": pr_url,
-                    "created_at": merged_at,
-                }
-            )
-            feed.append(
-                {
-                    "id": f"feed-cm-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "COMMENT",
-                    "actor_name": str(reviewer["full_name"]),
-                    "actor_handle": rev_handle,
-                    "actor_employee_id": str(reviewer["employee_id"]),
-                    "summary": f"Reviewed and approved {pr_prefix}{pr_number} ({t_code})",
-                    "comment_body": cm_body,
-                    "task_code": t_code,
-                    "target_label": f"{pr_prefix}{pr_number}",
-                    "target_url": pr_url,
-                    "created_at": cm_time,
+                    "actor_name": str(ec.get("author_name") or "Manager"),
+                    "actor_handle": str(ec.get("author_handle") or "manager"),
+                    "summary": str(ec.get("body") or "")[:90],
+                    "created_at": ec.get("created_at"),
                 }
             )
 
-        elif d_state == "SUBMITTED":
-            review_state = "APPROVED" if idx % 3 == 0 else "REVIEW_REQUIRED"
-            ci_status = "PASSING"
-            cm_body = _DEMO_REVIEW_TEMPLATES[4]
-            cm_time = _iso_utc(updated_dt - timedelta(minutes=20)) or ""
-            comments.append(
-                {
-                    "id": f"demo-cm-{idx}-1",
-                    "author_name": str(reviewer["full_name"]),
-                    "author_handle": rev_handle,
-                    "body": cm_body,
-                    "created_at": cm_time,
-                    "url": pr_url or "",
-                }
-            )
-            latest_action = {
-                "action_type": "PR_SUBMITTED",
-                "actor_name": str(emp["full_name"]),
-                "actor_handle": emp_handle,
-                "summary": f"Submitted {pr_prefix}{pr_number} for review ({commits_count} commits, CI passing)",
-                "created_at": _iso_utc(updated_dt),
-            }
-            feed.append(
-                {
-                    "id": f"feed-pr-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "PR_OPENED",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "actor_employee_id": str(emp["employee_id"]),
-                    "summary": f"Submitted {pr_prefix}{pr_number} for {t_code}: {t['title']}",
-                    "comment_body": cm_body,
-                    "task_code": t_code,
-                    "target_label": f"{pr_prefix}{pr_number}",
-                    "target_url": pr_url,
-                    "created_at": _iso_utc(updated_dt),
-                }
-            )
-
-        elif d_state == "CHANGES_REQUESTED":
-            review_state = "CHANGES_REQUESTED"
-            ci_status = "FAILING"
-            cm_body = _DEMO_REVIEW_TEMPLATES[2]
-            cm_time = _iso_utc(updated_dt) or ""
-            comments.append(
-                {
-                    "id": f"demo-cm-{idx}-1",
-                    "author_name": str(reviewer["full_name"]),
-                    "author_handle": rev_handle,
-                    "body": cm_body,
-                    "created_at": cm_time,
-                    "url": pr_url or "",
-                }
-            )
-            timeline.append(
-                {
-                    "event_type": "CHANGES_REQUESTED",
-                    "actor_name": str(reviewer["full_name"]),
-                    "actor_handle": rev_handle,
-                    "summary": f"Requested changes on {pr_prefix}{pr_number}",
-                    "created_at": cm_time,
-                }
-            )
-            latest_action = {
-                "action_type": "CHANGES_REQUESTED",
-                "actor_name": str(reviewer["full_name"]),
-                "actor_handle": rev_handle,
-                "summary": f"Changes requested on {pr_prefix}{pr_number} by {reviewer['full_name']}",
-                "created_at": cm_time,
-            }
-            feed.append(
-                {
-                    "id": f"feed-cr-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "COMMENT",
-                    "actor_name": str(reviewer["full_name"]),
-                    "actor_handle": rev_handle,
-                    "actor_employee_id": str(reviewer["employee_id"]),
-                    "summary": f"Requested changes on {pr_prefix}{pr_number} ({t_code})",
-                    "comment_body": cm_body,
-                    "task_code": t_code,
-                    "target_label": f"{pr_prefix}{pr_number}",
-                    "target_url": pr_url,
-                    "created_at": cm_time,
-                }
-            )
-
-        elif d_state == "IN_PROGRESS":
-            review_state = "NO_PR_YET"
-            ci_status = "RUNNING"
-            commits_count = 2 + (idx % 3)
-            commit_msg = f"feat({t_code.lower()}): wire repository logic and unit tests"
-            timeline.append(
-                {
-                    "event_type": "COMMIT_PUSHED",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "summary": f"Committed `{commit_msg}` on `{branch}`",
-                    "created_at": _iso_utc(updated_dt),
-                }
-            )
-            latest_action = {
-                "action_type": "COMMIT_PUSHED",
-                "actor_name": str(emp["full_name"]),
-                "actor_handle": emp_handle,
-                "summary": f"{commits_count} commits pushed to {branch} — PR/MR not opened yet",
-                "created_at": _iso_utc(updated_dt),
-            }
-            feed.append(
-                {
-                    "id": f"feed-commit-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "COMMIT",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "actor_employee_id": str(emp["employee_id"]),
-                    "summary": f"Pushed {commits_count} commits to `{branch}` ({t_code})",
-                    "comment_body": commit_msg,
-                    "task_code": t_code,
-                    "target_label": branch,
-                    "target_url": f"{web_url}/tree/{branch}",
-                    "created_at": _iso_utc(updated_dt),
-                }
-            )
-
-        elif d_state == "OVERDUE":
-            review_state = "AWAITING_SUBMISSION"
-            ci_status = "NONE"
-            latest_action = {
-                "action_type": "OVERDUE_ALERT",
-                "actor_name": str(emp["full_name"]),
-                "actor_handle": emp_handle,
-                "summary": f"Deadline passed with no PR/MR submitted for {t_code}",
-                "created_at": _iso_utc(updated_dt),
-            }
-            feed.append(
-                {
-                    "id": f"feed-overdue-{item_id}",
-                    "provider": prov,
-                    "repo_name": repo_name,
-                    "is_demo": True,
-                    "event_type": "AGENT",
-                    "actor_name": str(emp["full_name"]),
-                    "actor_handle": emp_handle,
-                    "actor_employee_id": str(emp["employee_id"]),
-                    "summary": f"Overdue & not submitted: no commits or {pr_prefix.strip()} opened for {t_code}",
-                    "comment_body": None,
-                    "task_code": t_code,
-                    "target_label": f"Issue #{issue_number}" if issue_number else t_code,
-                    "target_url": issue_url,
-                    "created_at": _iso_utc(updated_dt),
-                }
-            )
-
-        else:  # NOT_SUBMITTED
-            review_state = "AWAITING_SUBMISSION"
-            ci_status = "NONE"
-            summary_txt = (
-                f"Assigned via SprintMatch AI to {emp['full_name']} — awaiting initial branch push"
-                if is_agent_live
-                else f"Assigned to {emp['full_name']} — no branch commits or PR/MR submitted yet"
-            )
-            latest_action = {
-                "action_type": "AGENT_ASSIGNED" if is_agent_live else "AWAITING_BRANCH",
-                "actor_name": "SprintMatch AI" if is_agent_live else str(emp["full_name"]),
-                "actor_handle": emp_handle,
-                "summary": summary_txt,
-                "created_at": _iso_utc(updated_dt),
-            }
-            if is_agent_live:
-                feed.append(
-                    {
-                        "id": f"feed-assign-{item_id}",
-                        "provider": prov,
-                        "repo_name": repo_name,
-                        "is_demo": True,
-                        "event_type": "AGENT",
-                        "actor_name": str(emp["full_name"]),
-                        "actor_handle": emp_handle,
-                        "actor_employee_id": str(emp["employee_id"]),
-                        "summary": (
-                            f"Agent reassigned {t_code} to {emp['full_name']} (@{emp_handle})"
-                            if t.get("reassigned_from_name")
-                            else f"Agent assigned {t_code} to {emp['full_name']} (@{emp_handle})"
-                        ),
-                        "comment_body": (
-                            f"Auto-tracked on `{branch}`"
-                            + (f" · Issue #{issue_number}" if issue_number else "")
-                        ),
-                        "task_code": t_code,
-                        "target_label": f"Issue #{issue_number}" if issue_number else t_code,
-                        "target_url": issue_url,
-                        "created_at": _iso_utc(updated_dt),
-                    }
-                )
-
-        # Merge any locally posted comments for this item
-        extra_comments = local_comments.get(item_id) or []
-        for ec in extra_comments:
-            clean_ec = _sanitize_comment_entry(ec)
-            comments.append(clean_ec)
-            timeline.append(
-                {
-                    "event_type": "COMMENTED",
-                    "actor_name": str(clean_ec.get("author_name") or "Manager"),
-                    "actor_handle": str(clean_ec.get("author_handle") or "manager"),
-                    "summary": f"Posted comment: {str(clean_ec.get('body') or '')[:90]}",
-                    "created_at": clean_ec.get("created_at"),
-                }
-            )
-
-        latest_comment = _sanitize_comment_entry(comments[-1]) if comments else None
         items.append(
             {
                 "id": item_id,
-                "connection_id": conn["id"],
-                "is_demo": True,
-                "provider": prov,
+                "connection_id": str(a_rec.get("connection_id") or "studio-local"),
+                "is_demo": False,
+                "provider": provider,
                 "repo_name": repo_name,
-                "task_id": t.get("task_id"),
+                "task_id": a_rec.get("task_id"),
                 "task_code": t_code,
-                "title": str(t["title"]),
-                "description": t.get("description"),
-                "priority": str(t.get("priority") or "MEDIUM").upper(),
-                "estimated_hours": float(t.get("estimated_hours") or 12.0),
-                "deadline": deadline_iso,
+                "title": str(a_rec.get("title") or t_code),
+                "description": a_rec.get("description"),
+                "priority": str(a_rec.get("priority") or "HIGH").upper(),
+                "estimated_hours": float(a_rec.get("estimated_hours") or 8.0),
+                "deadline": a_rec.get("deadline"),
                 "branch": branch,
-                "pr_number": pr_number,
-                "pr_title": pr_title,
-                "pr_url": pr_url,
-                "issue_number": issue_number,
-                "issue_url": issue_url,
+                "pr_number": None,
+                "pr_title": None,
+                "pr_url": None,
+                "issue_number": iss_num,
+                "issue_url": iss_url,
                 "delivery_state": d_state,
-                "review_state": review_state,
-                "ci_status": ci_status,
-                "assignee_employee_id": str(emp["employee_id"]),
-                "assignee_name": str(emp["full_name"]),
-                "assignee_role": str(emp["job_title"]),
+                "review_state": "AWAITING_SUBMISSION",
+                "ci_status": "NONE",
+                "assignee_employee_id": str(emp["employee_id"]) if emp else (emp_id or None),
+                "assignee_name": emp_name,
+                "assignee_role": emp_role,
                 "assignee_git_handle": emp_handle,
-                "merged_by_name": merged_by_name,
-                "merged_by_handle": merged_by_handle,
-                "merged_at": merged_at,
-                "reviewer_names": reviewer_names,
+                "merged_by_name": None,
+                "merged_by_handle": None,
+                "merged_at": None,
+                "reviewer_names": [],
                 "comments_count": len(comments),
-                "latest_comment": latest_comment,
+                "latest_comment": comments[-1] if comments else None,
                 "comments": comments,
-                "commits_count": commits_count,
-                "latest_action": latest_action,
+                "commits_count": 0,
+                "latest_action": {
+                    "action_type": "AGENT_ASSIGNED",
+                    "actor_name": emp_name,
+                    "actor_handle": emp_handle,
+                    "summary": f"Assigned via Task Allocation Studio · tracking branch `{branch}`",
+                    "created_at": assigned_at,
+                },
                 "timeline": timeline,
-                "updated_at": _iso_utc(updated_dt),
+                "updated_at": assigned_at,
             }
         )
 
-    return demo_connections, items, feed
+    return items
 
 
 # ===========================================================================
@@ -2214,29 +1978,33 @@ def _build_live_items_and_feed(
     matcher: _EmployeeMatcher,
     state: dict[str, Any],
     now: datetime,
+    *,
+    globally_tracked_codes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     conn_id = str(conn["id"])
     prov = str(conn["provider"]).strip().lower()
     repo_name = str(snapshot.get("repo") or conn["repo"])
     pr_prefix = "PR #" if prov == "github" else "MR !"
 
-    tasks_by_code = {str(t["task_code"]).upper(): t for t in db_tasks if t.get("task_code")}
+    # Prioritize live Studio agent_assignments first, then DB tasks
+    tasks_by_code: dict[str, dict[str, Any]] = {}
     for code, a_rec in (state.get("agent_assignments") or {}).items():
         if isinstance(a_rec, dict) and not a_rec.get("unassigned"):
-            tasks_by_code.setdefault(
-                str(code).upper(),
-                {
-                    "task_id": a_rec.get("task_id"),
-                    "task_code": code,
-                    "title": a_rec.get("title") or code,
-                    "description": a_rec.get("description"),
-                    "priority": a_rec.get("priority") or "HIGH",
-                    "estimated_hours": float(a_rec.get("estimated_hours") or 12.0),
-                    "deadline": a_rec.get("deadline"),
-                    "employee_id": a_rec.get("employee_id"),
-                    "employee_name": a_rec.get("employee_name"),
-                },
-            )
+            tasks_by_code[str(code).upper()] = {
+                "task_id": a_rec.get("task_id"),
+                "task_code": code,
+                "title": a_rec.get("title") or code,
+                "description": a_rec.get("description"),
+                "priority": a_rec.get("priority") or "HIGH",
+                "estimated_hours": float(a_rec.get("estimated_hours") or 12.0),
+                "deadline": a_rec.get("deadline"),
+                "employee_id": a_rec.get("employee_id"),
+                "employee_name": a_rec.get("employee_name"),
+            }
+    for t in db_tasks:
+        t_code_raw = str(t.get("task_code") or "").strip()
+        if t_code_raw:
+            tasks_by_code.setdefault(t_code_raw.upper(), t)
 
     local_issues: dict[str, Any] = state.get("local_issues") or {}
     local_comments: dict[str, list[dict[str, Any]]] = state.get("local_comments") or {}
@@ -2244,6 +2012,8 @@ def _build_live_items_and_feed(
     items: list[dict[str, Any]] = []
     feed: list[dict[str, Any]] = []
     matched_task_codes: set[str] = set()
+    if globally_tracked_codes is None:
+        globally_tracked_codes = set()
 
     prs = _as_list(snapshot.get("prs"))
     issues = _as_list(snapshot.get("issues"))
@@ -2273,6 +2043,7 @@ def _build_live_items_and_feed(
         t_code = str(matched_task["task_code"]) if matched_task else None
         if t_code:
             matched_task_codes.add(t_code.upper())
+            globally_tracked_codes.add(t_code.upper())
 
         emp = matcher.match(
             handle=str(pr.get("author_handle") or ""),
@@ -2327,7 +2098,11 @@ def _build_live_items_and_feed(
         )
         assignee_handle = matcher.git_handle_of(emp, str(pr.get("author_handle") or ""))
         merged_by_name = (
-            (str(merger_emp["full_name"]) if merger_emp else str(pr.get("merged_by_name") or pr.get("merged_by_handle") or ""))
+            (
+                str(merger_emp["full_name"])
+                if merger_emp
+                else str(pr.get("merged_by_name") or pr.get("merged_by_handle") or "")
+            )
             if is_merged
             else None
         )
@@ -2368,7 +2143,11 @@ def _build_live_items_and_feed(
             )
 
         latest_action = {
-            "action_type": "MERGED" if is_merged else ("CHANGES_REQUESTED" if d_state == "CHANGES_REQUESTED" else "PR_SUBMITTED"),
+            "action_type": (
+                "MERGED"
+                if is_merged
+                else ("CHANGES_REQUESTED" if d_state == "CHANGES_REQUESTED" else "PR_SUBMITTED")
+            ),
             "actor_name": (merged_by_name or assignee_name) if is_merged else assignee_name,
             "actor_handle": (merged_by_handle or assignee_handle) if is_merged else assignee_handle,
             "summary": (
@@ -2471,11 +2250,13 @@ def _build_live_items_and_feed(
                 }
             )
 
-    # Index commits by matched task code so open tasks with commits become IN_PROGRESS
+    # Index commits by matched task code and include every real commit in activity_feed
     commits_by_code: dict[str, list[dict[str, Any]]] = {}
     for cm in commits:
         if not isinstance(cm, dict):
             continue
+        raw_sha = str(cm.get("short_sha") or cm.get("sha") or "")
+        short_sha = raw_sha[:7] or "commit"
         cm_emp = matcher.match(
             handle=str(cm.get("author_handle") or ""),
             name=str(cm.get("author_name") or ""),
@@ -2485,20 +2266,26 @@ def _build_live_items_and_feed(
         t_code = str(mt["task_code"]) if mt else None
         if t_code:
             commits_by_code.setdefault(t_code.upper(), []).append(cm)
+        commit_msg = str(cm.get("message") or "Commit").strip()
         feed.append(
             {
-                "id": f"live-feed-commit-{conn_id}-{cm.get('sha')}",
+                "id": f"live-feed-commit-{conn_id}-{short_sha}",
                 "provider": prov,
                 "repo_name": repo_name,
                 "is_demo": False,
-                "event_type": "COMMIT",
-                "actor_name": str(cm_emp["full_name"]) if cm_emp else str(cm.get("author_name") or "Developer"),
+                "event_type": "commit",
+                "short_sha": short_sha,
+                "actor_name": (
+                    str(cm_emp["full_name"])
+                    if cm_emp
+                    else str(cm.get("author_name") or cm.get("author_handle") or "Developer")
+                ),
                 "actor_handle": matcher.git_handle_of(cm_emp, str(cm.get("author_handle") or "")),
                 "actor_employee_id": str(cm_emp["employee_id"]) if cm_emp else None,
-                "summary": f"Commit `{cm.get('sha')}`: {str(cm.get('message') or '')[:100]}",
+                "summary": commit_msg[:140],
                 "comment_body": None,
                 "task_code": t_code,
-                "target_label": str(cm.get("sha") or "commit"),
+                "target_label": short_sha,
                 "target_url": cm.get("url"),
                 "created_at": cm.get("created_at") or _iso_utc(now),
             }
@@ -2522,6 +2309,7 @@ def _build_live_items_and_feed(
             continue
         if t_code:
             matched_task_codes.add(t_code.upper())
+            globally_tracked_codes.add(t_code.upper())
 
         emp = matcher.match(
             handle=str(iss.get("assignee_handle") or ""),
@@ -2613,14 +2401,30 @@ def _build_live_items_and_feed(
             }
         )
 
-    # Also surface assigned DB/Agent tasks that have zero PR/MR or issue in the live repo yet -> NOT_SUBMITTED / OVERDUE
-    for code_upper, task_row in list(tasks_by_code.items())[:15]:
-        if code_upper in matched_task_codes:
+    # Surface assigned Agent/DB tasks without a PR/MR or issue in this repo yet -> IN_PROGRESS / NOT_SUBMITTED / OVERDUE
+    agent_codes_upper = {
+        str(k).upper()
+        for k, v in (state.get("agent_assignments") or {}).items()
+        if isinstance(v, dict) and not v.get("unassigned")
+    }
+    candidate_task_items = [
+        (cu, tr)
+        for cu, tr in tasks_by_code.items()
+        if cu in agent_codes_upper
+    ] + [
+        (cu, tr)
+        for cu, tr in list(tasks_by_code.items())
+        if cu not in agent_codes_upper
+    ][:15]
+
+    for code_upper, task_row in candidate_task_items:
+        if code_upper in matched_task_codes or code_upper in globally_tracked_codes:
             continue
         emp_id = task_row.get("employee_id")
         if not emp_id or str(emp_id) not in matcher.by_id:
             continue
         matched_task_codes.add(code_upper)
+        globally_tracked_codes.add(code_upper)
         emp = matcher.by_id[str(emp_id)]
         emp_handle = matcher.git_handle_of(emp)
         t_code = str(task_row["task_code"])
@@ -2715,7 +2519,10 @@ def _build_live_items_and_feed(
 # ===========================================================================
 
 
-def _compute_kpis(items: list[dict[str, Any]]) -> dict[str, Any]:
+def _compute_kpis(
+    items: list[dict[str, Any]],
+    feed: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     total = len(items)
     merged = sum(1 for i in items if i["delivery_state"] == "MERGED")
     submitted = sum(1 for i in items if i["delivery_state"] == "SUBMITTED")
@@ -2724,7 +2531,11 @@ def _compute_kpis(items: list[dict[str, Any]]) -> dict[str, Any]:
     not_sub = sum(1 for i in items if i["delivery_state"] == "NOT_SUBMITTED")
     overdue = sum(1 for i in items if i["delivery_state"] == "OVERDUE")
     total_comments = sum(int(i.get("comments_count") or 0) for i in items)
-    total_commits = sum(int(i.get("commits_count") or 0) for i in items)
+    item_commits = sum(int(i.get("commits_count") or 0) for i in items)
+    feed_commits = sum(
+        1 for ev in (feed or []) if str(ev.get("event_type") or "").lower() == "commit"
+    )
+    total_commits = max(item_commits, feed_commits)
     completion = round((merged / total) * 100.0, 1) if total > 0 else 0.0
     return {
         "total_tracked": total,
@@ -2740,16 +2551,42 @@ def _compute_kpis(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_IGNORED_UNMAPPED_HANDLES = frozenset(
+    {
+        "",
+        "unassigned",
+        "developer",
+        "github",
+        "gitlab",
+        "external contributor",
+        "sprintmatch ai",
+        "sprintmatch-bot",
+        "sprintmatch-mgr",
+        "manager",
+    }
+)
+
+
+def _is_bot_actor(handle: str | None, name: str | None) -> bool:
+    h = (handle or "").strip().lower()
+    n = (name or "").strip().lower()
+    return h.endswith("[bot]") or n.endswith("[bot]") or h.endswith("-bot")
+
+
 def _build_developer_matrix(
     employees: list[dict[str, Any]],
     items: list[dict[str, Any]],
     feed: list[dict[str, Any]],
     matcher: _EmployeeMatcher,
 ) -> list[dict[str, Any]]:
-    stats_by_emp: dict[str, dict[str, Any]] = {}
+    stats_by_key: dict[str, dict[str, Any]] = {}
+    pr_commits_by_key: dict[str, int] = {}
+    commit_events_by_key: dict[str, int] = {}
+
     for emp in employees:
         eid = str(emp["employee_id"])
-        stats_by_emp[eid] = {
+        row_key = f"emp:{eid}"
+        stats_by_key[row_key] = {
             "employee_id": eid,
             "employee_name": str(emp["full_name"]),
             "job_title": str(emp["job_title"]),
@@ -2769,12 +2606,65 @@ def _build_developer_matrix(
             "latest_action_summary": None,
         }
 
-    name_to_eid = {str(e["full_name"]).strip().lower(): str(e["employee_id"]) for e in employees}
+    def _resolve_row_key(
+        *,
+        employee_id: str | None = None,
+        handle: str | None = None,
+        name: str | None = None,
+        allow_unmapped: bool = True,
+        provider_hint: str | None = None,
+    ) -> str | None:
+        if employee_id and f"emp:{employee_id}" in stats_by_key:
+            return f"emp:{employee_id}"
+        matched = matcher.match(handle=handle, name=name)
+        if matched is not None:
+            mk = f"emp:{matched['employee_id']}"
+            if mk in stats_by_key:
+                return mk
+        if not allow_unmapped or _is_bot_actor(handle, name):
+            return None
+        clean_h = (handle or "").strip().lstrip("@")
+        clean_n = (name or "").strip()
+        norm_key = clean_h.lower() if clean_h.lower() not in _IGNORED_UNMAPPED_HANDLES else ""
+        if not norm_key and clean_n.lower() not in _IGNORED_UNMAPPED_HANDLES:
+            norm_key = clean_n.lower()
+        if not norm_key:
+            return None
+        uk = f"ext:{norm_key}"
+        if uk not in stats_by_key:
+            prov_label = _provider_display_name(provider_hint or "") if provider_hint else "Git"
+            stats_by_key[uk] = {
+                "employee_id": None,
+                "employee_name": clean_n or clean_h,
+                "job_title": f"{prov_label} Contributor",
+                "department_name": "Unmapped Contributor",
+                "git_handle": clean_h or norm_key,
+                "assigned_count": 0,
+                "submitted_count": 0,
+                "merged_count": 0,
+                "in_progress_count": 0,
+                "not_submitted_count": 0,
+                "overdue_count": 0,
+                "comments_count": 0,
+                "reviews_count": 0,
+                "commits_count": 0,
+                "delivery_score": 0.0,
+                "last_active_at": None,
+                "latest_action_summary": None,
+            }
+        return uk
 
     for it in items:
-        eid = str(it.get("assignee_employee_id") or "")
-        if eid in stats_by_emp:
-            row = stats_by_emp[eid]
+        prov_hint = str(it.get("provider") or "")
+        item_row_key = _resolve_row_key(
+            employee_id=str(it.get("assignee_employee_id") or "") or None,
+            handle=str(it.get("assignee_git_handle") or "") or None,
+            name=str(it.get("assignee_name") or "") or None,
+            allow_unmapped=True,
+            provider_hint=prov_hint,
+        )
+        if item_row_key is not None:
+            row = stats_by_key[item_row_key]
             row["assigned_count"] += 1
             st = it["delivery_state"]
             if st == "MERGED":
@@ -2788,7 +2678,9 @@ def _build_developer_matrix(
             elif st == "OVERDUE":
                 row["overdue_count"] += 1
 
-            row["commits_count"] += int(it.get("commits_count") or 0)
+            pr_commits_by_key[item_row_key] = pr_commits_by_key.get(item_row_key, 0) + int(
+                it.get("commits_count") or 0
+            )
             upd = str(it.get("updated_at") or "")
             if upd and (row["last_active_at"] is None or upd > str(row["last_active_at"])):
                 row["last_active_at"] = upd
@@ -2796,29 +2688,50 @@ def _build_developer_matrix(
                 row["latest_action_summary"] = la.get("summary") if isinstance(la, dict) else None
 
         for rev_name in it.get("reviewer_names") or []:
-            rev_eid = name_to_eid.get(str(rev_name).strip().lower())
-            if rev_eid and rev_eid in stats_by_emp:
-                stats_by_emp[rev_eid]["reviews_count"] += 1
+            rev_key = _resolve_row_key(
+                handle=str(rev_name),
+                name=str(rev_name),
+                allow_unmapped=True,
+                provider_hint=prov_hint,
+            )
+            if rev_key is not None:
+                stats_by_key[rev_key]["reviews_count"] += 1
 
         for cm in it.get("comments") or []:
-            cm_emp = matcher.match(
-                handle=str(cm.get("author_handle") or ""),
-                name=str(cm.get("author_name") or ""),
+            cm_key = _resolve_row_key(
+                handle=str(cm.get("author_handle") or "") or None,
+                name=str(cm.get("author_name") or "") or None,
+                allow_unmapped=True,
+                provider_hint=prov_hint,
             )
-            if cm_emp is not None and str(cm_emp["employee_id"]) in stats_by_emp:
-                stats_by_emp[str(cm_emp["employee_id"])]["comments_count"] += 1
+            if cm_key is not None:
+                stats_by_key[cm_key]["comments_count"] += 1
 
     for ev in feed:
-        aeid = str(ev.get("actor_employee_id") or "")
-        if aeid in stats_by_emp:
-            row = stats_by_emp[aeid]
-            ts = str(ev.get("created_at") or "")
-            if ts and (row["last_active_at"] is None or ts > str(row["last_active_at"])):
-                row["last_active_at"] = ts
-                row["latest_action_summary"] = ev.get("summary")
+        ev_type = str(ev.get("event_type") or "").lower()
+        ev_key = _resolve_row_key(
+            employee_id=str(ev.get("actor_employee_id") or "") or None,
+            handle=str(ev.get("actor_handle") or "") or None,
+            name=str(ev.get("actor_name") or "") or None,
+            allow_unmapped=(ev_type in {"commit", "merged", "pr_opened", "comment"}),
+            provider_hint=str(ev.get("provider") or ""),
+        )
+        if ev_key is None:
+            continue
+        row = stats_by_key[ev_key]
+        if ev_type == "commit":
+            commit_events_by_key[ev_key] = commit_events_by_key.get(ev_key, 0) + 1
+        ts = str(ev.get("created_at") or "")
+        if ts and (row["last_active_at"] is None or ts > str(row["last_active_at"])):
+            row["last_active_at"] = ts
+            row["latest_action_summary"] = ev.get("summary")
 
     matrix: list[dict[str, Any]] = []
-    for row in stats_by_emp.values():
+    for key, row in stats_by_key.items():
+        row["commits_count"] = max(
+            commit_events_by_key.get(key, 0),
+            pr_commits_by_key.get(key, 0),
+        )
         assigned = row["assigned_count"]
         if assigned > 0:
             earned = (
@@ -2831,7 +2744,13 @@ def _build_developer_matrix(
             overdue_penalty = row["overdue_count"] * 14.0
             score = max(0.0, min(100.0, round(base_score + review_bonus - overdue_penalty, 1)))
         elif row["reviews_count"] > 0 or row["comments_count"] > 0 or row["commits_count"] > 0:
-            score = min(92.0, round(65.0 + (row["reviews_count"] + row["comments_count"]) * 5.0, 1))
+            score = min(
+                92.0,
+                round(
+                    65.0 + (row["reviews_count"] + row["comments_count"] + min(row["commits_count"], 5)) * 5.0,
+                    1,
+                ),
+            )
         else:
             score = 0.0
         row["delivery_score"] = score
@@ -2841,9 +2760,15 @@ def _build_developer_matrix(
 
     matrix.sort(
         key=lambda r: (
-            -(r["assigned_count"] > 0 or r["reviews_count"] > 0 or r["comments_count"] > 0),
+            -(
+                r["assigned_count"] > 0
+                or r["reviews_count"] > 0
+                or r["comments_count"] > 0
+                or r["commits_count"] > 0
+            ),
             -r["merged_count"],
             -r["submitted_count"],
+            -r["commits_count"],
             -r["overdue_count"],
             -r["delivery_score"],
             r["employee_name"],
@@ -2858,7 +2783,8 @@ def _assemble_git_workspace(
     company_id: UUID | None = None,
 ) -> dict[str, Any]:
     now = _now_utc()
-    state = _load_state()
+    state = _load_state(container)
+    state = _bootstrap_default_repos_if_needed(state, container)
     employees, db_tasks = _resolve_company_and_workspace(container, company_id=company_id)
     handle_mappings: dict[str, str] = {
         str(k).strip().lower(): str(v) for k, v in (state.get("handle_mappings") or {}).items() if k and v
@@ -2866,28 +2792,38 @@ def _assemble_git_workspace(
     matcher = _EmployeeMatcher(employees, handle_mappings)
 
     live_conns: list[dict[str, Any]] = list(state.get("connections") or [])
-    demo_enabled = bool(state.get("demo_enabled", True))
     cached_payloads: dict[str, Any] = state.get("cached_payloads") or {}
 
     all_connections: list[dict[str, Any]] = []
     all_items: list[dict[str, Any]] = []
     all_feed: list[dict[str, Any]] = []
+    globally_tracked_codes: set[str] = set()
 
     for conn in live_conns:
         all_connections.append(_public_connection(conn))
         snap = cached_payloads.get(str(conn["id"]))
         if isinstance(snap, dict):
             c_items, c_feed = _build_live_items_and_feed(
-                conn, snap, employees, db_tasks, matcher, state, now
+                conn,
+                snap,
+                employees,
+                db_tasks,
+                matcher,
+                state,
+                now,
+                globally_tracked_codes=globally_tracked_codes,
             )
             all_items.extend(c_items)
             all_feed.extend(c_feed)
 
-    if demo_enabled:
-        demo_conns, d_items, d_feed = _build_demo_workspace(employees, db_tasks, matcher, state, now)
-        all_connections.extend(demo_conns)
-        all_items.extend(d_items)
-        all_feed.extend(d_feed)
+    # Include real tasks assigned via Task Allocation Studio not already matched in a connected repo
+    studio_items = _build_agent_tracked_items(
+        matcher,
+        state,
+        now,
+        exclude_codes=globally_tracked_codes,
+    )
+    all_items.extend(studio_items)
 
     for loc_ev in state.get("local_events") or []:
         if isinstance(loc_ev, dict):
@@ -2977,8 +2913,10 @@ def get_git_intelligence_snapshot(
         connections = [c for c in connections if c["provider"] == prov_filter]
 
     filtered_items = workspace["items"]
+    filtered_feed = workspace["activity_feed"]
     if prov_filter:
         filtered_items = [i for i in filtered_items if i["provider"] == prov_filter]
+        filtered_feed = [e for e in filtered_feed if e.get("provider") == prov_filter]
     if state_filter:
         filtered_items = [i for i in filtered_items if i["delivery_state"] == state_filter]
     if emp_filter:
@@ -2987,8 +2925,9 @@ def get_git_intelligence_snapshot(
             for i in filtered_items
             if str(i.get("assignee_employee_id") or "") == emp_filter
         ]
+        filtered_feed = [e for e in filtered_feed if str(e.get("actor_employee_id") or "") == emp_filter]
 
-    kpis = _compute_kpis(filtered_items)
+    kpis = _compute_kpis(filtered_items, filtered_feed)
     dev_summary: dict[str, Any] | None = None
     if emp_filter:
         for row in workspace["developer_matrix"]:
@@ -3034,30 +2973,46 @@ def record_agent_assignment(
     branch = _slugify_branch(task_code, title)
 
     with _STATE_LOCK:
-        state = _load_state()
+        state = _load_state(container)
+        state = _bootstrap_default_repos_if_needed(state, container, transport=transport)
         assignments = state.setdefault("agent_assignments", {})
         existing = assignments.get(task_code) if isinstance(assignments.get(task_code), dict) else {}
 
-        issue_number: int | None = existing.get("issue_number")
-        issue_url: str | None = existing.get("issue_url")
-        tracked_conn_id: str | None = existing.get("connection_id")
-        tracked_provider: str = str(existing.get("provider") or "github")
-        tracked_repo: str = str(existing.get("repo_name") or "sprintmatch-org/core-platform")
-        mode = "workspace"
+        live_conns: list[dict[str, Any]] = list(state.get("connections") or [])
+        live_writable: dict[str, Any] | None = None
+        effective_write_token: str | None = None
+        for c in live_conns:
+            tok = _resolve_effective_token(str(c.get("provider") or ""), c.get("token"))
+            if c.get("auto_create_issue_on_assign") and tok:
+                live_writable = c
+                effective_write_token = tok
+                break
 
-        live_writable = next(
-            (
-                c
-                for c in (state.get("connections") or [])
-                if c.get("auto_create_issue_on_assign") and c.get("token")
-            ),
-            None,
+        primary_conn = live_writable or (live_conns[0] if live_conns else None)
+
+        issue_number: int | None = existing.get("issue_number") if existing.get("synced_to_remote") else None
+        issue_url: str | None = existing.get("issue_url") if existing.get("synced_to_remote") else None
+        tracked_conn_id: str | None = (
+            str(primary_conn["id"]) if primary_conn is not None else existing.get("connection_id")
         )
+        tracked_provider: str = (
+            str(primary_conn["provider"])
+            if primary_conn is not None
+            else str(existing.get("provider") or "github")
+        )
+        tracked_repo: str | None = (
+            str(primary_conn["repo"])
+            if primary_conn is not None
+            else (str(existing["repo_name"]) if existing.get("repo_name") else None)
+        )
+        synced_to_remote = False
+        mode = "tracked_local"
 
-        if live_writable is not None:
+        if live_writable is not None and effective_write_token:
             tracked_conn_id = str(live_writable["id"])
             tracked_provider = str(live_writable["provider"])
             tracked_repo = str(live_writable["repo"])
+            conn_for_write = {**live_writable, "token": effective_write_token}
             issue_body = (
                 f"### SprintMatch AI Task Allocation\n"
                 f"- **Task Code**: `{task_code}`\n"
@@ -3069,20 +3024,25 @@ def record_agent_assignment(
                 + (f"\n{description.strip()}\n" if description and description.strip() else "")
             )
             try:
-                if issue_number and existing.get("connection_id") == tracked_conn_id and reassigned_from_employee_name:
+                if (
+                    issue_number
+                    and existing.get("connection_id") == tracked_conn_id
+                    and reassigned_from_employee_name
+                ):
                     post_live_comment(
-                        live_writable,
+                        conn_for_write,
                         body=(
-                            f"🔄 **SprintMatch AI Reassignment**: Task `{task_code}` reassigned "
+                            f"SprintMatch AI Reassignment: Task `{task_code}` reassigned "
                             f"from **{reassigned_from_employee_name}** to **{employee_name}** (`{branch}`)."
                         ),
                         issue_number=int(issue_number),
                         transport=transport,
                     )
                     mode = "live_reassigned"
+                    synced_to_remote = True
                 elif not issue_number or existing.get("connection_id") != tracked_conn_id:
                     created_num, created_url = create_live_issue(
-                        live_writable,
+                        conn_for_write,
                         title=f"[{task_code}] {title}",
                         body=issue_body,
                         transport=transport,
@@ -3090,13 +3050,18 @@ def record_agent_assignment(
                     issue_number = created_num
                     issue_url = created_url
                     mode = "live_issue_created"
+                    synced_to_remote = True
+                else:
+                    mode = "live_tracked"
+                    synced_to_remote = True
             except Exception as exc:
-                logger.warning("Live Git auto-issue hook failed for %s: %s", task_code, exc)
-                mode = "workspace_fallback"
-        else:
-            if not issue_number:
-                issue_number = 300 + (_deterministic_int(task_code, 600))
-                issue_url = f"https://github.com/sprintmatch-org/core-platform/issues/{issue_number}"
+                logger.warning(
+                    "Live Git auto-issue hook failed for %s: %s",
+                    task_code,
+                    _scrub_secret_text(str(exc), effective_write_token),
+                )
+                synced_to_remote = False
+                mode = "tracked_local"
 
         record = {
             "task_id": str(task_id) if task_id is not None else None,
@@ -3115,6 +3080,7 @@ def record_agent_assignment(
             "repo_name": tracked_repo,
             "issue_number": issue_number,
             "issue_url": issue_url,
+            "synced_to_remote": synced_to_remote,
             "reassigned_from_employee_id": str(reassigned_from_employee_id)
             if reassigned_from_employee_id
             else None,
@@ -3131,8 +3097,8 @@ def record_agent_assignment(
             {
                 "id": f"ev-assign-{uuid.uuid4().hex[:10]}",
                 "provider": tracked_provider,
-                "repo_name": tracked_repo,
-                "is_demo": live_writable is None,
+                "repo_name": tracked_repo or "Task Allocation Studio",
+                "is_demo": False,
                 "event_type": "AGENT",
                 "actor_name": employee_name,
                 "actor_handle": _suggest_handle(employee_name, None, task_code),
@@ -3150,7 +3116,7 @@ def record_agent_assignment(
             },
         )
         del events[40:]
-        _save_state(state)
+        _save_state(state, container)
 
     return {
         "tracked": True,
@@ -3161,6 +3127,7 @@ def record_agent_assignment(
         "issue_number": issue_number,
         "issue_url": issue_url,
         "delivery_state": "NOT_SUBMITTED",
+        "synced_to_remote": synced_to_remote,
         "mode": mode,
     }
 
@@ -3173,10 +3140,10 @@ def record_agent_unassignment(
 ) -> dict[str, Any]:
     """Mark an agent-tracked assignment as unassigned in Git Delivery Hub."""
     now_iso = _iso_utc(_now_utc()) or ""
-    removed_codes: list[str] = []
+    removed_records: list[tuple[str, dict[str, Any]]] = []
 
     with _STATE_LOCK:
-        state = _load_state()
+        state = _load_state(container)
         assignments: dict[str, Any] = state.setdefault("agent_assignments", {})
         target_id = str(task_id) if task_id is not None else None
         for code, rec in list(assignments.items()):
@@ -3187,18 +3154,18 @@ def record_agent_unassignment(
             if match_code or match_id:
                 rec["unassigned"] = True
                 rec["unassigned_at"] = now_iso
-                removed_codes.append(code)
+                removed_records.append((code, rec))
 
-        if removed_codes:
+        if removed_records:
             events = state.setdefault("local_events", [])
-            for code in removed_codes:
+            for code, rec in removed_records:
                 events.insert(
                     0,
                     {
                         "id": f"ev-unassign-{uuid.uuid4().hex[:10]}",
-                        "provider": "github",
-                        "repo_name": "sprintmatch-org/core-platform",
-                        "is_demo": not bool(state.get("connections")),
+                        "provider": str(rec.get("provider") or "github"),
+                        "repo_name": str(rec.get("repo_name") or "Task Allocation Studio"),
+                        "is_demo": False,
                         "event_type": "AGENT",
                         "actor_name": "SprintMatch AI",
                         "actor_handle": "sprintmatch-bot",
@@ -3212,9 +3179,9 @@ def record_agent_unassignment(
                     },
                 )
             del events[40:]
-            _save_state(state)
+            _save_state(state, container)
 
-    return {"unassigned": bool(removed_codes), "task_codes": removed_codes}
+    return {"unassigned": bool(removed_records), "task_codes": [c for c, _ in removed_records]}
 
 
 # ===========================================================================
@@ -3329,7 +3296,7 @@ def get_git_dashboard(
         ]
 
     # Compute KPIs across the provider/repo/search context before status-chip filtering so KPI pills remain informative
-    kpis = _compute_kpis(items)
+    kpis = _compute_kpis(items, feed)
 
     if state_f:
         if state_f in {"SUBMITTED_ALL", "SUBMITTED_OPEN"}:
@@ -3405,7 +3372,7 @@ def connect_git_repository(
     conn_record["last_synced_at"] = snapshot.get("synced_at")
 
     with _STATE_LOCK:
-        state = _load_state()
+        state = _load_state(container)
         existing_conns: list[dict[str, Any]] = state.setdefault("connections", [])
         replaced = False
         for idx, ex in enumerate(existing_conns):
@@ -3423,9 +3390,7 @@ def connect_git_repository(
             existing_conns.append(conn_record)
 
         state.setdefault("cached_payloads", {})[conn_record["id"]] = snapshot
-        if body.replace_demo:
-            state["demo_enabled"] = False
-        _save_state(state)
+        _save_state(state, container)
 
     ws = _assemble_git_workspace(container, company_id=ctx.company.id)
     synced_count = sum(1 for it in ws["items"] if it["connection_id"] == conn_record["id"])
@@ -3444,46 +3409,10 @@ def update_git_connection(
     connection_id: str,
     body: GitConnectionPatchRequest,
     _: Manager,
+    container: ContainerDep,
 ) -> dict[str, Any]:
     with _STATE_LOCK:
-        state = _load_state()
-        if connection_id in {_DEMO_GITHUB_ID, _DEMO_GITLAB_ID}:
-            demo_settings = state.setdefault("demo_settings", {})
-            cfg = _as_dict(demo_settings.get(connection_id))
-            if body.auto_create_issue_on_assign is not None:
-                cfg["auto_create_issue_on_assign"] = body.auto_create_issue_on_assign
-            demo_settings[connection_id] = cfg
-            _save_state(state)
-            return {
-                "connection": {
-                    "id": connection_id,
-                    "provider": "github" if connection_id == _DEMO_GITHUB_ID else "gitlab",
-                    "repo": (
-                        "sprintmatch-org/core-platform"
-                        if connection_id == _DEMO_GITHUB_ID
-                        else "sprintmatch-org/erp-and-mobile"
-                    ),
-                    "base_url": (
-                        "https://api.github.com"
-                        if connection_id == _DEMO_GITHUB_ID
-                        else "https://gitlab.com/api/v4"
-                    ),
-                    "web_url": (
-                        "https://github.com/sprintmatch-org/core-platform"
-                        if connection_id == _DEMO_GITHUB_ID
-                        else "https://gitlab.com/sprintmatch-org/erp-and-mobile"
-                    ),
-                    "default_branch": "main",
-                    "has_token": False,
-                    "masked_token": None,
-                    "is_demo": True,
-                    "auto_create_issue_on_assign": bool(cfg.get("auto_create_issue_on_assign", True)),
-                    "status": "workspace_sync",
-                    "last_synced_at": _iso_utc(_now_utc()),
-                    "error_message": None,
-                }
-            }
-
+        state = _load_state(container)
         target = next(
             (c for c in (state.get("connections") or []) if str(c.get("id")) == connection_id),
             None,
@@ -3501,7 +3430,7 @@ def update_git_connection(
             cleaned = body.token.strip()
             target["token"] = cleaned if cleaned else None
 
-        _save_state(state)
+        _save_state(state, container)
         return {"connection": _public_connection(target)}
 
 
@@ -3509,26 +3438,17 @@ def update_git_connection(
 def delete_git_connection(
     connection_id: str,
     _: Manager,
+    container: ContainerDep,
 ) -> dict[str, Any]:
     with _STATE_LOCK:
-        state = _load_state()
-        if connection_id in {_DEMO_GITHUB_ID, _DEMO_GITLAB_ID}:
-            dismissed: list[str] = list(state.get("dismissed_demo_ids") or [])
-            if connection_id not in dismissed:
-                dismissed.append(connection_id)
-            state["dismissed_demo_ids"] = dismissed
-            if {_DEMO_GITHUB_ID, _DEMO_GITLAB_ID}.issubset(set(dismissed)):
-                state["demo_enabled"] = False
-            _save_state(state)
-            return {"deleted": True, "connection_id": connection_id}
-
+        state = _load_state(container)
         conns: list[dict[str, Any]] = state.get("connections") or []
         remaining = [c for c in conns if str(c.get("id")) != connection_id]
         if len(remaining) == len(conns):
             raise NotFoundError(f"Git connection {connection_id!r} not found")
         state["connections"] = remaining
         (state.get("cached_payloads") or {}).pop(connection_id, None)
-        _save_state(state)
+        _save_state(state, container)
     return {"deleted": True, "connection_id": connection_id}
 
 
@@ -3537,18 +3457,14 @@ def reset_git_demo_workspace(
     ctx: Manager,
     container: ContainerDep,
 ) -> dict[str, Any]:
-    with _STATE_LOCK:
-        state = _load_state()
-        state["demo_enabled"] = True
-        state["dismissed_demo_ids"] = []
-        _save_state(state)
     ws = _assemble_git_workspace(container, company_id=ctx.company.id)
     return {
         "ok": True,
-        "demo_enabled": True,
+        "reset": True,
+        "demo_enabled": False,
         "connections": ws["connections"],
         "total_items": len(ws["items"]),
-        "message": "Workspace demo repositories restored and synced with active database.",
+        "message": "Sample repos are disabled; connect a real GitHub or GitLab repository.",
     }
 
 
@@ -3559,7 +3475,8 @@ def sync_git_repositories(
 ) -> dict[str, Any]:
     now_iso = _iso_utc(_now_utc()) or ""
     with _STATE_LOCK:
-        state = _load_state()
+        state = _load_state(container)
+        state = _bootstrap_default_repos_if_needed(state, container)
         live_conns: list[dict[str, Any]] = list(state.get("connections") or [])
 
     synced = 0
@@ -3570,7 +3487,7 @@ def sync_git_repositories(
             conn["status"] = "connected"
             conn["error_message"] = None
             with _STATE_LOCK:
-                st = _load_state()
+                st = _load_state(container)
                 for c in st.get("connections") or []:
                     if str(c.get("id")) == str(conn["id"]):
                         c.update(
@@ -3582,21 +3499,21 @@ def sync_git_repositories(
                             }
                         )
                 st.setdefault("cached_payloads", {})[str(conn["id"])] = snap
-                _save_state(st)
+                _save_state(st, container)
             synced += 1
         except Exception as exc:
             err_clean = _scrub_secret_text(str(exc), conn.get("token"))
             with _STATE_LOCK:
-                st = _load_state()
+                st = _load_state(container)
                 for c in st.get("connections") or []:
                     if str(c.get("id")) == str(conn["id"]):
                         c["status"] = "error"
                         c["error_message"] = err_clean
-                _save_state(st)
+                _save_state(st, container)
 
     ws = _assemble_git_workspace(container, company_id=ctx.company.id)
     return {
-        "synced_connections": synced if live_conns else len(ws["connections"]),
+        "synced_connections": synced,
         "total_items": len(ws["items"]),
         "last_synced_at": now_iso,
     }
@@ -3606,6 +3523,7 @@ def sync_git_repositories(
 def save_git_handle_mappings(
     body: GitHandleMappingsRequest,
     _: Manager,
+    container: ContainerDep,
 ) -> dict[str, Any]:
     cleaned: dict[str, str] = {}
     for raw_handle, emp_id in (body.mappings or {}).items():
@@ -3616,9 +3534,9 @@ def save_git_handle_mappings(
             cleaned[h] = str(emp_id).strip()
 
     with _STATE_LOCK:
-        state = _load_state()
+        state = _load_state(container)
         state["handle_mappings"] = cleaned
-        _save_state(state)
+        _save_state(state, container)
 
     return {"saved": len(cleaned), "mappings": cleaned}
 
@@ -3662,34 +3580,44 @@ def push_git_item_issue(
         )
     )
 
-    state = _load_state()
+    state = _load_state(container)
     live_conn = next(
         (c for c in (state.get("connections") or []) if str(c.get("id")) == str(target["connection_id"])),
         None,
     )
+    if live_conn is None and (state.get("connections") or []):
+        live_conn = (state.get("connections") or [])[0]
 
-    mode = "workspace"
-    if live_conn is not None and live_conn.get("token"):
-        try:
-            iss_num, iss_url = create_live_issue(live_conn, title=req_title, body=req_body)
-            mode = "live"
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=_scrub_secret_text(str(exc), live_conn.get("token")),
-            ) from exc
-    else:
-        iss_num = 400 + _deterministic_int(item_id + str(_now_utc().timestamp()), 500)
-        web_base = (
-            "https://github.com/sprintmatch-org/core-platform/issues"
-            if target["provider"] == "github"
-            else "https://gitlab.com/sprintmatch-org/erp-and-mobile/-/issues"
+    effective_tok = (
+        _resolve_effective_token(str(live_conn["provider"]), live_conn.get("token"))
+        if live_conn is not None
+        else None
+    )
+    if live_conn is None or not effective_tok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Connect a GitHub or GitLab repository with a Personal Access Token "
+                "(or configure GITHUB_TOKEN / GITLAB_TOKEN) to create remote issues."
+            ),
         )
-        iss_url = f"{web_base}/{iss_num}"
+
+    try:
+        iss_num, iss_url = create_live_issue(
+            {**live_conn, "token": effective_tok},
+            title=req_title,
+            body=req_body,
+        )
+        mode = "live"
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_scrub_secret_text(str(exc), effective_tok),
+        ) from exc
 
     now_iso = _iso_utc(_now_utc()) or ""
     with _STATE_LOCK:
-        st = _load_state()
+        st = _load_state(container)
         st.setdefault("local_issues", {})[item_id] = {
             "issue_number": iss_num,
             "issue_url": iss_url,
@@ -3699,20 +3627,21 @@ def push_git_item_issue(
         if t_code and t_code in (st.get("agent_assignments") or {}):
             st["agent_assignments"][t_code]["issue_number"] = iss_num
             st["agent_assignments"][t_code]["issue_url"] = iss_url
+            st["agent_assignments"][t_code]["synced_to_remote"] = True
 
         events = st.setdefault("local_events", [])
         events.insert(
             0,
             {
                 "id": f"ev-issue-{uuid.uuid4().hex[:10]}",
-                "provider": target["provider"],
-                "repo_name": target["repo_name"],
-                "is_demo": bool(target.get("is_demo", True)),
+                "provider": str(live_conn["provider"]),
+                "repo_name": str(live_conn["repo"]),
+                "is_demo": False,
                 "event_type": "AGENT",
                 "actor_name": ctx.actor,
                 "actor_handle": "sprintmatch-mgr",
                 "actor_employee_id": target.get("assignee_employee_id"),
-                "summary": f"Pushed Issue #{iss_num} to {target['repo_name']} ({req_title})",
+                "summary": f"Pushed Issue #{iss_num} to {live_conn['repo']} ({req_title})",
                 "comment_body": None,
                 "task_code": target.get("task_code"),
                 "target_label": f"Issue #{iss_num}",
@@ -3721,7 +3650,7 @@ def push_git_item_issue(
             },
         )
         del events[40:]
-        _save_state(st)
+        _save_state(st, container)
 
     updated_ws = _assemble_git_workspace(container, company_id=ctx.company.id)
     updated_item = next((it for it in updated_ws["items"] if str(it["id"]) == item_id), target)
@@ -3731,7 +3660,7 @@ def push_git_item_issue(
         "issue_number": iss_num,
         "issue_url": iss_url,
         "mode": mode,
-        "message": f"Created Issue #{iss_num} in {target['repo_name']} ({mode} mode).",
+        "message": f"Created Issue #{iss_num} in {live_conn['repo']}.",
     }
 
 
@@ -3751,21 +3680,26 @@ def post_git_item_comment(
     if target is None:
         raise NotFoundError(f"Delivery item {item_id!r} not found")
 
-    state = _load_state()
+    state = _load_state(container)
     live_conn = next(
         (c for c in (state.get("connections") or []) if str(c.get("id")) == str(target["connection_id"])),
         None,
     )
+    effective_tok = (
+        _resolve_effective_token(str(live_conn["provider"]), live_conn.get("token"))
+        if live_conn is not None
+        else None
+    )
 
-    mode = "workspace"
+    mode = "local"
     if (
         live_conn is not None
-        and live_conn.get("token")
+        and effective_tok
         and (target.get("pr_number") or target.get("issue_number"))
     ):
         try:
             comment_obj = post_live_comment(
-                live_conn,
+                {**live_conn, "token": effective_tok},
                 body=text_body,
                 pr_number=int(target["pr_number"]) if target.get("pr_number") else None,
                 issue_number=int(target["issue_number"]) if target.get("issue_number") else None,
@@ -3774,7 +3708,7 @@ def post_git_item_comment(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=_scrub_secret_text(str(exc), live_conn.get("token")),
+                detail=_scrub_secret_text(str(exc), effective_tok),
             ) from exc
     else:
         author = (body.author_name or "").strip() or ctx.actor or "Engineering Manager"
@@ -3788,13 +3722,17 @@ def post_git_item_comment(
         }
 
     with _STATE_LOCK:
-        st = _load_state()
+        st = _load_state(container)
         st.setdefault("local_comments", {}).setdefault(item_id, []).append(comment_obj)
         events = st.setdefault("local_events", [])
         pr_label = (
             f"{'PR #' if target['provider'] == 'github' else 'MR !'}{target['pr_number']}"
             if target.get("pr_number")
-            else (f"Issue #{target['issue_number']}" if target.get("issue_number") else (target.get("task_code") or item_id))
+            else (
+                f"Issue #{target['issue_number']}"
+                if target.get("issue_number")
+                else (target.get("task_code") or item_id)
+            )
         )
         events.insert(
             0,
@@ -3802,7 +3740,7 @@ def post_git_item_comment(
                 "id": f"ev-cm-{comment_obj['id']}",
                 "provider": target["provider"],
                 "repo_name": target["repo_name"],
-                "is_demo": bool(target.get("is_demo", True)),
+                "is_demo": False,
                 "event_type": "COMMENT",
                 "actor_name": comment_obj["author_name"],
                 "actor_handle": comment_obj["author_handle"],
@@ -3816,7 +3754,7 @@ def post_git_item_comment(
             },
         )
         del events[40:]
-        _save_state(st)
+        _save_state(st, container)
 
     updated_ws = _assemble_git_workspace(container, company_id=ctx.company.id)
     updated_item = next((it for it in updated_ws["items"] if str(it["id"]) == item_id), target)

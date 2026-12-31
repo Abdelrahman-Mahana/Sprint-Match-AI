@@ -71,7 +71,7 @@
   </script>
 
   <!-- Custom Enterprise Design System -->
-  <link rel="stylesheet" href="/static/styles.css?v=10">
+  <link rel="stylesheet" href="/static/styles.css?v=11">
 </head>
 
 <body
@@ -160,8 +160,8 @@
         </div>
       </div>
 
-      <!-- Sidebar Footer: Live DB Status + Profile + Theme -->
-      <div class="p-3.5 border-t border-line space-y-3 bg-surface">
+      <!-- Sidebar Footer: Live DB Connection + Appearance Toggle -->
+      <div class="p-3.5 border-t border-line space-y-2 bg-surface">
         <button type="button" onclick="openDatabaseModal()" id="healthBadge"
           class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-subtle/70 hover:bg-subtle text-[11px] text-ink font-medium border border-line transition-colors cursor-pointer"
           title="Manage Database Connection">
@@ -172,32 +172,15 @@
           <i class="fa-solid fa-plug text-[10px] text-ink-muted shrink-0"></i>
         </button>
 
-        <div class="flex items-center justify-between gap-2 pt-0.5">
-          <button type="button" onclick="toggleModal('settingsModal')"
-            class="flex items-center gap-2.5 cursor-pointer group min-w-0 text-left" title="Workspace Settings">
-            <div
-              class="w-8 h-8 rounded-full bg-subtle border border-line flex items-center justify-center font-semibold text-[11px] text-ink uppercase font-mono shrink-0">
-              PM
-            </div>
-            <div class="text-xs leading-snug min-w-0">
-              <div class="font-semibold text-ink group-hover:text-accent transition-colors whitespace-nowrap">Project Manager</div>
-              <div class="text-[10px] text-ink-muted whitespace-nowrap">Scrum Master</div>
-            </div>
-          </button>
-
-          <div class="flex items-center gap-1 shrink-0">
-            <button type="button" onclick="toggleTheme()"
-              class="w-7 h-7 rounded-md bg-subtle/70 hover:bg-hover text-ink-secondary border border-line flex items-center justify-center transition-colors cursor-pointer"
-              title="Toggle Light / Dark Mode">
-              <i id="themeIcon" class="fa-solid fa-moon text-[11px]"></i>
-            </button>
-            <button type="button" onclick="toggleModal('settingsModal')"
-              class="w-7 h-7 rounded-md bg-subtle/70 hover:bg-hover text-ink-muted hover:text-ink border border-line flex items-center justify-center transition-colors cursor-pointer"
-              title="Workspace Settings" aria-label="Workspace Settings">
-              <i class="fa-solid fa-sliders text-[11px]"></i>
-            </button>
-          </div>
-        </div>
+        <button type="button" onclick="toggleTheme()" id="themeToggleBtn"
+          class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-subtle/50 hover:bg-subtle text-[11px] text-ink-secondary hover:text-ink font-medium border border-line transition-colors cursor-pointer"
+          title="Switch Light / Dark Appearance">
+          <span class="flex items-center gap-2 min-w-0">
+            <i id="themeIcon" class="fa-solid fa-moon text-[11px] text-ink-secondary shrink-0 w-3.5 text-center"></i>
+            <span id="themeLabel" class="truncate">Dark Mode</span>
+          </span>
+          <span id="themeStateTag" class="text-[10px] font-mono text-ink-muted shrink-0">Appearance</span>
+        </button>
       </div>
     </aside>
 
@@ -328,8 +311,11 @@
               <label for="taskDeadlineInput" class="text-xs font-semibold text-ink-secondary block">
                 Target Deadline
               </label>
-              <input type="date" id="taskDeadlineInput"
-                class="ui-field mt-1.5 w-full rounded-lg px-3 py-2 text-xs font-medium tabular-nums cursor-pointer">
+              <div class="relative mt-1.5 date-field-wrap">
+                <input type="date" id="taskDeadlineInput"
+                  class="ui-field w-full rounded-lg pl-3 pr-9 py-2 text-xs font-medium tabular-nums cursor-pointer">
+                <i class="fa-regular fa-calendar text-ink-secondary pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs" aria-hidden="true"></i>
+              </div>
             </div>
           </div>
         </div>
@@ -475,6 +461,13 @@
             <i class="fa-solid fa-code-branch text-xs"></i>
             <span>Open in Git &amp; Delivery →</span>
           </button>
+          <a id="btnViewAssignedGitIssue" href="#" target="_blank" rel="noopener noreferrer"
+            class="hidden btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold items-center gap-1.5 cursor-pointer"
+            title="Open the auto-created GitHub/GitLab issue in a new tab">
+            <i class="fa-regular fa-circle-dot text-xs text-accent"></i>
+            <span id="assignedGitIssueLabel">View Issue</span>
+            <span aria-hidden="true">↗</span>
+          </a>
           <button type="button" onclick="switchMainView('workforce')"
             class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-users text-xs text-accent"></i>
@@ -1104,16 +1097,16 @@
       <!-- Content Area 2: Table View (Hidden by default) -->
       <div id="wfTableContainer" class="hidden panel rounded-xl overflow-hidden">
         <div class="overflow-x-auto">
-          <table class="table-auto w-full text-left text-xs">
-            <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
+          <table class="table-fixed w-full text-left text-[11px]">
+            <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[9.5px] tracking-wide font-semibold">
               <tr>
-                <th class="px-2.5 py-2.5">Employee &amp; Role</th>
-                <th class="px-2 py-2.5 whitespace-nowrap">Today's Presence</th>
-                <th class="px-2 py-2.5 whitespace-nowrap">Availability</th>
-                <th class="px-2 py-2.5 whitespace-nowrap">Schedule</th>
-                <th class="px-2 py-2.5 whitespace-nowrap">Attendance</th>
-                <th class="px-2 py-2.5 whitespace-nowrap">Logged</th>
-                <th class="px-2.5 py-2.5 text-right whitespace-nowrap">Action</th>
+                <th class="w-[26%] px-2 py-2.5 truncate">Employee</th>
+                <th class="w-[18%] px-1.5 py-2.5 whitespace-nowrap truncate">Today</th>
+                <th class="w-[14%] px-1.5 py-2.5 whitespace-nowrap truncate">Availability</th>
+                <th class="w-[13%] px-1.5 py-2.5 whitespace-nowrap truncate">Schedule</th>
+                <th class="w-[11%] px-1.5 py-2.5 whitespace-nowrap truncate">Attendance</th>
+                <th class="w-[10%] px-1.5 py-2.5 whitespace-nowrap truncate">Logged</th>
+                <th class="w-[8%] px-1.5 py-2.5 text-right whitespace-nowrap truncate">Action</th>
               </tr>
             </thead>
             <tbody id="wfTableBody" class="divide-y divide-line">
@@ -1466,7 +1459,7 @@
       </div>
 
       <!-- B. Project Delivery Pulse Banner + 5 Clickable KPI Cards -->
-      <div class="panel rounded-xl overflow-hidden divide-y divide-line">
+      <div id="gitPulseAndKpisPanel" class="panel rounded-xl overflow-hidden divide-y divide-line">
         <!-- Multi-Segment Delivery Pulse Strip -->
         <div class="px-4 sm:px-5 py-3.5 space-y-2.5 bg-surface">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1612,6 +1605,80 @@
 
       <!-- SUB-TAB 1: DELIVERY TRACKER & LIVE ACTIVITY STREAM -->
       <div id="gitTabTrackerPanel" class="space-y-4">
+        <!-- Enterprise Empty State when No Repositories Connected -->
+        <div id="gitEmptyStateCard" class="hidden panel rounded-xl p-6 sm:p-8">
+          <div class="max-w-2xl mx-auto text-center space-y-5">
+            <div class="inline-flex items-center justify-center gap-2.5 px-3 py-2 rounded-xl bg-subtle border border-line">
+              <i class="fa-brands fa-github text-lg git-provider-github"></i>
+              <span class="w-px h-4 bg-line-strong"></span>
+              <i class="fa-brands fa-gitlab text-lg git-provider-gitlab"></i>
+            </div>
+
+            <div class="space-y-1.5">
+              <h3 class="text-base sm:text-lg font-bold text-ink tracking-tight">Connect Live GitHub &amp; GitLab Repositories</h3>
+              <p class="text-xs sm:text-[13px] text-ink-secondary leading-relaxed max-w-xl mx-auto">
+                Link your engineering repositories to monitor real-time delivery status, developer accountability, and automated sprint issue tracking directly inside SprintMatch.
+              </p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div class="git-empty-capability-card flex items-start gap-2.5">
+                <span class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-xs shrink-0 mt-0.5">
+                  <i class="fa-solid fa-code-pull-request"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink">Pull &amp; Merge Requests</div>
+                  <p class="text-[11px] text-ink-secondary mt-0.5 leading-snug">Track open PRs/MRs, CI checks, approvals, and branch merge velocity.</p>
+                </div>
+              </div>
+
+              <div class="git-empty-capability-card flex items-start gap-2.5">
+                <span class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-xs shrink-0 mt-0.5">
+                  <i class="fa-solid fa-code-commit"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink">Commits &amp; Pushes</div>
+                  <p class="text-[11px] text-ink-secondary mt-0.5 leading-snug">Stream live commit SHAs, branch pushes, and contributor activity.</p>
+                </div>
+              </div>
+
+              <div class="git-empty-capability-card flex items-start gap-2.5">
+                <span class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-xs shrink-0 mt-0.5">
+                  <i class="fa-regular fa-comments"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink">Code Reviews &amp; Merges</div>
+                  <p class="text-[11px] text-ink-secondary mt-0.5 leading-snug">Inspect review threads, post comments, and verify merged deliverables.</p>
+                </div>
+              </div>
+
+              <div class="git-empty-capability-card flex items-start gap-2.5">
+                <span class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-xs shrink-0 mt-0.5">
+                  <i class="fa-regular fa-circle-dot"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-ink">Auto-Issues on Task Assignment</div>
+                  <p class="text-[11px] text-ink-secondary mt-0.5 leading-snug">Automatically open linked repository issues when assigning sprint tasks.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              <button type="button" onclick="openGitConnectModal()"
+                class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
+                <i class="fa-solid fa-plus text-[11px]"></i>
+                <span>Connect GitHub / GitLab</span>
+              </button>
+              <button type="button" onclick="openGitHandleMapperTab()"
+                class="btn-secondary px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <i class="fa-solid fa-user-tag text-[11px] text-accent"></i>
+                <span>Map Team Handles</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="gitTrackerContentWrap" class="space-y-4">
         <!-- Status Chips + Developer Filter Bar -->
         <div class="panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
           <div id="gitStatusFilterChips" class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
@@ -1678,6 +1745,7 @@
             </div>
           </div>
         </div>
+        </div>
       </div>
 
       <!-- SUB-TAB 2: DEVELOPER ACCOUNTABILITY (SUBMITTED VS NOT SUBMITTED) -->
@@ -1709,18 +1777,18 @@
           </div>
 
           <div class="overflow-x-auto">
-            <table class="table-fixed w-full min-w-[780px] text-left text-xs">
-              <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[10px] tracking-wider font-semibold">
+            <table class="table-fixed w-full text-left text-[11px]">
+              <thead class="bg-subtle border-b border-line text-ink-secondary uppercase text-[9.5px] tracking-wide font-semibold">
                 <tr>
-                  <th class="w-[22%] px-2.5 py-2.5">Developer</th>
-                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Assigned</th>
-                  <th class="w-[8%] px-1.5 py-2.5 text-center whitespace-nowrap">Submitted</th>
-                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Merged</th>
-                  <th class="w-[12%] px-1.5 py-2.5 text-center whitespace-nowrap">Pending / Late</th>
-                  <th class="w-[8%] px-1.5 py-2.5 text-center whitespace-nowrap">Reviews</th>
-                  <th class="w-[7%] px-1.5 py-2.5 text-center whitespace-nowrap">Commits</th>
-                  <th class="w-[10%] px-2 py-2.5 whitespace-nowrap">Score</th>
-                  <th class="w-[19%] px-2.5 py-2.5 whitespace-nowrap">Latest Action</th>
+                  <th class="w-[24%] px-2 py-2.5 truncate">Developer</th>
+                  <th class="w-[7%] px-1 py-2.5 text-center whitespace-nowrap truncate">Tasks</th>
+                  <th class="w-[7%] px-1 py-2.5 text-center whitespace-nowrap truncate">PRs</th>
+                  <th class="w-[8%] px-1 py-2.5 text-center whitespace-nowrap truncate">Merged</th>
+                  <th class="w-[10%] px-1 py-2.5 text-center whitespace-nowrap truncate">Pending</th>
+                  <th class="w-[9%] px-1 py-2.5 text-center whitespace-nowrap truncate">Reviews</th>
+                  <th class="w-[8%] px-1 py-2.5 text-center whitespace-nowrap truncate">Commits</th>
+                  <th class="w-[10%] px-1.5 py-2.5 whitespace-nowrap truncate">Score</th>
+                  <th class="w-[17%] px-2 py-2.5 whitespace-nowrap truncate">Latest Action</th>
                 </tr>
               </thead>
               <tbody id="gitDeveloperMatrixBody" class="divide-y divide-line">
@@ -1741,15 +1809,9 @@
                 <i class="fa-solid fa-code-branch text-accent"></i>
                 <span>Connected GitHub &amp; GitLab Repositories</span>
               </h3>
-              <p class="text-xs text-ink-secondary mt-0.5">Manage live repository connectors, issue automation on Agent assignment, and workspace baseline sync.</p>
+              <p class="text-xs text-ink-secondary mt-0.5">Manage live repository connectors and automatic issue creation on task assignment.</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
-              <button type="button" onclick="resetGitDemoWorkspace()" id="btnGitRestoreDemo"
-                class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                title="Load DB-synced sample GitHub &amp; GitLab workspace repositories">
-                <i class="fa-solid fa-rotate-left text-[11px] text-ink-muted"></i>
-                <span>Load Sample Workspace</span>
-              </button>
               <button type="button" onclick="openGitConnectModal()"
                 class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
                 <i class="fa-solid fa-plus text-[11px]"></i>
@@ -2477,41 +2539,51 @@
           </div>
         </div>
 
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-line/60 text-[11px]">
+          <button type="button" id="btnOpenAdvancedSettings"
+            onclick="toggleModal('databaseConnectionModal'); toggleModal('settingsModal');"
+            class="text-ink-muted hover:text-ink transition-colors inline-flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-sliders text-[10px]"></i>
+            <span>Advanced API &amp; As-Of Settings</span>
+          </button>
+          <kbd class="px-1.5 py-0.5 rounded bg-subtle border border-line font-mono text-[10px] text-ink-muted">Ctrl ,</kbd>
+        </div>
+
       </div>
     </div>
 
     <!-- ================= 8B. CONNECT GITHUB / GITLAB REPOSITORY MODAL ================= -->
     <div id="gitConnectModal"
-      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4 hidden">
-      <div class="modal-panel panel rounded-xl max-w-xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+      class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-3 hidden">
+      <div class="modal-panel panel rounded-xl max-w-xl w-full max-h-[80vh] flex flex-col overflow-hidden">
 
         <!-- Fixed Modal Header -->
-        <div class="shrink-0 px-5 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-line bg-surface">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-lg bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-base shrink-0">
+        <div class="shrink-0 px-4 py-3 flex items-center justify-between gap-3 border-b border-line bg-surface">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center text-sm shrink-0">
               <i class="fa-solid fa-code-branch"></i>
             </div>
             <div class="min-w-0">
-              <h3 class="text-base font-bold text-ink truncate">Connect GitHub or GitLab Repository</h3>
-              <p class="text-xs text-ink-secondary">Sync live pull/merge requests, commits, review comments, and automated task issues.</p>
+              <h3 class="text-sm font-bold text-ink truncate">Connect GitHub or GitLab Repository</h3>
+              <p class="text-[11px] text-ink-secondary truncate">Sync live pull/merge requests, commits, review comments, and automated task issues.</p>
             </div>
           </div>
           <button type="button" onclick="toggleModal('gitConnectModal')"
             class="text-ink-muted hover:text-ink p-1 cursor-pointer shrink-0">
-            <i class="fa-solid fa-xmark text-lg"></i>
+            <i class="fa-solid fa-xmark text-base"></i>
           </button>
         </div>
 
         <!-- Scrollable Form Body -->
-        <div class="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
+        <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
 
           <!-- Provider Selector Cards -->
           <div class="space-y-1.5">
             <label class="block text-xs font-bold text-ink-secondary">Git Provider</label>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button type="button" id="gitProviderCardGithub" onclick="selectGitConnectProvider('github')"
-                class="git-provider-card is-selected flex items-center gap-3 cursor-pointer">
-                <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
+                class="git-provider-card is-selected flex items-center gap-2.5 cursor-pointer">
+                <span class="w-8 h-8 rounded-lg bg-subtle border border-line flex items-center justify-center text-base shrink-0">
                   <i class="fa-brands fa-github git-provider-github"></i>
                 </span>
                 <div class="min-w-0">
@@ -2519,13 +2591,13 @@
                     <span>GitHub</span>
                     <span id="gitProvCheckGithub" class="text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
                   </div>
-                  <div class="text-[11px] text-ink-muted truncate">GitHub.com or Enterprise</div>
+                  <div class="text-[10.5px] text-ink-muted truncate">GitHub.com or Enterprise</div>
                 </div>
               </button>
 
               <button type="button" id="gitProviderCardGitlab" onclick="selectGitConnectProvider('gitlab')"
-                class="git-provider-card flex items-center gap-3 cursor-pointer">
-                <span class="w-9 h-9 rounded-lg bg-subtle border border-line flex items-center justify-center text-lg shrink-0">
+                class="git-provider-card flex items-center gap-2.5 cursor-pointer">
+                <span class="w-8 h-8 rounded-lg bg-subtle border border-line flex items-center justify-center text-base shrink-0">
                   <i class="fa-brands fa-gitlab git-provider-gitlab"></i>
                 </span>
                 <div class="min-w-0">
@@ -2533,25 +2605,25 @@
                     <span>GitLab</span>
                     <span id="gitProvCheckGitlab" class="hidden text-[10px] text-accent-ink"><i class="fa-solid fa-circle-check"></i></span>
                   </div>
-                  <div class="text-[11px] text-ink-muted truncate">GitLab.com or Self-Hosted</div>
+                  <div class="text-[10.5px] text-ink-muted truncate">GitLab.com or Self-Hosted</div>
                 </div>
               </button>
             </div>
           </div>
 
           <!-- Repository Path & PAT Fields -->
-          <div class="space-y-3.5 text-xs">
-            <div class="space-y-1.5">
+          <div class="space-y-3 text-xs">
+            <div class="space-y-1">
               <label for="gitInputRepo" class="block text-xs font-bold text-ink-secondary">
                 Repository Path or HTTPS URL <span class="text-danger">*</span>
               </label>
               <input type="text" id="gitInputRepo"
                 placeholder="owner/repository or https://github.com/owner/repository"
-                class="ui-field w-full rounded-lg p-2.5 font-mono text-xs">
+                class="ui-field w-full rounded-lg p-2 font-mono text-xs">
               <p id="gitRepoHelperText" class="text-[11px] text-ink-muted">Accepts <code class="font-mono text-accent-ink">owner/repo</code> or a full repository URL.</p>
             </div>
 
-            <div class="space-y-1.5">
+            <div class="space-y-1">
               <label for="gitInputToken" class="block text-xs font-bold text-ink-secondary flex items-center justify-between gap-2">
                 <span>Personal Access Token (PAT)</span>
                 <span class="text-[11px] font-normal text-ink-muted">Optional for public read-only</span>
@@ -2559,26 +2631,26 @@
               <div class="relative">
                 <input type="password" id="gitInputToken"
                   placeholder="ghp_•••••••••••••••••••• or glpat-••••••••••••••••"
-                  class="ui-field w-full rounded-lg p-2.5 pr-9 font-mono text-xs">
+                  class="ui-field w-full rounded-lg p-2 pr-9 font-mono text-xs">
                 <button type="button" onclick="togglePasswordVisibility('gitInputToken', 'gitTokenEyeIcon')"
-                  class="absolute right-3 top-2.5 text-ink-muted hover:text-ink cursor-pointer"
+                  class="absolute right-3 top-2 text-ink-muted hover:text-ink cursor-pointer"
                   title="Show or hide token">
                   <i id="gitTokenEyeIcon" class="fa-regular fa-eye text-xs"></i>
                 </button>
               </div>
-              <p class="text-[11px] text-ink-muted">Required for private repositories, pushing issues, and posting code review comments. Tokens are masked and never returned in responses.</p>
+              <p class="text-[11px] text-ink-muted">Required for private repositories, pushing issues, and posting review comments. Tokens are masked and never returned in responses.</p>
             </div>
 
             <!-- Collapsible Self-Hosted Base URL -->
             <details id="gitSelfHostedDetails" class="rounded-lg border border-line bg-subtle/35 overflow-hidden group">
-              <summary class="px-3.5 py-2.5 text-xs font-semibold text-ink-secondary hover:text-ink flex items-center justify-between cursor-pointer select-none">
+              <summary class="px-3 py-2 text-xs font-semibold text-ink-secondary hover:text-ink flex items-center justify-between cursor-pointer select-none">
                 <span class="flex items-center gap-2">
                   <i class="fa-solid fa-server text-[11px] text-ink-muted"></i>
                   <span>Self-Hosted Base URL (GitLab / GitHub Enterprise)</span>
                 </span>
                 <i class="fa-solid fa-chevron-down text-[10px] text-ink-muted transition-transform group-open:rotate-180"></i>
               </summary>
-              <div class="px-3.5 pb-3.5 pt-1 space-y-1.5 border-t border-line bg-surface">
+              <div class="px-3 pb-3 pt-1.5 space-y-1 border-t border-line bg-surface">
                 <label for="gitInputBaseUrl" class="block text-[11px] font-semibold text-ink-secondary">Custom HTTPS API / Host Base URL</label>
                 <input type="text" id="gitInputBaseUrl"
                   placeholder="https://gitlab.company.com or https://ghe.company.com/api/v3"
@@ -2587,46 +2659,38 @@
               </div>
             </details>
 
-            <!-- Automation & Demo Options -->
-            <div class="space-y-2 pt-0.5">
-              <label class="flex items-start gap-2.5 p-3 rounded-lg bg-subtle/50 border border-line cursor-pointer">
+            <!-- Automation Options -->
+            <div class="pt-0.5">
+              <label class="flex items-start gap-2.5 p-2.5 rounded-lg bg-subtle/50 border border-line cursor-pointer">
                 <input type="checkbox" id="gitInputAutoIssue" checked class="mt-0.5 rounded text-accent focus:ring-accent">
                 <div>
                   <span class="font-semibold text-ink">Auto-create Issue when Agent assigns a developer</span>
                   <p class="text-[11px] text-ink-muted">Automatically opens or updates a linked GitHub/GitLab issue whenever a task is assigned in Task Allocation Studio.</p>
                 </div>
               </label>
-
-              <label class="flex items-start gap-2.5 p-3 rounded-lg bg-surface border border-line cursor-pointer">
-                <input type="checkbox" id="gitInputReplaceDemo" class="mt-0.5 rounded text-accent focus:ring-accent">
-                <div>
-                  <span class="font-semibold text-ink">Replace sample workspace items</span>
-                  <p class="text-[11px] text-ink-muted">Remove sample workspace repositories once this live repository connects.</p>
-                </div>
-              </label>
             </div>
           </div>
 
           <!-- Live Connection Diagnostic Card -->
-          <div id="gitTestFeedbackBox" class="hidden rounded-lg p-3.5 text-xs space-y-1.5"></div>
+          <div id="gitTestFeedbackBox" class="hidden rounded-lg p-3 text-xs space-y-1.5"></div>
 
         </div>
 
         <!-- Sticky Modal Footer -->
-        <div class="shrink-0 px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-line bg-surface">
+        <div class="shrink-0 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-line bg-surface">
           <button type="button" id="btnTestGitConnection" onclick="testGitRepositoryConnection()"
-            class="btn-secondary w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+            class="btn-secondary w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-vial-circle-check text-xs text-success"></i>
             <span>Test Connection</span>
           </button>
 
           <div class="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2">
             <button type="button" onclick="toggleModal('gitConnectModal')"
-              class="btn-ghost px-4 py-2 rounded-lg text-xs font-medium cursor-pointer">
+              class="btn-ghost px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer">
               Cancel
             </button>
             <button type="button" id="btnConnectGitRepo" onclick="submitGitRepositoryConnection()"
-              class="btn-primary px-5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+              class="btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
               <i class="fa-solid fa-plug-circle-check text-xs"></i>
               <span>Connect Repository</span>
             </button>
@@ -2755,6 +2819,12 @@
         lastAssignedEmployeeId = null;
         const banner = document.getElementById('assignmentStatusBanner');
         if (banner) banner.classList.add('hidden');
+        const issueBtn = document.getElementById('btnViewAssignedGitIssue');
+        if (issueBtn) {
+          issueBtn.classList.add('hidden');
+          issueBtn.classList.remove('inline-flex');
+          issueBtn.removeAttribute('href');
+        }
         syncStudioAssignButtons();
       }
 
@@ -3931,14 +4001,29 @@
         }
       }
 
+      function syncThemeToggleUi(isDark) {
+        const icon = document.getElementById('themeIcon');
+        const label = document.getElementById('themeLabel');
+        const btn = document.getElementById('themeToggleBtn');
+        if (icon) {
+          icon.className = isDark
+            ? 'fa-solid fa-sun text-warning text-[11px] shrink-0 w-3.5 text-center'
+            : 'fa-solid fa-moon text-ink-secondary text-[11px] shrink-0 w-3.5 text-center';
+        }
+        if (label) {
+          label.innerText = isDark ? 'Light Mode' : 'Dark Mode';
+        }
+        if (btn) {
+          btn.setAttribute('aria-pressed', String(Boolean(isDark)));
+          btn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+        }
+      }
+
       function toggleTheme() {
         const html = document.documentElement;
         const isDark = html.classList.toggle('dark');
         localStorage.setItem('sprintmatch_theme', isDark ? 'dark' : 'light');
-        const icon = document.getElementById('themeIcon');
-        if (icon) {
-          icon.className = isDark ? 'fa-solid fa-sun text-warning text-xs' : 'fa-solid fa-moon text-ink-secondary text-xs';
-        }
+        syncThemeToggleUi(isDark);
       }
 
       function toggleMobileSidebar(force) {
@@ -6475,11 +6560,17 @@
             || assignment.reassigned_from_employee_name
             || (isReassigning && prevAssigneeId && prevAssigneeId !== savedEmployeeId ? prevAssigneeName : null);
 
+          const gitTracking = assignData.git_tracking || assignment.git_tracking || null;
+          const gitIssueUrl = gitTracking?.issue_url || null;
+          const gitIssueNum = gitTracking?.issue_number || null;
+
           activeAssignedTask = {
             taskId: savedTaskId,
             taskCode: savedTaskCode,
             employeeId: savedEmployeeId,
             employeeName: savedEmployeeName,
+            issueUrl: gitIssueUrl,
+            issueNumber: gitIssueNum,
           };
           lastAssignedTaskCode = savedTaskCode;
           lastAssignedTaskId = savedTaskId;
@@ -6491,6 +6582,22 @@
             document.getElementById('assignedDevName').innerText = savedEmployeeName;
             const movedNote = reassignedFromName ? ` · Reassigned from ${reassignedFromName}` : '';
             document.getElementById('assignedDevSub').innerText = `${assignment.job_title || job}${dept ? ` · ${dept}` : ''} · ${savedTaskCode}${movedNote}`;
+            const issueLink = document.getElementById('btnViewAssignedGitIssue');
+            const issueLabelEl = document.getElementById('assignedGitIssueLabel');
+            if (issueLink) {
+              if (gitIssueUrl) {
+                issueLink.href = gitIssueUrl;
+                if (issueLabelEl) {
+                  issueLabelEl.innerText = gitIssueNum ? `View Issue #${gitIssueNum}` : 'View Issue';
+                }
+                issueLink.classList.remove('hidden');
+                issueLink.classList.add('inline-flex');
+              } else {
+                issueLink.classList.add('hidden');
+                issueLink.classList.remove('inline-flex');
+                issueLink.removeAttribute('href');
+              }
+            }
             banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
 
@@ -7375,67 +7482,70 @@
           const tr = document.createElement('tr');
           tr.className = 'hover:bg-subtle/60 transition-colors';
           tr.innerHTML = `
-            <td class="px-2.5 py-2.5">
-              <div class="flex items-center gap-2 min-w-0">
-                <div class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center font-bold text-[11px] font-mono shrink-0">
+            <td class="px-2 py-2.5 overflow-hidden">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <div class="w-6 h-6 rounded-md bg-accent-soft text-accent-ink border border-accent/20 flex items-center justify-center font-bold text-[10px] font-mono shrink-0">
                   ${escapeHtml(initials)}
                 </div>
-                <div class="min-w-0">
-                  <span class="font-bold text-ink text-xs block truncate max-w-[170px]" title="${escapeHtml(emp.full_name)}">${escapeHtml(emp.full_name)}</span>
-                  ${roleLine ? `<div class="text-[10.5px] text-ink-secondary truncate max-w-[185px]" title="${escapeHtml(roleLine)}">${escapeHtml(roleLine)}</div>` : ''}
-                  ${orgLine ? `<div class="text-[10px] text-ink-muted truncate max-w-[185px]" title="${escapeHtml(orgLine)}">${escapeHtml(orgLine)}</div>` : ''}
+                <div class="min-w-0 flex-1">
+                  <span class="font-bold text-ink text-[11.5px] block truncate" title="${escapeHtml(emp.full_name)}">${escapeHtml(emp.full_name)}</span>
+                  ${roleLine ? `<div class="text-[10px] text-ink-secondary truncate" title="${escapeHtml(roleLine)}">${escapeHtml(roleLine)}</div>` : ''}
+                  ${orgLine ? `<div class="text-[9.5px] text-ink-muted truncate" title="${escapeHtml(orgLine)}">${escapeHtml(orgLine)}</div>` : ''}
                 </div>
               </div>
             </td>
-            <td class="px-2 py-2.5 whitespace-nowrap">
-              ${_renderPresencePillHtml(emp.presence_status || (emp.present_today ? 'PRESENT' : 'NO_RECORD'), {
-                compact: true,
-                checkIn: emp.today_check_in,
-                checkOut: emp.today_check_out,
-                workedHours: emp.today_worked_hours,
-                todayDate: emp.today_date,
-                lastAttendanceDate: emp.last_attendance_date,
-                timezone: emp.timezone
-              })}
-              <span class="block text-[10px] font-mono text-ink-muted mt-0.5 whitespace-nowrap">
-                ${emp.today_worked_hours !== null && emp.today_worked_hours !== undefined
-                  ? `${Number(emp.today_worked_hours).toFixed(1)}h · ${escapeHtml(emp.today_date || '')}`
-                  : (emp.last_attendance_date && !emp.present_today && emp.presence_status !== 'CHECKED_OUT'
-                    ? `Last: ${escapeHtml(emp.last_attendance_date)}`
-                    : escapeHtml(emp.today_date || ''))}
-              </span>
-            </td>
-            <td class="px-2 py-2.5 whitespace-nowrap">
-              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1 whitespace-nowrap">
-                <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>
-                <span>${st.short}</span>
-              </span>
-              <span class="block text-[10px] font-mono text-success-ink mt-0.5 whitespace-nowrap">${emp.available_capacity_hours}h Free</span>
-            </td>
-            <td class="px-2 py-2.5 whitespace-nowrap">
-              <div class="font-mono font-medium text-[11px] text-ink whitespace-nowrap">${escapeHtml(emp.shift_start)}–${escapeHtml(emp.shift_end)}</div>
-              <div class="text-[10px] text-ink-muted whitespace-nowrap">${emp.weekly_working_days}d/wk · ${emp.break_minutes}m</div>
-            </td>
-            <td class="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
-              <div>
-                <span class="font-bold text-ink">${emp.monthly_days_present}</span>
-                <span class="text-ink-muted text-[10px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd' : `/${emp.monthly_total_working_days || 22}d`}</span>
+            <td class="px-1.5 py-2.5 overflow-hidden">
+              <div class="min-w-0">
+                ${_renderPresencePillHtml(emp.presence_status || (emp.present_today ? 'PRESENT' : 'NO_RECORD'), {
+                  compact: true,
+                  checkIn: emp.today_check_in,
+                  checkOut: emp.today_check_out,
+                  workedHours: emp.today_worked_hours,
+                  todayDate: emp.today_date,
+                  lastAttendanceDate: emp.last_attendance_date,
+                  timezone: emp.timezone
+                })}
+                <span class="block text-[9.5px] font-mono text-ink-muted mt-0.5 truncate">
+                  ${emp.today_worked_hours !== null && emp.today_worked_hours !== undefined
+                    ? `${Number(emp.today_worked_hours).toFixed(1)}h · ${escapeHtml(emp.today_date || '')}`
+                    : (emp.last_attendance_date && !emp.present_today && emp.presence_status !== 'CHECKED_OUT'
+                      ? `Last: ${escapeHtml(emp.last_attendance_date)}`
+                      : escapeHtml(emp.today_date || ''))}
+                </span>
               </div>
-              <div class="text-[10px] text-ink-muted whitespace-nowrap" title="Completed tasks">${emp.completed_tasks_count || 0} tasks${emp.average_quality_score ? ` · ${emp.average_quality_score}%` : ''}</div>
             </td>
-            <td class="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
-              <span class="font-bold text-ink">${emp.monthly_hours_worked}</span>
-              <span class="text-ink-muted text-[10px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h' : `/${emp.monthly_expected_hours || 154}h`}</span>
+            <td class="px-1.5 py-2.5 overflow-hidden">
+              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${st.bg} inline-flex items-center gap-1 max-w-full truncate">
+                <span class="w-1.5 h-1.5 rounded-full ${st.dot} shrink-0"></span>
+                <span class="truncate">${st.short}</span>
+              </span>
+              <span class="block text-[9.5px] font-mono text-success-ink mt-0.5 truncate">${emp.available_capacity_hours}h Free</span>
             </td>
-            <td class="px-2.5 py-2.5 text-right whitespace-nowrap">
+            <td class="px-1.5 py-2.5 overflow-hidden">
+              <div class="font-mono font-medium text-[10.5px] text-ink truncate">${escapeHtml(emp.shift_start)}–${escapeHtml(emp.shift_end)}</div>
+              <div class="text-[9.5px] text-ink-muted truncate">${emp.weekly_working_days}d/wk · ${emp.break_minutes}m</div>
+            </td>
+            <td class="px-1.5 py-2.5 font-mono text-[10.5px] overflow-hidden">
+              <div class="truncate">
+                <span class="font-bold text-ink">${emp.monthly_days_present}</span><span class="text-ink-muted text-[9.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_days_present || 0) > (emp.monthly_total_working_days || 22)) ? 'd' : `/${emp.monthly_total_working_days || 22}d`}</span>
+              </div>
+              <div class="text-[9.5px] text-ink-muted truncate" title="Completed tasks">${emp.completed_tasks_count || 0} tasks${emp.average_quality_score ? ` · ${emp.average_quality_score}%` : ''}</div>
+            </td>
+            <td class="px-1.5 py-2.5 font-mono text-[10.5px] overflow-hidden">
+              <div class="truncate">
+                <span class="font-bold text-ink">${emp.monthly_hours_worked}</span><span class="text-ink-muted text-[9.5px]">${(emp.attendance_period && emp.attendance_period !== 'Last 30 days' && (emp.monthly_hours_worked || 0) > (emp.monthly_expected_hours || 154)) ? 'h' : `/${emp.monthly_expected_hours || 154}h`}</span>
+              </div>
+            </td>
+            <td class="px-1 py-2.5 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1">
                 <button type="button" onclick="openEditEmployeeModal('${emp.employee_id}')"
-                  class="px-2 py-1 text-[11px] bg-surface hover:bg-hover text-ink border border-line rounded-md transition-colors font-medium cursor-pointer whitespace-nowrap"
-                  title="Edit Data">
-                  <i class="fa-solid fa-pen-to-square text-[10px] text-accent"></i> Edit
+                  class="w-5 h-5 sm:w-6 sm:h-6 inline-flex items-center justify-center bg-surface hover:bg-hover text-ink border border-line rounded-md transition-colors cursor-pointer shrink-0"
+                  title="Edit Employee" aria-label="Edit Employee">
+                  <i class="fa-solid fa-pen-to-square text-[9.5px] text-accent"></i>
                 </button>
                 <button type="button" onclick="openEmployee360Modal('${emp.employee_id}')"
-                  class="px-2 py-1 text-[11px] bg-subtle hover:bg-hover text-ink-secondary hover:text-ink border border-line rounded-md transition-colors cursor-pointer whitespace-nowrap">
+                  class="px-1.5 py-0.5 text-[10px] font-semibold bg-subtle hover:bg-hover text-ink-secondary hover:text-ink border border-line rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="Open 360° Employee Profile">
                   360°
                 </button>
               </div>
@@ -10251,6 +10361,14 @@
           ? _computeFilteredGitCounts(baseFilteredItems)
           : (gitDashboardData.kpis || _computeFilteredGitCounts(allItems));
 
+        const hasConnections = connections.length > 0;
+        const pulsePanel = document.getElementById('gitPulseAndKpisPanel');
+        const emptyStateCard = document.getElementById('gitEmptyStateCard');
+        const trackerContentWrap = document.getElementById('gitTrackerContentWrap');
+        if (pulsePanel) pulsePanel.classList.toggle('hidden', !hasConnections);
+        if (emptyStateCard) emptyStateCard.classList.toggle('hidden', hasConnections);
+        if (trackerContentWrap) trackerContentWrap.classList.toggle('hidden', !hasConnections);
+
         renderGitRepoStrip(connections);
         renderGitPulseAndKpis(kpis);
         renderGitDeveloperDropdown();
@@ -10287,11 +10405,10 @@
 
         if (connections.length === 0) {
           listEl.innerHTML = `
-            <span class="text-xs text-ink-secondary">No repositories connected.</span>
-            <button type="button" onclick="resetGitDemoWorkspace()"
-              class="px-2.5 py-1 rounded-md bg-subtle hover:bg-hover text-ink border border-line text-[11px] font-semibold cursor-pointer">
-              Load Workspace Baseline
-            </button>
+            <span class="text-xs text-ink-secondary flex items-center gap-2">
+              <i class="fa-solid fa-code-branch text-ink-muted text-[11px]"></i>
+              <span>No repositories connected yet.</span>
+            </span>
           `;
           if (syncMetaEl) syncMetaEl.innerText = '';
           return;
@@ -10303,10 +10420,10 @@
             latestSync = conn.last_synced_at;
           }
           const isSelected = String(gitFilterState.repoId) === String(conn.id);
-          const isLive = !conn.is_demo;
-          const modeBadge = isLive
-            ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-success-ink"><span class="git-live-dot"></span><span>Live</span></span>`
-            : `<span class="px-1.5 py-0.5 rounded bg-subtle text-ink-muted border border-line text-[9.5px] font-mono font-medium">Workspace Sync</span>`;
+          const hasErr = Boolean(conn.error_message);
+          const modeBadge = hasErr
+            ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-danger-ink"><span class="w-1.5 h-1.5 rounded-full bg-danger"></span><span>Error</span></span>`
+            : `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-success-ink"><span class="git-live-dot"></span><span>Live</span></span>`;
           const extLink = conn.web_url
             ? `<a href="${escapeHtml(conn.web_url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"
                  class="text-ink-muted hover:text-accent ml-0.5" title="Open ${escapeHtml(conn.repo)} in new tab">
@@ -10513,21 +10630,40 @@
         if (!container) return;
 
         if (!items || items.length === 0) {
-          container.innerHTML = `
-            <div class="panel rounded-xl p-10 text-center space-y-3">
-              <div class="w-10 h-10 mx-auto rounded-lg bg-subtle text-ink-muted flex items-center justify-center text-sm">
-                <i class="fa-solid fa-code-pull-request"></i>
+          const hasAnyFilter = Boolean(
+            gitFilterState.provider ||
+            gitFilterState.repoId ||
+            gitFilterState.deliveryState ||
+            gitFilterState.employeeId ||
+            (gitFilterState.search && gitFilterState.search.trim())
+          );
+          container.innerHTML = hasAnyFilter
+            ? `
+              <div class="panel rounded-xl p-10 text-center space-y-3">
+                <div class="w-10 h-10 mx-auto rounded-lg bg-subtle text-ink-muted flex items-center justify-center text-sm">
+                  <i class="fa-solid fa-code-pull-request"></i>
+                </div>
+                <div class="space-y-1">
+                  <p class="text-xs font-semibold text-ink">No deliverables match your active Git filters</p>
+                  <p class="text-[11px] text-ink-muted">Clear the status, provider, or developer filter to inspect all tracked repository items.</p>
+                </div>
+                <button type="button" onclick="resetGitFilters()"
+                  class="px-3.5 py-1.5 rounded-lg bg-accent-soft hover:bg-accent/15 text-accent-ink border border-accent-border text-xs font-semibold transition-colors cursor-pointer">
+                  Reset Filters
+                </button>
               </div>
-              <div class="space-y-1">
-                <p class="text-xs font-semibold text-ink">No deliverables match your active Git filters</p>
-                <p class="text-[11px] text-ink-muted">Clear the status, provider, or developer filter to inspect all tracked repository items.</p>
+            `
+            : `
+              <div class="panel rounded-xl p-10 text-center space-y-3">
+                <div class="w-10 h-10 mx-auto rounded-lg bg-subtle text-ink-muted flex items-center justify-center text-sm">
+                  <i class="fa-solid fa-code-pull-request"></i>
+                </div>
+                <div class="space-y-1">
+                  <p class="text-xs font-semibold text-ink">No pull requests, merge requests, or linked issues yet</p>
+                  <p class="text-[11px] text-ink-muted">Recent commits appear in the Live Activity stream on the right. Open a PR/MR or assign a task in Task Allocation Studio to track deliverables here.</p>
+                </div>
               </div>
-              <button type="button" onclick="resetGitFilters()"
-                class="px-3.5 py-1.5 rounded-lg bg-accent-soft hover:bg-accent/15 text-accent-ink border border-accent-border text-xs font-semibold transition-colors cursor-pointer">
-                Reset Filters
-              </button>
-            </div>
-          `;
+            `;
           return;
         }
 
@@ -10771,11 +10907,61 @@
         }
 
         listEl.innerHTML = filtered.map(ev => {
+          const evType = String(ev.event_type || '').toLowerCase();
+          const isCommitEvent = evType === 'commit' || evType === 'commit_pushed' || evType.includes('commit');
           const initials = _gitInitials(ev.actor_name || ev.actor_handle || 'Git');
           const relTime = _gitRelativeTime(ev.created_at);
+          const cleanHandle = ev.actor_handle ? String(ev.actor_handle).replace(/^@/, '') : '';
+          const actorDisplay = ev.actor_name || (cleanHandle ? `@${cleanHandle}` : 'System');
+          const showHandleBesideName = Boolean(cleanHandle && actorDisplay.toLowerCase() !== `@${cleanHandle.toLowerCase()}` && actorDisplay.toLowerCase() !== cleanHandle.toLowerCase());
           const actorClick = ev.actor_employee_id
-            ? `onclick="openEmployee360Modal('${escapeHtml(String(ev.actor_employee_id))}')" class="font-bold text-xs text-ink hover:text-accent cursor-pointer"`
-            : `class="font-bold text-xs text-ink"`;
+            ? `onclick="openEmployee360Modal('${escapeHtml(String(ev.actor_employee_id))}')" class="font-bold text-xs text-ink hover:text-accent cursor-pointer truncate"`
+            : `class="font-bold text-xs text-ink truncate"`;
+
+          if (isCommitEvent) {
+            const rawSha = String(ev.sha || ev.target_label || '').trim();
+            const shortSha = /^[0-9a-fA-F]{6,40}$/.test(rawSha) ? rawSha.slice(0, 7) : rawSha;
+            const rawSummary = String(ev.message || ev.commit_message || ev.summary || '').trim();
+            const cleanedMessage = rawSummary.replace(/^Commit\s+`?[0-9a-fA-F]{6,40}`?:\s*/i, '').trim() || rawSummary;
+            const commitUrl = ev.target_url || ev.url || '';
+            const shaBadgeHtml = shortSha
+              ? (commitUrl
+                ? `<a href="${escapeHtml(commitUrl)}" target="_blank" rel="noopener noreferrer" class="git-commit-sha-pill" title="View commit ${escapeHtml(shortSha)}">
+                     <i class="fa-solid fa-code-commit text-[9px]"></i>
+                     <span>${escapeHtml(shortSha)}</span>
+                     <i class="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-70"></i>
+                   </a>`
+                : `<span class="git-commit-sha-pill"><i class="fa-solid fa-code-commit text-[9px]"></i><span>${escapeHtml(shortSha)}</span></span>`)
+              : '';
+
+            return `
+              <div class="p-3.5 hover:bg-subtle/40 transition-colors space-y-2 text-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-start gap-2 min-w-0">
+                    <div class="w-7 h-7 rounded-md bg-accent-soft text-accent-ink border border-accent-border flex items-center justify-center shrink-0 mt-0.5" title="Commit / Push">
+                      <i class="fa-solid fa-code-commit text-[11px]"></i>
+                    </div>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span ${actorClick}>${escapeHtml(actorDisplay)}</span>
+                        ${showHandleBesideName ? `<span class="font-mono text-[10.5px] text-ink-muted">@${escapeHtml(cleanHandle)}</span>` : ''}
+                        ${_gitProviderIconHtml(ev.provider, 'text-[11px]')}
+                      </div>
+                      <p class="text-[11.5px] text-ink leading-snug mt-0.5 break-words">${escapeHtml(cleanedMessage || 'Pushed commit')}</p>
+                      ${ev.comment_body && ev.comment_body !== cleanedMessage ? `<p class="text-[11px] text-ink-secondary mt-0.5 truncate">${escapeHtml(ev.comment_body)}</p>` : ''}
+                    </div>
+                  </div>
+                  <span class="font-mono text-[10px] text-ink-muted whitespace-nowrap shrink-0">${escapeHtml(relTime)}</span>
+                </div>
+
+                <div class="ml-9 flex items-center gap-1.5 flex-wrap">
+                  ${shaBadgeHtml}
+                  ${ev.task_code ? `<span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-ink border border-accent-border font-mono font-bold text-[10px]">${escapeHtml(ev.task_code)}</span>` : ''}
+                  ${ev.repo_name ? `<span class="text-[10px] font-mono text-ink-muted truncate">${escapeHtml(ev.repo_name)}</span>` : ''}
+                </div>
+              </div>
+            `;
+          }
 
           return `
             <div class="p-3.5 hover:bg-subtle/40 transition-colors space-y-2 text-xs">
@@ -10786,7 +10972,8 @@
                   </div>
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span ${actorClick}>${escapeHtml(ev.actor_name || (ev.actor_handle ? `@${ev.actor_handle}` : 'System'))}</span>
+                      <span ${actorClick}>${escapeHtml(actorDisplay)}</span>
+                      ${showHandleBesideName ? `<span class="font-mono text-[10.5px] text-ink-muted">@${escapeHtml(cleanHandle)}</span>` : ''}
                       ${_gitProviderIconHtml(ev.provider, 'text-[11px]')}
                     </div>
                     <p class="text-[11px] text-ink-secondary leading-snug mt-0.5">${escapeHtml(ev.summary || '')}</p>
@@ -10833,7 +11020,7 @@
         const q = (gitFilterState.search || '').toLowerCase().trim();
 
         const rows = matrix.filter(dev => {
-          if (gitFilterState.employeeId && String(dev.employee_id) !== String(gitFilterState.employeeId)) return false;
+          if (gitFilterState.employeeId && String(dev.employee_id || '') !== String(gitFilterState.employeeId)) return false;
           const unsub = Number(dev.not_submitted_count || 0) + Number(dev.overdue_count || 0);
           if (currentGitDevMatrixFilter === 'NEEDS_SUBMISSION' && unsub === 0) return false;
           if (currentGitDevMatrixFilter === 'MERGED_ACTIVE' && Number(dev.merged_count || 0) === 0) return false;
@@ -10851,8 +11038,11 @@
         }
 
         tbody.innerHTML = rows.map(dev => {
-          const initials = _gitInitials(dev.employee_name);
-          const handle = dev.git_handle ? `@${String(dev.git_handle).replace(/^@/, '')}` : 'unmapped';
+          const hasEmployeeId = dev.employee_id !== null && dev.employee_id !== undefined && String(dev.employee_id).trim() !== '' && String(dev.employee_id) !== 'null' && String(dev.employee_id) !== 'undefined';
+          const cleanHandle = dev.git_handle ? String(dev.git_handle).replace(/^@/, '') : '';
+          const displayName = dev.employee_name || (cleanHandle ? `@${cleanHandle}` : 'Git Contributor');
+          const initials = _gitInitials(displayName);
+          const handleLabel = cleanHandle ? `@${cleanHandle}` : 'unmapped';
           const unsubmitted = Number(dev.not_submitted_count || 0) + Number(dev.overdue_count || 0);
           const overdue = Number(dev.overdue_count || 0);
           const score = Math.max(0, Math.min(100, Math.round(Number(dev.delivery_score || 0))));
@@ -10860,66 +11050,83 @@
           const revAndComments = Number(dev.reviews_count || 0) + Number(dev.comments_count || 0);
 
           const unsubmittedCell = unsubmitted === 0
-            ? `<span class="px-1.5 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-mono text-[10px] font-semibold whitespace-nowrap">0 · Clear</span>`
+            ? `<span class="px-1.5 py-0.5 rounded bg-success-soft text-success-ink border border-success/25 font-mono text-[10px] font-semibold" title="0 pending deliverables">0</span>`
             : `
-              <div class="inline-flex items-center gap-1 flex-nowrap justify-center whitespace-nowrap">
-                <span class="px-1.5 py-0.5 rounded-md ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-[11px] font-bold">${unsubmitted}</span>
-                ${overdue > 0 ? `<span class="px-1.5 py-0.5 rounded bg-danger text-white font-mono text-[9.5px] font-bold whitespace-nowrap">${overdue} late</span>` : ''}
+              <div class="inline-flex items-center gap-1 justify-center">
+                <span class="px-1.5 py-0.5 rounded ${overdue > 0 ? 'bg-danger-soft text-danger-ink border border-danger/30' : 'bg-warning-soft text-warning-ink border border-warning/30'} font-mono text-[10.5px] font-bold" title="${unsubmitted} pending">${unsubmitted}</span>
+                ${overdue > 0 ? `<span class="px-1 py-0.5 rounded bg-danger text-white font-mono text-[9px] font-bold" title="${overdue} overdue">${overdue}!</span>` : ''}
               </div>
             `;
 
-          const devSubtitle = [dev.job_title || 'Engineer', dev.department_name].filter(Boolean).join(' · ');
+          const devSubtitle = [dev.job_title, dev.department_name].filter(Boolean).join(' · ');
+
+          const developerIdentityHtml = hasEmployeeId
+            ? `
+              <button type="button" onclick="openEmployee360Modal('${escapeHtml(String(dev.employee_id))}')"
+                class="font-bold text-[11.5px] text-ink hover:text-accent transition-colors cursor-pointer text-left block w-full truncate"
+                title="${escapeHtml(displayName)}">
+                ${escapeHtml(displayName)}
+              </button>
+              <div class="flex items-center gap-1 min-w-0 text-[10px] text-ink-secondary">
+                <button type="button" onclick="filterGitTrackerByDeveloper('${escapeHtml(String(dev.employee_id))}')"
+                  class="font-mono text-[10px] text-accent-ink hover:underline cursor-pointer truncate max-w-[110px]" title="Filter Delivery Tracker by ${escapeHtml(displayName)}">
+                  ${escapeHtml(handleLabel)}
+                </button>
+                ${devSubtitle ? `<span class="truncate text-ink-muted" title="${escapeHtml(devSubtitle)}">· ${escapeHtml(devSubtitle)}</span>` : ''}
+              </div>
+            `
+            : `
+              <span class="font-bold text-[11.5px] text-ink block w-full truncate" title="${escapeHtml(displayName)}">
+                ${escapeHtml(displayName)}
+              </span>
+              <div class="flex items-center gap-1.5 min-w-0 text-[10px] text-ink-secondary mt-0.5">
+                <span class="font-mono text-[10px] text-ink-muted truncate" title="${escapeHtml(handleLabel)}">${escapeHtml(handleLabel)}</span>
+                <button type="button" onclick="openGitHandleMapperForHandle('${escapeHtml(cleanHandle).replace(/'/g, "\\'")}')"
+                  class="px-1.5 py-0 rounded bg-subtle hover:bg-accent-soft text-ink-secondary hover:text-accent-ink border border-line hover:border-accent-border text-[9.5px] font-semibold transition-colors cursor-pointer shrink-0"
+                  title="Map ${escapeHtml(handleLabel)} to a workforce employee in Repos & Mapping">
+                  Map
+                </button>
+              </div>
+            `;
 
           return `
             <tr class="hover:bg-subtle/50 transition-colors">
-              <td class="px-2.5 py-2.5">
-                <div class="flex items-center gap-2 min-w-0">
-                  <div class="w-7 h-7 rounded-lg bg-accent-soft text-accent-ink border border-accent-border font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
+              <td class="px-2 py-2.5 overflow-hidden">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <div class="w-6 h-6 rounded-md ${hasEmployeeId ? 'bg-accent-soft text-accent-ink border-accent-border' : 'bg-subtle text-ink-secondary border-line'} border font-mono font-bold text-[10px] flex items-center justify-center shrink-0">
                     ${escapeHtml(initials)}
                   </div>
                   <div class="min-w-0 flex-1">
-                    <button type="button" onclick="openEmployee360Modal('${escapeHtml(String(dev.employee_id))}')"
-                      class="font-bold text-xs text-ink hover:text-accent transition-colors cursor-pointer text-left block w-full truncate"
-                      title="${escapeHtml(dev.employee_name || 'Developer')}">
-                      ${escapeHtml(dev.employee_name || 'Developer')}
-                    </button>
-                    <div class="flex items-center gap-1 min-w-0 text-[10px] text-ink-secondary">
-                      <button type="button" onclick="filterGitTrackerByDeveloper('${escapeHtml(String(dev.employee_id))}')"
-                        class="font-mono text-[10px] text-accent-ink hover:underline cursor-pointer whitespace-nowrap shrink-0" title="Filter Delivery Tracker by this developer">
-                        ${escapeHtml(handle)}
-                      </button>
-                      <span class="truncate text-ink-muted" title="${escapeHtml(devSubtitle)}">· ${escapeHtml(devSubtitle)}</span>
-                    </div>
+                    ${developerIdentityHtml}
                   </div>
                 </div>
               </td>
-              <td class="px-1.5 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.assigned_count || 0)}</td>
-              <td class="px-1.5 py-2.5 text-center font-mono whitespace-nowrap">
-                <span class="px-1.5 py-0.5 rounded-md git-state-submitted font-bold text-[11px]">${Number(dev.submitted_count || 0)}</span>
+              <td class="px-1 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.assigned_count || 0)}</td>
+              <td class="px-1 py-2.5 text-center font-mono whitespace-nowrap">
+                <span class="px-1.5 py-0.5 rounded git-state-submitted font-bold text-[10.5px]">${Number(dev.submitted_count || 0)}</span>
               </td>
-              <td class="px-1.5 py-2.5 text-center font-mono whitespace-nowrap">
-                <span class="px-1.5 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 font-bold text-[11px]">${Number(dev.merged_count || 0)}</span>
+              <td class="px-1 py-2.5 text-center font-mono whitespace-nowrap">
+                <span class="px-1.5 py-0.5 rounded bg-success-soft text-success-ink border border-success/25 font-bold text-[10.5px]">${Number(dev.merged_count || 0)}</span>
               </td>
-              <td class="px-1.5 py-2.5 text-center whitespace-nowrap">${unsubmittedCell}</td>
-              <td class="px-1.5 py-2.5 text-center font-mono text-ink-secondary whitespace-nowrap" title="${Number(dev.reviews_count || 0)} reviews · ${Number(dev.comments_count || 0)} comments">
+              <td class="px-1 py-2.5 text-center whitespace-nowrap overflow-hidden">${unsubmittedCell}</td>
+              <td class="px-1 py-2.5 text-center font-mono text-ink-secondary whitespace-nowrap overflow-hidden" title="${Number(dev.reviews_count || 0)} reviews · ${Number(dev.comments_count || 0)} comments">
                 <strong class="text-ink">${revAndComments}</strong>
-                <span class="text-[10px] text-ink-muted block whitespace-nowrap">${Number(dev.reviews_count || 0)}r · ${Number(dev.comments_count || 0)}c</span>
+                <span class="text-[9.5px] text-ink-muted block truncate">${Number(dev.reviews_count || 0)}r·${Number(dev.comments_count || 0)}c</span>
               </td>
-              <td class="px-1.5 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.commits_count || 0)}</td>
-              <td class="px-2 py-2.5">
-                <div class="flex items-center justify-between gap-1 text-[11px] font-mono mb-1 whitespace-nowrap">
+              <td class="px-1 py-2.5 text-center font-mono font-semibold text-ink whitespace-nowrap">${Number(dev.commits_count || 0)}</td>
+              <td class="px-1.5 py-2.5 overflow-hidden">
+                <div class="flex items-center justify-between gap-1 text-[10.5px] font-mono mb-1 whitespace-nowrap">
                   <span class="font-bold text-ink">${score}%</span>
-                  ${Number(dev.in_progress_count || 0) > 0 ? `<span class="text-[9.5px] text-ink-muted">${Number(dev.in_progress_count)} wip</span>` : ''}
                 </div>
                 <div class="w-full bg-subtle h-1.5 rounded-full overflow-hidden">
                   <div class="${scoreColor} h-full rounded-full transition-all duration-300" style="width: ${score}%;"></div>
                 </div>
               </td>
-              <td class="px-2.5 py-2.5">
-                <div class="text-[11px] text-ink-secondary truncate" title="${escapeHtml(dev.latest_action_summary || '')}">
+              <td class="px-2 py-2.5 overflow-hidden">
+                <div class="text-[10.5px] text-ink-secondary truncate" title="${escapeHtml(dev.latest_action_summary || '')}">
                   ${escapeHtml(dev.latest_action_summary || 'No recent activity')}
                 </div>
-                ${dev.last_active_at ? `<span class="text-[10px] font-mono text-ink-muted whitespace-nowrap block">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
+                ${dev.last_active_at ? `<span class="text-[9.5px] font-mono text-ink-muted truncate block">${escapeHtml(_gitRelativeTime(dev.last_active_at))}</span>` : ''}
               </td>
             </tr>
           `;
@@ -10936,16 +11143,18 @@
             gridEl.innerHTML = `
               <div class="col-span-full rounded-xl border border-dashed border-line p-8 text-center space-y-3">
                 <p class="text-xs font-semibold text-ink">No GitHub or GitLab repositories connected</p>
-                <p class="text-[11px] text-ink-muted">Connect a live repository with a Personal Access Token or load the sample workspace repositories.</p>
+                <p class="text-[11px] text-ink-muted">Connect a live repository to stream PRs/MRs, commits, code reviews, and automated task issues.</p>
                 <div class="flex items-center justify-center gap-2">
-                  <button type="button" onclick="resetGitDemoWorkspace()" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Load Sample Workspace</button>
-                  <button type="button" onclick="openGitConnectModal()" class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">Connect Repository</button>
+                  <button type="button" onclick="openGitConnectModal()" class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <i class="fa-solid fa-plus text-[10px]"></i>
+                    <span>Connect GitHub / GitLab</span>
+                  </button>
                 </div>
               </div>
             `;
           } else {
             gridEl.innerHTML = connections.map(conn => {
-              const isLive = !conn.is_demo;
+              const hasErr = Boolean(conn.error_message);
               const autoChecked = conn.auto_create_issue_on_assign ? 'checked' : '';
               return `
                 <div class="rounded-xl border border-line bg-surface p-4 space-y-3 flex flex-col justify-between">
@@ -10958,9 +11167,9 @@
                         <div class="min-w-0">
                           <div class="flex items-center gap-2 flex-wrap">
                             <span class="font-mono font-bold text-xs text-ink truncate">${escapeHtml(conn.repo)}</span>
-                            ${isLive
-                              ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 text-[10px] font-semibold"><span class="git-live-dot"></span><span>Live Connector</span></span>'
-                              : '<span class="px-2 py-0.5 rounded-md bg-subtle text-ink-secondary border border-line text-[10px] font-mono font-medium">Workspace Sync</span>'}
+                            ${hasErr
+                              ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-danger-soft text-danger-ink border border-danger/25 text-[10px] font-semibold"><span>Sync Error</span></span>'
+                              : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-success-soft text-success-ink border border-success/25 text-[10px] font-semibold"><span class="git-live-dot"></span><span>Live Connector</span></span>'}
                           </div>
                           <div class="text-[11px] text-ink-muted font-mono mt-0.5 flex items-center gap-2 flex-wrap">
                             <span>Branch: <strong class="text-ink-secondary">${escapeHtml(conn.default_branch || 'main')}</strong></span>
@@ -11253,6 +11462,21 @@
         if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
 
+      function openGitHandleMapperForHandle(handle) {
+        switchGitSubTab('repos');
+        const clean = String(handle || '').trim().replace(/^@+/, '');
+        const aliasInput = document.getElementById('gitCustomAliasHandle');
+        const empSelect = document.getElementById('gitCustomAliasEmployee');
+        if (aliasInput && clean) {
+          aliasInput.value = clean;
+        }
+        const card = document.getElementById('gitHandleMapperCard');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (empSelect) {
+          setTimeout(() => empSelect.focus(), 120);
+        }
+      }
+
       function setGitProviderFilter(provider) {
         gitFilterState.provider = provider || '';
         renderGitDashboardView();
@@ -11470,14 +11694,12 @@
         const token = document.getElementById('gitInputToken')?.value?.trim() || '';
         const baseUrl = document.getElementById('gitInputBaseUrl')?.value?.trim() || '';
         const autoCreate = document.getElementById('gitInputAutoIssue')?.checked !== false;
-        const replaceDemo = Boolean(document.getElementById('gitInputReplaceDemo')?.checked);
         return {
           provider: currentGitConnectProvider,
           repo,
           token: token || null,
           base_url: baseUrl || null,
-          auto_create_issue_on_assign: autoCreate,
-          replace_demo: replaceDemo
+          auto_create_issue_on_assign: autoCreate
         };
       }
 
@@ -11699,24 +11921,6 @@
         }
       }
 
-      async function resetGitDemoWorkspace() {
-        try {
-          const res = await fetch(`${API_BASE}/api/v1/git/demo/reset`, {
-            method: 'POST',
-            headers: { 'X-API-Key': API_KEY }
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data.detail || data.error?.message || `HTTP ${res.status}`);
-          }
-          gitFilterState.repoId = '';
-          showToast('Restored DB-synced GitHub & GitLab workspace baseline', 'success');
-          await loadGitDashboard(true);
-        } catch (err) {
-          showToast(`Restore failed: ${err.message}`, 'error');
-        }
-      }
-
       // ================= ITEM INSPECTOR DRAWER, PUSH ISSUE & POST COMMENT =================
       function openGitItemInspector(itemId) {
         if (!gitDashboardData) return;
@@ -11866,7 +12070,7 @@
                 <i class="fa-regular fa-comments text-accent"></i>
                 <span>Code Review &amp; Delivery Comments (${comments.length})</span>
               </h5>
-              <span class="text-[10.5px] font-mono text-ink-muted">${item.is_demo ? 'Workspace Sync' : 'Live Git API'}</span>
+              <span class="text-[10.5px] font-mono text-ink-muted">Live Git API</span>
             </div>
 
             <div class="p-4 space-y-3 max-h-80 overflow-y-auto">
@@ -11904,9 +12108,9 @@
                 placeholder="Write a review note, follow-up question, or delivery check-in..."
                 class="ui-field w-full rounded-lg p-2.5 text-xs leading-relaxed resize-y"></textarea>
               <div class="flex items-center justify-between gap-2">
-                <input type="text" id="gitInspectorAuthorInput" value="Project Manager"
-                  placeholder="Author name"
-                  class="ui-field rounded-lg px-2.5 py-1.5 text-[11px] w-40">
+                <input type="text" id="gitInspectorAuthorInput" value=""
+                  placeholder="Your name (optional)"
+                  class="ui-field rounded-lg px-2.5 py-1.5 text-[11px] w-44">
                 <button type="button" id="btnPostGitComment" onclick="submitGitItemComment('${escapeHtml(String(item.id))}')"
                   class="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
                   <i class="fa-regular fa-paper-plane text-[11px]"></i>
@@ -11991,7 +12195,7 @@
         const btn = document.getElementById('btnPostGitComment');
 
         const commentBody = bodyInput?.value?.trim() || '';
-        const authorName = authorInput?.value?.trim() || 'Project Manager';
+        const authorName = authorInput?.value?.trim() || 'Reviewer';
         if (!commentBody) {
           showToast('Write a comment before posting', 'warn');
           bodyInput?.focus();
@@ -12020,7 +12224,7 @@
             throw new Error(data.message || data.detail || data.error?.message || `HTTP ${res.status}`);
           }
           if (bodyInput) bodyInput.value = '';
-          showToast(`Comment posted (${data.mode === 'live' ? 'Live Git API' : 'Workspace Sync'})`, 'success');
+          showToast(data.mode === 'live' ? 'Comment posted to Live Git API' : 'Comment posted', 'success');
           await loadGitDashboard(true);
         } catch (err) {
           showToast(`Comment failed: ${err.message}`, 'error');
@@ -12137,11 +12341,11 @@
 
       // ================= BOOTSTRAP ON LOAD =================
       window.addEventListener('DOMContentLoaded', () => {
-        if (localStorage.getItem('sprintmatch_theme') === 'dark') {
+        const initialDark = localStorage.getItem('sprintmatch_theme') === 'dark';
+        if (initialDark) {
           document.documentElement.classList.add('dark');
-          const icon = document.getElementById('themeIcon');
-          if (icon) icon.className = 'fa-solid fa-sun text-warning text-xs';
         }
+        syncThemeToggleUi(initialDark);
 
         const keyInput = document.getElementById('configApiKey');
         if (keyInput) keyInput.value = API_KEY || '';
@@ -12196,7 +12400,10 @@
         }
 
         window.addEventListener('keydown', (e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+            e.preventDefault();
+            toggleModal('settingsModal');
+          } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
             const searchEl = document.getElementById('odooOmniSearch');
             if (searchEl) {

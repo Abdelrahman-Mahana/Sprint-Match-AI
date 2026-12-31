@@ -204,7 +204,28 @@ th,
   box-shadow: none !important;
 }
 
-/* Dark Mode Native Date & Time Picker Icon Clarity */
+/* Custom Themed Date Input Wrapper — Guaranteed Crisp Calendar Icon in Light & Dark */
+.date-field-wrap {
+  position: relative;
+}
+
+.date-field-wrap input[type="date"] {
+  position: relative;
+  color-scheme: light;
+}
+
+.date-field-wrap input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0 !important;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* Dark Mode Native Date & Time Picker Popup Clarity */
 input[type="date"],
 input[type="datetime-local"],
 input[type="time"] {
@@ -240,6 +261,11 @@ html.dark input[type="time"]::-webkit-calendar-picker-indicator,
   filter: none !important;
   opacity: 0.9;
   cursor: pointer;
+}
+
+.dark .date-field-wrap input[type="date"]::-webkit-calendar-picker-indicator,
+html.dark .date-field-wrap input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0 !important;
 }
 
 /* Single Native Select Arrow Across All Browsers (No Duplicate SVG Chevron) */
@@ -1678,12 +1704,61 @@ input[type="checkbox"] {
   color: rgb(var(--ink-secondary));
 }
 
+/* Compact Table Density & Overflow Guards */
+#wfTableContainer table,
+#gitTabDevelopersPanel table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+#wfTableContainer .presence-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 6px;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.git-commit-sha-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background-color: rgb(var(--bg-subtle));
+  border: 1px solid rgb(var(--border-line));
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgb(var(--accent-ink));
+  transition: border-color 130ms ease, background-color 130ms ease, color 130ms ease;
+}
+
+.git-commit-sha-pill:hover {
+  border-color: rgb(var(--accent-border));
+  background-color: rgb(var(--accent-soft));
+}
+
+.git-empty-capability-card {
+  background-color: rgb(var(--bg-subtle) / 0.45);
+  border: 1px solid rgb(var(--border-line));
+  border-radius: 0.625rem;
+  padding: 0.75rem 0.9rem;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.dark .git-empty-capability-card {
+  background-color: rgb(var(--bg-subtle) / 0.62);
+}
+
 /* Provider Selection Cards in Connect Modal */
 .git-provider-card {
   border: 1px solid rgb(var(--border-line));
   background-color: rgb(var(--bg-surface));
   border-radius: 0.75rem;
-  padding: 0.75rem 0.9rem;
+  padding: 0.625rem 0.8rem;
   text-align: left;
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }

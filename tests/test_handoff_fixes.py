@@ -22,8 +22,8 @@ from app.discovery import ColumnMap, SchemaDiscovery
 from app.domain import AttendanceRecord, AttendanceStatus
 from app.llm import ChatMessage, LLMConfig, OpenAICompatibleProvider
 from app.routes_git import (
-    _build_demo_workspace,
     _build_developer_matrix,
+    _clean_comment_text,
     _EmployeeMatcher,
     _humanize_delivery_state,
     _provider_display_name,
@@ -261,62 +261,90 @@ def test_attendance_snapshot_computes_live_elapsed_hours_when_checked_in() -> No
 # ===========================================================================
 
 
-def test_demo_workspace_covers_senior_first_employees_and_clean_copy() -> None:
+def test_real_developer_matrix_handles_mapped_and_unmapped_contributors_and_clean_copy() -> None:
     employees = [
         {
-            "employee_id": f"emp-{i}",
-            "employee_code": f"EMP-{i:03d}",
-            "full_name": "Ahmed Farouk" if i == 0 else f"Engineer {i}",
-            "email": f"eng{i}@diwan.dev",
-            "job_title": "Principal Engineer" if i == 0 else "Software Engineer",
-            "department_name": "Engineering",
-            "suggested_handle": "ahmed-farouk" if i == 0 else f"eng-{i}",
-        }
-        for i in range(20)
-    ]
-    # Simulate DESC-ordered DB tasks where later employees hold the newest 12 rows and emp-0 is last
-    db_tasks = [
-        {
-            "task_id": f"t-{k}",
-            "task_code": f"DIW-{200 - k}",
-            "title": f"Task {k}",
-            "description": "Backend delivery task",
-            "status": "IN_PROGRESS",
-            "priority": "HIGH",
-            "estimated_hours": 8.0,
-            "deadline": None,
-            "employee_id": f"emp-{12 + (k % 5)}",
-            "employee_name": f"Engineer {12 + (k % 5)}",
-        }
-        for k in range(15)
-    ]
-    db_tasks.append(
-        {
-            "task_id": "t-ahmed",
-            "task_code": "DIW-001",
-            "title": "Core Architecture Upgrade",
-            "description": "Lead architecture upgrade",
-            "status": "IN_PROGRESS",
-            "priority": "HIGH",
-            "estimated_hours": 16.0,
-            "deadline": None,
             "employee_id": "emp-0",
-            "employee_name": "Ahmed Farouk",
+            "employee_code": "EMP-000",
+            "full_name": "Ahmed Farouk",
+            "email": "ahmed.farouk@diwan.dev",
+            "job_title": "Principal Engineer",
+            "department_name": "Engineering",
+            "suggested_handle": "ahmed.farouk",
+        },
+        {
+            "employee_id": "emp-1",
+            "employee_code": "EMP-001",
+            "full_name": "Sara El-Sayed",
+            "email": "sara.elsayed@diwan.dev",
+            "job_title": "Senior Engineer",
+            "department_name": "Engineering",
+            "suggested_handle": "sara.elsayed",
+        },
+    ]
+    items = [
+        {
+            "id": "live-1",
+            "provider": "github",
+            "delivery_state": "MERGED",
+            "assignee_employee_id": "emp-0",
+            "assignee_name": "Ahmed Farouk",
+            "assignee_git_handle": "ahmed.farouk",
+            "reviewer_names": ["sara.elsayed"],
+            "comments": [
+                {
+                    "author_name": "Sara El-Sayed",
+                    "author_handle": "sara.elsayed",
+                    "body": "LGTM!",
+                }
+            ],
+            "commits_count": 2,
+            "updated_at": "2026-12-31T13:00:00+00:00",
+            "latest_action": {"summary": "Merged PR #1"},
         }
-    )
+    ]
+    feed = [
+        {
+            "event_type": "commit",
+            "provider": "github",
+            "actor_employee_id": "emp-0",
+            "actor_name": "Ahmed Farouk",
+            "actor_handle": "ahmed.farouk",
+            "summary": "feat: upgrade core architecture",
+            "created_at": "2026-12-31T12:00:00+00:00",
+        },
+        {
+            "event_type": "commit",
+            "provider": "github",
+            "actor_employee_id": None,
+            "actor_name": "External Dev",
+            "actor_handle": "ext-dev",
+            "summary": "docs: add deployment notes",
+            "created_at": "2026-12-31T12:30:00+00:00",
+        },
+    ]
 
     matcher = _EmployeeMatcher(employees, {})
-    now = datetime(2026, 12, 31, 14, 0, tzinfo=UTC)
-    _, items, feed = _build_demo_workspace(employees, db_tasks, matcher, {}, now)
     matrix = _build_developer_matrix(employees, items, feed, matcher)
     ahmed_row = next(r for r in matrix if r["employee_id"] == "emp-0")
+    sara_row = next(r for r in matrix if r["employee_id"] == "emp-1")
+    ext_row = next(r for r in matrix if r["employee_id"] is None and r["git_handle"] == "ext-dev")
 
-    assert ahmed_row["assigned_count"] >= 1
-    assert ahmed_row["merged_count"] >= 1
-    assert ahmed_row["reviews_count"] >= 1
+    assert ahmed_row["assigned_count"] == 1
+    assert ahmed_row["merged_count"] == 1
+    assert ahmed_row["commits_count"] == 2
+    assert sara_row["reviews_count"] == 1
+    assert sara_row["comments_count"] == 1
+    assert ext_row["commits_count"] == 1
 
-    # Clean GitHub / GitLab casing and humanized states
+    # Clean GitHub / GitLab casing, humanized states, and HTML/bot comment stripping
     assert _provider_display_name("github") == "GitHub"
     assert _provider_display_name("gitlab") == "GitLab"
     assert _humanize_delivery_state("CHANGES_REQUESTED") == "Changes requested"
     assert _humanize_delivery_state("NOT_SUBMITTED") == "Not submitted"
+    assert (
+        _clean_comment_text(
+            "<!-- meta --><strong>Autofix</strong> ready.<details><summary>Share</summary>links</details>"
+        )
+        == "Autofix ready."
+    )
